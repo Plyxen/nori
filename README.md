@@ -4,9 +4,9 @@ CS:GO legacy (1.38.8.1) internal build — rice UI theme, Windows 32-bit csgo.ex
 
 ## For your friend (loader + updater in one exe)
 
-1. Download `NoriLoader.exe` from the latest release (or the `Nori_v0.9.4.zip` which includes it + instructions).
+1. Download [`NoriLoader.exe`](Loader/NoriLoader.exe) from the `Loader` folder of this repo.
 2. Double-click `NoriLoader.exe`: checks GitHub Releases for the newest `Nori_v*.dll`, downloads it as `Nori.dll` when the release tag changed (`current.txt`), waits for `csgo.exe` and injects it.
-3. In-game: INSERT opens the menu (rice UI). Presets in `Documents\Nori\*.json` (auto-created on first run).
+3. In-game: INSERT opens the menu (rice UI). Configs are saved in `Documents\Nori`; make one on the Configs page. One named `default.json` is loaded at startup.
 
 ## Build
 

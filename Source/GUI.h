@@ -19,12 +19,12 @@ public:
     GUI() noexcept;
     void render(Hooks& hooks, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, Config& config) noexcept;
     void handleToggle(Misc& misc, const OtherInterfaces& interfaces) noexcept;
+    void updateColors(Config& config) const noexcept;
     void releaseTextures() noexcept; // before the game resets its device
     [[nodiscard]] bool isOpen() const noexcept { return open; }
 private:
     bool open = false;
 
-    void updateColors(Config& config) const noexcept;
     void renderMenuBar(Features& features) noexcept;
     void renderAimbotWindow(Config& config, bool contentOnly = false) noexcept;
     void renderTriggerbotWindow(Config& config, bool contentOnly = false) noexcept;
