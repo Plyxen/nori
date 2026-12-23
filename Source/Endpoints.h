@@ -282,8 +282,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     if (aimAdjusted)
         features->misc.autoStop(cmd, currentViewAngles.y, true);
 
-    if (aimAdjusted && (cmd->buttons & csgo::UserCmd::IN_ATTACK))
-        features->misc.armShotDebug();
+    features->misc.updateShotDebug(cmd, aimAdjusted);
 
     if (!aimAdjusted)
         features->misc.recoilControl(cmd, *globalContext->config);

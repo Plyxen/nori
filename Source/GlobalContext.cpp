@@ -193,7 +193,10 @@ void GlobalContext::renderFrame()
         features->chams.updateInput();
         features->glow.updateInput();
 
+        const bool menuWasOpen = gui->isOpen();
         gui->handleToggle(features->misc, getOtherInterfaces());
+        if (menuWasOpen && !gui->isOpen())
+            config->logSettings();
 
         if (gui->isOpen() && !overlayActive)
             gui->render(*hooks, getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getOtherInterfaces(), *memory, *config);

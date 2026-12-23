@@ -29,7 +29,7 @@ public:
     Config(Features& features, const OtherInterfaces& interfaces, const Memory& memory) noexcept;
     void load(const OtherInterfaces& interfaces, const Memory& memory, std::size_t, bool incremental) noexcept;
     void load(const OtherInterfaces& interfaces, const Memory& memory, const char8_t* name, bool incremental) noexcept;
-    void save(const OtherInterfaces& interfaces, const Memory& memory, std::size_t) const noexcept;
+    void save(const OtherInterfaces& interfaces, const Memory& memory, std::size_t) noexcept;
     void add(const OtherInterfaces& interfaces, const Memory& memory, const char8_t*) noexcept;
     void remove(std::size_t) noexcept;
     bool rename(std::size_t, std::u8string_view newName) noexcept;
@@ -39,6 +39,7 @@ public:
     void listConfigs() noexcept;
     void createConfigDir() const noexcept;
     void openConfigDir() const noexcept;
+    void logSettings() noexcept; // writes the current settings to the shot log if they changed
 
     constexpr auto& getConfigs() noexcept
     {
@@ -121,5 +122,7 @@ private:
     std::unordered_map<std::string, Font> fonts;
     std::filesystem::path path;
     std::vector<std::u8string> configs;
+    std::u8string loadedConfig; // the one last loaded or saved
+    std::string loggedSettings;
     Features& features;
 };

@@ -190,6 +190,7 @@ void Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         csgo::Vector bestTarget{ };
         float bestResolverOffset{ 0.0f };
         int bestTargetIndex{ 0 };
+        int bestBone{ 0 };
         const auto localPlayerEyePosition = localPlayer.get().getEyePosition();
 
         const auto aimPunch = activeWeapon.requiresRecoilControl() ? localPlayer.get().getAimPunch() : csgo::Vector{ };
@@ -204,7 +205,8 @@ void Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 continue;
 
             for (auto bone : { 8, 4, 3, 7, 6, 5 }) {
-                auto bonePosition = entity.getBonePosition(config.aimbot[weaponIndex].bone > 1 ? 10 - config.aimbot[weaponIndex].bone : bone);
+                const int usedBone = config.aimbot[weaponIndex].bone > 1 ? 10 - config.aimbot[weaponIndex].bone : bone;
+                auto bonePosition = entity.getBonePosition(usedBone);
 
                 // resolver: rotate the aim point around the enemy origin by the guessed fake-yaw offset
                 const int entityIndex = entity.getNetworkable().index();
@@ -234,6 +236,7 @@ void Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     bestTarget = bonePosition;
                     bestResolverOffset = resolverOffset;
                     bestTargetIndex = entityIndex;
+                    bestBone = usedBone;
                 }
                 if (config.aimbot[weaponIndex].bone)
                     break;
@@ -241,7 +244,7 @@ void Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         }
 
         if (bestTarget.notNull()) {
-            misc.shotDebugAim(bestTargetIndex, bestTarget, bestResolverOffset, activeWeapon.getInaccuracy());
+            misc.shotDebugAim({ bestTargetIndex, bestTarget, bestResolverOffset, bestBone, bestFov, weaponIndex });
 
             static csgo::Vector lastAngles{ cmd->viewangles };
             static int lastCommand{ };
