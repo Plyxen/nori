@@ -15,6 +15,8 @@ CONVAR_NAME(sv_maxunlag);
 CONVAR_NAME(mp_plant_c4_anywhere);
 CONVAR_NAME(name);
 CONVAR_NAME(cl_grenadepreview);
+CONVAR_NAME(crosshair);
+CONVAR_NAME(sv_gravity);
 CONVAR_NAME(mp_buytime);
 CONVAR_NAME(cl_righthand);
 CONVAR_NAME(cl_ragdoll_gravity);

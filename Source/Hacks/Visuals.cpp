@@ -128,6 +128,9 @@ Visuals::Visuals(const Memory& memory, OtherInterfaces interfaces, ClientInterfa
     , maxFlashAlphaProxy{ retSpoofGadgets->client, clientPatternFinder.maxFlashAlphaProxy() }
 #endif
 {
+#if IS_WIN32()
+    scopeOverlayRemover.setLines(clientPatternFinder.scopeSharpLines(), clientPatternFinder.scopeBlurredLines());
+#endif
     ResetConfigurator configurator;
     configure(configurator);
 }
@@ -275,6 +278,26 @@ void Visuals::removeVisualRecoil(csgo::FrameStage stage) noexcept
     } else if (stage == csgo::FrameStage::RENDER_END) {
         localPlayer.get().aimPunchAngle() = aimPunch;
         localPlayer.get().viewPunchAngle() = viewPunch;
+    }
+}
+
+void Visuals::removeCrosshair(csgo::FrameStage stage) noexcept
+{
+    // The game saves this setting with the player's config, so it is only off while a frame is drawn.
+    static const auto crosshair = csgo::ConVar::from(retSpoofGadgets->client, interfaces.getCvar().findVar(csgo::crosshair));
+    static int hiddenValue = 0;
+
+    if (crosshair.getPOD() == nullptr)
+        return;
+
+    if (stage == csgo::FrameStage::RENDER_START) {
+        if (noCrosshair && hiddenValue == 0) {
+            if (hiddenValue = crosshair.getInt(); hiddenValue != 0)
+                crosshair.setValue(0);
+        }
+    } else if (hiddenValue != 0) {
+        crosshair.setValue(hiddenValue);
+        hiddenValue = 0;
     }
 }
 
@@ -705,7 +728,11 @@ void Visuals::drawViewGUI() noexcept
     rice::toggle("No aim punch", &noAimPunch);
     rice::toggle("No view punch", &noViewPunch);
     rice::toggle("No scope overlay", &scopeOverlayRemover.enabled);
+    rice::toggle("No scope lines", &scopeOverlayRemover.hideLines);
     rice::toggle("No scope zoom", &noScopeZoom);
+    rice::toggle("No crosshair", &noCrosshair);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Hides the game's own crosshair. The noscope and recoil crosshairs still show.");
     rice::row("Flash reduction");
     ImGui::SliderInt("##Flash reduction", &visualsConfig.flashReduction, 0, 100, "%d%%");
     rice::endGroup();

@@ -285,6 +285,12 @@ struct Entity : GameClass<Entity, EntityPOD> {
     NETVAR2(droneTarget, "CDrone", "m_hMoveToThisEntity", int)
 
     NETVAR2(thrower, "CBaseGrenade", "m_hThrower", int)
+    NETVAR2(grenadeVelocity, "CBaseGrenade", "m_vecVelocity", Vector)
+    NETVAR2(explodeEffectTickBegin, "CBaseCSGrenadeProjectile", "m_nExplodeEffectTickBegin", int)
+
+    NETVAR2(pinPulled, "CBaseCSGrenade", "m_bPinPulled", bool)
+    NETVAR2(throwTime, "CBaseCSGrenade", "m_fThrowTime", float)
+    NETVAR2(throwStrength, "CBaseCSGrenade", "m_flThrowStrength", float)
 
     NETVAR2(mapHasBombTarget, "CCSGameRulesProxy", "m_bMapHasBombTarget", bool)
 

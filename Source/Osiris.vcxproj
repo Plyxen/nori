@@ -310,6 +310,7 @@
     <ClInclude Include="Hacks\EnginePrediction.h" />
     <ClInclude Include="Hacks\Features.h" />
     <ClInclude Include="Hacks\Glow.h" />
+    <ClInclude Include="Hacks\GrenadeMath.h" />
     <ClInclude Include="Hacks\Misc.h" />
     <ClInclude Include="Hacks\Sound.h" />
     <ClInclude Include="Hacks\StreamProofESP.h" />

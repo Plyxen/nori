@@ -284,6 +284,9 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     if (!aimAdjusted)
         features->misc.recoilControl(cmd, *globalContext->config);
 
+    const bool throwingGrenade{ features->misc.isThrowingGrenade() };
+    const bool tossAdjusted{ features->misc.superToss(cmd) };
+
     auto viewAnglesDelta{ cmd->viewangles - previousViewAngles };
     viewAnglesDelta.normalize();
     viewAnglesDelta.x = std::clamp(viewAnglesDelta.x, -features->misc.maxAngleDelta(), features->misc.maxAngleDelta());
@@ -292,7 +295,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     cmd->viewangles = previousViewAngles + viewAnglesDelta;
 
     cmd->viewangles.normalize();
-    features->misc.fixMovement(cmd, currentViewAngles.y);
+    features->misc.fixMovement(cmd, currentViewAngles.y, tossAdjusted);
 
     cmd->viewangles.x = std::clamp(cmd->viewangles.x, -89.0f, 89.0f);
     cmd->viewangles.y = std::clamp(cmd->viewangles.y, -180.0f, 180.0f);
@@ -305,7 +308,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     cmd->viewanglesBackup = cmd->viewangles;
     cmd->buttonsBackup = cmd->buttons;
 
-    if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), *globalContext->memory, cmd, aimAdjusted))
+    if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade)) // faked angles would throw the grenade the wrong way
         features->misc.fixMovement(cmd, currentViewAngles.y, true);
 
     return false;
@@ -368,6 +371,11 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
 
     if (stage == csgo::FrameStage::START)
         GameData::update(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), globalContext->getOtherInterfaces(), *globalContext->memory);
+
+    if (stage == csgo::FrameStage::START)
+        features->misc.updateGrenadeWarnings();
+
+    features->visuals.removeCrosshair(stage);
 
     if (stage == csgo::FrameStage::RENDER_START) {
         features->misc.preserveKillfeed();

@@ -55,6 +55,10 @@ public:
     void bunnyHop(csgo::UserCmd*) noexcept;
     void fakeBan(bool = false) noexcept;
     void nadePredict() noexcept;
+    [[nodiscard]] bool isThrowingGrenade() noexcept;
+    bool superToss(csgo::UserCmd* cmd) noexcept;
+    void updateGrenadeWarnings() noexcept;
+    void drawGrenadeWarnings(ImDrawList* drawList) noexcept;
     void fixTabletSignal() noexcept;
     void killMessage(const csgo::GameEvent& event) noexcept;
     void fixMovement(csgo::UserCmd* cmd, float yaw, bool force = false) noexcept;

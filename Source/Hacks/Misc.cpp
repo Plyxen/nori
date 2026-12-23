@@ -26,6 +26,7 @@
 #include "../ProtobufReader.h"
 
 #include "EnginePrediction.h"
+#include "GrenadeMath.h"
 #include "Features.h"
 #include "Misc.h"
 #include "../RiceTheme.h"
@@ -144,6 +145,8 @@ struct MiscConfig {
     bool disablePanoramablur{ false };
     bool killMessage{ false };
     bool nadePredict{ false };
+    bool superToss{ false };
+    bool grenadeWarning{ false };
     bool fixTabletSignal{ false };
     bool fastPlant{ false };
     bool fastStop{ false };
@@ -831,6 +834,138 @@ void Misc::nadePredict() noexcept
 
     nadeVar->onChangeCallbacks.size = 0;
     csgo::ConVar::from(retSpoofGadgets->client, nadeVar).setValue(miscConfig.nadePredict);
+}
+
+bool Misc::isThrowingGrenade() noexcept
+{
+    if (!localPlayer || !localPlayer.get().isAlive())
+        return false;
+
+    // released but not in the air yet: the throw uses the view angles of the tick it leaves the hand
+    const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, localPlayer.get().getActiveWeapon());
+    return activeWeapon.getPOD() != nullptr && activeWeapon.isGrenade() && !activeWeapon.pinPulled() && activeWeapon.throwTime() > 0.0f;
+}
+
+bool Misc::superToss(csgo::UserCmd* cmd) noexcept
+{
+    if (!miscConfig.superToss || !isThrowingGrenade())
+        return false;
+
+    const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, localPlayer.get().getActiveWeapon());
+    const auto angles = GrenadeMath::superTossAngles(cmd->viewangles, localPlayer.get().velocity(), activeWeapon.throwStrength());
+    if (!angles)
+        return false;
+
+    cmd->viewangles = *angles;
+    return true;
+}
+
+namespace {
+    struct GrenadeWarning {
+        csgo::Vector position;
+        float detonationTime;
+        float fuse;
+        bool fire;
+    };
+    std::vector<GrenadeWarning> grenadeWarnings; // guarded by GameData::Lock
+}
+
+void Misc::updateGrenadeWarnings() noexcept
+{
+    static int lastTick = 0;
+    if (lastTick == memory.globalVars->tickCount)
+        return;
+    lastTick = memory.globalVars->tickCount;
+
+    GameData::Lock lock;
+    grenadeWarnings.clear();
+    if (!miscConfig.grenadeWarning || !localPlayer || !localPlayer.get().isAlive() || !engineInterfaces.getEngine().isInGame())
+        return;
+
+    static const auto gravityVar = csgo::ConVar::from(retSpoofGadgets->client, interfaces.getCvar().findVar(csgo::sv_gravity));
+    const float gravity = gravityVar.getPOD() ? gravityVar.getFloat() : 800.0f;
+    const auto engineTrace = engineInterfaces.engineTrace();
+    const float now = memory.globalVars->currenttime;
+
+    for (const auto& projectile : GameData::projectiles()) {
+        if (projectile.danger == ProjectileData::Danger::None || projectile.exploded || projectile.detonated)
+            continue;
+        if (!projectile.thrownByEnemy && !projectile.thrownByLocalPlayer)
+            continue;
+
+        const auto entity = clientInterfaces.getEntityList().getEntityFromHandle(projectile.handle);
+        if (!entity || csgo::Entity::from(retSpoofGadgets->client, entity).getNetworkable().isDormant())
+            continue;
+
+        const bool fire = projectile.danger == ProjectileData::Danger::Fire;
+        const float fuse = fire ? GrenadeMath::molotovFuseTime : GrenadeMath::heFuseTime;
+        const float fuseLeft = fuse - (now - projectile.firstSeenTime);
+        if (fuseLeft <= 0.0f)
+            continue;
+
+        const auto landing = GrenadeMath::simulate(projectile.networkedOrigin, projectile.velocity, fuseLeft, memory.globalVars->intervalPerTick, gravity, fire,
+            [&](const csgo::Vector& from, const csgo::Vector& to) noexcept {
+                csgo::Trace trace;
+                engineTrace.traceRay({ from, to, 2.0f }, 0x208400B, entity, trace); // the mask the game's own preview uses
+                return GrenadeMath::Hit{ trace.fraction, trace.planeNormal };
+            });
+        grenadeWarnings.push_back({ landing.position, now + landing.time, fuse, fire });
+    }
+}
+
+void Misc::drawGrenadeWarnings(ImDrawList* drawList) noexcept
+{
+    if (!miscConfig.grenadeWarning)
+        return;
+
+    GameData::Lock lock;
+    if (grenadeWarnings.empty() || !GameData::local().exists || !GameData::local().alive)
+        return;
+
+    constexpr float maxDistance = 1200.0f;
+    constexpr float explosionRadius = 350.0f;
+    constexpr float fireRadius = 180.0f;
+    constexpr float circleRadius = 20.0f;
+
+    const auto display = ImGui::GetIO().DisplaySize;
+    const auto viewYaw = Helpers::deg2rad(engineInterfaces.getEngine().getViewAngles().y);
+
+    for (const auto& warning : grenadeWarnings) {
+        const auto toGrenade = warning.position - GameData::local().origin;
+        const float distance = toGrenade.length();
+        if (distance > maxDistance)
+            continue;
+
+        constexpr float margin = circleRadius + 24.0f;
+        ImVec2 pos;
+        if (!Helpers::worldToScreen(warning.position, pos) || pos.x < margin || pos.y < margin || pos.x > display.x - margin || pos.y > display.y - margin) {
+            // out of view: show which way it is, around the middle of the screen
+            const float forward = std::cos(viewYaw) * toGrenade.x + std::sin(viewYaw) * toGrenade.y;
+            const float right = std::sin(viewYaw) * toGrenade.x - std::cos(viewYaw) * toGrenade.y;
+            const float length = (std::max)(std::hypot(forward, right), 1.0f);
+            pos = display / 2 + ImVec2{ right / length, -forward / length } * (display.y * 0.32f);
+        }
+
+        const bool inRange = distance < (warning.fire ? fireRadius : explosionRadius);
+        const ImU32 color = inRange ? IM_COL32(235, 70, 60, 255) : IM_COL32(230, 180, 80, 255);
+        const float timeLeft = (std::max)(warning.detonationTime - memory.globalVars->currenttime, 0.0f);
+
+        drawList->AddCircleFilled(pos, circleRadius, rice::grey(18, 200), 32);
+        constexpr float pi = std::numbers::pi_v<float>;
+        drawList->PathArcTo(pos, circleRadius, -pi / 2, -pi / 2 + 2 * pi * std::clamp(timeLeft / warning.fuse, 0.0f, 1.0f), 32);
+        drawList->PathStroke(color, false, 2.5f);
+
+        const char* label = warning.fire ? "FIRE" : "HE";
+        const auto labelSize = ImGui::CalcTextSize(label);
+        drawList->AddText(ImFloor(pos - labelSize / 2), color, label);
+
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.0fm  %.1fs", distance * 0.0254f, timeLeft);
+        const auto textSize = ImGui::CalcTextSize(text);
+        const auto textPos = ImFloor(ImVec2{ pos.x - textSize.x / 2, pos.y + circleRadius + 4.0f });
+        drawList->AddText(textPos + ImVec2{ 1.0f, 1.0f }, IM_COL32(0, 0, 0, 200), text);
+        drawList->AddText(textPos, rice::grey(214, 255), text);
+    }
 }
 
 void Misc::fixTabletSignal() noexcept
@@ -2179,8 +2314,19 @@ void Misc::drawMainGUI() noexcept
     rice::toggle("Prepare revolver", &miscConfig.prepareRevolver);
     ImGui::hotkeyBeside("Prepare revolver Key", miscConfig.prepareRevolverKey);
     rice::toggle("Fast plant", &miscConfig.fastPlant);
-    rice::toggle("Grenade Prediction", &miscConfig.nadePredict);
     rice::toggle("Opposite Hand Knife", &miscConfig.oppositeHandKnife);
+    rice::endGroup();
+
+    rice::beginGroup("Grenades", 0);
+    rice::toggle("Grenade Prediction", &miscConfig.nadePredict);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Shows the path while you hold the pin pulled. While you move it doesn't include Super toss.");
+    rice::toggle("Super toss", &miscConfig.superToss);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Grenades thrown while moving go where you aim, as if you stood still. Height from jump throws is kept.\nTurn it off for running-throw lineups.");
+    rice::toggle("Grenade warning", &miscConfig.grenadeWarning);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Marks where enemy and your own HE grenades and molotovs will go off. Red means you are in range; walls are not checked.");
     rice::endGroup();
 
     rice::beginGroup("Clan tag", 0);
@@ -2502,6 +2648,8 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Hit sound", m.hitSound);
     read(j, "Quick healthshot key", m.quickHealthshotKey);
     read(j, "Grenade predict", m.nadePredict);
+    read(j, "Super toss", m.superToss);
+    read(j, "Grenade warning", m.grenadeWarning);
     read(j, "Fix tablet signal", m.fixTabletSignal);
     read(j, "Max angle delta", m.maxAngleDelta);
     read(j, "Fix tablet signal", m.fixTabletSignal);
@@ -2660,6 +2808,8 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Hit sound", hitSound);
     WRITE("Quick healthshot key", quickHealthshotKey);
     WRITE("Grenade predict", nadePredict);
+    WRITE("Super toss", superToss);
+    WRITE("Grenade warning", grenadeWarning);
     WRITE("Fix tablet signal", fixTabletSignal);
     WRITE("Max angle delta", maxAngleDelta);
     WRITE("Fix tablet signal", fixTabletSignal);
