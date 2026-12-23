@@ -137,6 +137,14 @@ bool Visuals::isZoomOn() noexcept
     return zoom;
 }
 
+bool Visuals::overridesScopeZoom() const noexcept
+{
+    if (!noScopeZoom || !localPlayer || !localPlayer.get().isAlive())
+        return false;
+    // also while unscoping, when the game is still easing the FOV back; the Zoom key keeps its own FOV
+    return localPlayer.get().isScoped() || !(zoom && visualsConfig.zoomKey.isToggled());
+}
+
 bool Visuals::isDeagleSpinnerOn() noexcept
 {
     return visualsConfig.deagleSpinner;
@@ -170,7 +178,15 @@ void Visuals::inverseRagdollGravity() noexcept
 
 void Visuals::colorWorld() noexcept
 {
-    if (!visualsConfig.world.enabled && !visualsConfig.sky.enabled)
+    // colors stay on the materials, so paint them white once after turning a color off
+    static bool worldColored = false;
+    static bool skyColored = false;
+    const bool restoreWorld = worldColored && !visualsConfig.world.enabled;
+    const bool restoreSky = skyColored && !visualsConfig.sky.enabled;
+    worldColored = visualsConfig.world.enabled;
+    skyColored = visualsConfig.sky.enabled;
+
+    if (!worldColored && !skyColored && !restoreWorld && !restoreSky)
         return;
 
     for (short h = interfaces.getMaterialSystem().firstMaterial(); h != interfaces.getMaterialSystem().invalidMaterial(); h = interfaces.getMaterialSystem().nextMaterial(h)) {
@@ -181,12 +197,17 @@ void Visuals::colorWorld() noexcept
 
         const std::string_view textureGroup = mat.getTextureGroupName();
 
-        if (visualsConfig.world.enabled && (textureGroup.starts_with("World") || textureGroup.starts_with("StaticProp"))) {
+        const bool isWorld = textureGroup.starts_with("World") || textureGroup.starts_with("StaticProp");
+        const bool isSky = textureGroup.starts_with("SkyBox");
+
+        if ((restoreWorld && isWorld) || (restoreSky && isSky)) {
+            mat.colorModulate(1.0f, 1.0f, 1.0f);
+        } else if (visualsConfig.world.enabled && isWorld) {
             if (visualsConfig.world.asColor3().rainbow)
                 mat.colorModulate(rainbowColor(memory.globalVars->realtime, visualsConfig.world.asColor3().rainbowSpeed));
             else
                 mat.colorModulate(visualsConfig.world.asColor3().color);
-        } else if (visualsConfig.sky.enabled && textureGroup.starts_with("SkyBox")) {
+        } else if (visualsConfig.sky.enabled && isSky) {
             if (visualsConfig.sky.asColor3().rainbow)
                 mat.colorModulate(rainbowColor(memory.globalVars->realtime, visualsConfig.sky.asColor3().rainbowSpeed));
             else
@@ -569,10 +590,10 @@ void Visuals::updateEventListeners(bool forceRemove) noexcept
     static DefaultEventListener listener;
     static bool listenerRegistered = false;
 
-    if ((bulletTracers.enabled || isEventLogEnabled()) && !listenerRegistered) {
+    if ((bulletTracers.enabled || needsShotEvents()) && !listenerRegistered) {
         engineInterfaces.getGameEventManager(memory.getEventDescriptor).addListener(&listener, csgo::bullet_impact);
         listenerRegistered = true;
-    } else if (((!bulletTracers.enabled && !isEventLogEnabled()) || forceRemove) && listenerRegistered) {
+    } else if (((!bulletTracers.enabled && !needsShotEvents()) || forceRemove) && listenerRegistered) {
         engineInterfaces.getGameEventManager(memory.getEventDescriptor).removeListener(&listener);
         listenerRegistered = false;
     }

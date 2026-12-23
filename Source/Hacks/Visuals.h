@@ -34,7 +34,7 @@ public:
     float viewModelFov() noexcept;
     float fov() noexcept;
     float farZ() noexcept;
-    bool removeScopeZoom() const noexcept { return noScopeZoom; }
+    bool overridesScopeZoom() const noexcept;
     bool thirdpersonActive() noexcept;
     bool thirdpersonAA() const noexcept;
 
