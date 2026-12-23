@@ -29,6 +29,32 @@ static class Program
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr h);
 
+    // Loading it twice would keep the DLL in the game after unhooking
+    static bool IsLoaded(Process game)
+    {
+        try
+        {
+            foreach (ProcessModule m in game.Modules)
+                if (Regex.IsMatch(m.ModuleName, @"Nori.*\.dll$", RegexOptions.IgnoreCase)) return true;
+        }
+        catch { } // not readable, or still starting
+        return false;
+    }
+
+    static bool StopIfLoaded()
+    {
+        foreach (var p in Process.GetProcessesByName("csgo"))
+        {
+            if (!IsLoaded(p)) continue;
+            Console.WriteLine("Nori is already loaded in CS:GO. Unhook it in the menu (or close the game), then start the loader again.");
+            Console.WriteLine("If you already unhooked: Nori v0.9.7 and older stay loaded until the game is closed.");
+            Console.WriteLine("Press Enter to exit...");
+            Console.ReadLine();
+            return true;
+        }
+        return false;
+    }
+
     static string Token()
     {
         try
@@ -62,6 +88,8 @@ static class Program
         var tagPath = Path.Combine(dir, LocalTag);
         var token = Token();
         var latestTag = "";
+
+        if (StopIfLoaded()) return;
 
         try
         {
@@ -145,6 +173,7 @@ static class Program
             Thread.Sleep(1000);
         }
 
+        if (StopIfLoaded()) return;
         Console.WriteLine("csgo.exe pid " + game.Id + " - injecting " + Path.GetFileName(dllPath));
         string err;
         bool ok = Inject(game.Id, dllPath, out err);

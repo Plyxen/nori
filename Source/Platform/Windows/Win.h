@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 #include <Platform/Macros/IsPlatform.h>
 #include <Utils/CharUtils.h>
 #include <Utils/Pad.h>
@@ -50,6 +52,13 @@ struct UnicodeString {
     }
 };
 
+// Windows 8 and later
+struct LdrDdagNode {
+    ListEntry modules;
+    void* serviceTagList;
+    unsigned long loadCount;
+};
+
 struct LdrDataTableEntry {
     ListEntry inLoadOrderLinks;
     ListEntry inMemoryOrderLinks;
@@ -59,6 +68,21 @@ struct LdrDataTableEntry {
     unsigned long sizeOfImage;
     UnicodeString fullDllName;
     UnicodeString baseDllName;
+    unsigned long flags;
+    unsigned short obsoleteLoadCount;
+    unsigned short tlsIndex;
+    ListEntry hashLinks;
+    unsigned long timeDateStamp;
+    void* entryPointActivationContext;
+    void* lock;
+    LdrDdagNode* ddagNode;
+    ListEntry nodeModuleLink;
 };
+
+#if IS_WIN32()
+static_assert(offsetof(LdrDataTableEntry, ddagNode) == 0x50 && offsetof(LdrDdagNode, loadCount) == 0xC);
+#elif IS_WIN64()
+static_assert(offsetof(LdrDataTableEntry, ddagNode) == 0x98 && offsetof(LdrDdagNode, loadCount) == 0x18);
+#endif
 
 }

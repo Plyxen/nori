@@ -105,6 +105,7 @@ void GlobalContext::swapWindowHook(SDL_Window* window)
     features->inventoryChanger.clearUnusedItemIconTextures();
 
     hooks->swapWindow(window);
+    unhookIfRequested();
 }
 
 #endif
@@ -200,6 +201,15 @@ void GlobalContext::renderFrame()
 
     ImGui::EndFrame();
     ImGui::Render();
+}
+
+// Runs after the frame is finished, so nothing still uses the menu or the hooks when they go away
+void GlobalContext::unhookIfRequested() noexcept
+{
+    if (!features->misc.unhook)
+        return;
+    features->misc.unhook = false;
+    hooks->uninstall(features->misc, features->glow, features->visuals, features->inventoryChanger);
 }
 
 void GlobalContext::enable()
