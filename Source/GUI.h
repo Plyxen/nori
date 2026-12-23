@@ -21,9 +21,11 @@ public:
     void handleToggle(Misc& misc, const OtherInterfaces& interfaces) noexcept;
     void updateColors(Config& config) const noexcept;
     void releaseTextures() noexcept; // before the game resets its device
+    [[nodiscard]] bool loadEastAsianFonts() noexcept; // call between frames, true when the font texture has to be rebuilt
     [[nodiscard]] bool isOpen() const noexcept { return open; }
 private:
     bool open = false;
+    bool eastAsianFontsLoaded = false;
 
     void renderMenuBar(Features& features) noexcept;
     void renderAimbotWindow(Config& config, bool contentOnly = false) noexcept;

@@ -241,6 +241,18 @@ static std::string gameVersion() noexcept
     return "?";
 }
 
+// The game is a 32-bit program: it closes itself when the 4 GB it can use are full, no matter how much memory the PC has.
+[[nodiscard]] static int usedMemory() noexcept
+{
+#if IS_WIN32()
+    MEMORYSTATUSEX status{ };
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status))
+        return static_cast<int>((status.ullTotalVirtual - status.ullAvailVirtual) >> 20);
+#endif
+    return 0;
+}
+
 static std::string windowsBuild() noexcept
 {
 #if IS_WIN32()
@@ -265,7 +277,7 @@ Misc::Misc(const ClientInterfaces& clientInterfaces, const EngineInterfaces& eng
 { 
     money = clientPatternFinder.money();
     appendShotLog("----------------------------------------");
-    appendShotLog(std::string{ "Nori " } + noriVersion + " loaded, built " __DATE__ " " __TIME__ ", CS:GO " + gameVersion() + ", Windows build " + windowsBuild());
+    appendShotLog(std::string{ "Nori " } + noriVersion + " loaded, built " __DATE__ " " __TIME__ ", CS:GO " + gameVersion() + ", Windows build " + windowsBuild() + ", game uses " + std::to_string(usedMemory()) + " of 4096 MB");
 }
 
 bool Misc::isRadarHackOn() noexcept
@@ -1422,9 +1434,26 @@ void Misc::shotDebugAim(const AimInfo& aim) noexcept
     currentAim = aim;
 }
 
+// a line for every 100 MB more, to see what fills up the game's memory
+static void logMemoryUse() noexcept
+{
+    static ULONGLONG nextCheck = 0;
+    static int logged = usedMemory();
+    const auto now = GetTickCount64();
+    if (now < nextCheck)
+        return;
+    nextCheck = now + 5000;
+
+    if (const int used = usedMemory(); used >= logged + 100 || used <= logged - 300) {
+        logged = used;
+        appendShotLog("Memory: game uses " + std::to_string(used) + " of 4096 MB" + (used > 3700 ? ", almost full: restart the game soon" : ""));
+    }
+}
+
 void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
 {
     const auto aim = std::exchange(currentAim, std::nullopt);
+    logMemoryUse();
     if (!needsShotEvents() || !localPlayer)
         return;
 
