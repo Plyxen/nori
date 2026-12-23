@@ -9,3 +9,13 @@ Loader/Osiris.dll
 Loader/token.txt
 share/
 CsgoChatTranslator*
+*.py
+*.pyc
+*.log
+__pycache__/
+hud_test/
+*.sln.DotSettings*
+/share/
+/shotlog.txt
+/Release/*.pdb
+**/obj/

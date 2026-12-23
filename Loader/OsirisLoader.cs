@@ -55,6 +55,7 @@ static class Program
 
     static void Main()
     {
+        ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2 (GitHub requires it)
         Console.Title = "Osiris Loader";
         var dir = AppDomain.CurrentDomain.BaseDirectory;
         var dllPath = Path.Combine(dir, LocalDll);
@@ -82,11 +83,26 @@ static class Program
             {
                 Console.WriteLine("Downloading " + latestTag + "...");
                 var tmp = dllPath + ".tmp";
+                var dlUrl = url;
+                if (!string.IsNullOrEmpty(url))
+                {
+                    var req = (HttpWebRequest)WebRequest.Create(url);
+                    req.UserAgent = "OsirisLoader";
+                    req.Accept = "application/octet-stream";
+                    req.AllowAutoRedirect = false;
+                    if (!string.IsNullOrEmpty(token)) req.Headers["Authorization"] = "Bearer " + token;
+                    try { using (var resp = (HttpWebResponse)req.GetResponse()) dlUrl = resp.Headers["Location"]; }
+                    catch (WebException we)
+                    {
+                        var r = we.Response as HttpWebResponse;
+                        if (r != null && (int)r.StatusCode >= 300 && (int)r.StatusCode < 400) dlUrl = r.Headers["Location"];
+                        else throw;
+                    }
+                }
                 using (var wc = new WebClient())
                 {
                     wc.Headers.Add("User-Agent", "OsirisLoader");
-                    if (!string.IsNullOrEmpty(token)) wc.Headers.Add("Authorization", "Bearer " + token);
-                    wc.DownloadFile(url, tmp);
+                    wc.DownloadFile(dlUrl, tmp);
                 }
                 if (File.Exists(dllPath)) File.Delete(dllPath);
                 File.Move(tmp, dllPath);
