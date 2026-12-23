@@ -193,6 +193,9 @@ void Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         const auto localPlayerEyePosition = localPlayer.get().getEyePosition();
 
         const auto aimPunch = activeWeapon.requiresRecoilControl() ? localPlayer.get().getAimPunch() : csgo::Vector{ };
+        // Without silent aim the player's view follows the target. Recoil is taken off the shot only,
+        // otherwise the crosshair would slide down during a spray, so the view is compared without it.
+        const auto viewPunch = config.aimbot[weaponIndex].silent ? aimPunch : csgo::Vector{ };
 
         for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); i++) {
             const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
@@ -214,7 +217,7 @@ void Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     const float sn = std::sin(rad);
                     bonePosition = origin + csgo::Vector{ relative.x * cs - relative.y * sn, relative.x * sn + relative.y * cs, relative.z };
                 }
-                const auto angle = calculateRelativeAngle(localPlayerEyePosition, bonePosition, cmd->viewangles + aimPunch);
+                const auto angle = calculateRelativeAngle(localPlayerEyePosition, bonePosition, cmd->viewangles + viewPunch);
                 
                 const auto fov = std::hypot(angle.x, angle.y);
                 if (fov > bestFov)
@@ -246,7 +249,7 @@ void Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             if (lastCommand == cmd->commandNumber - 1 && lastAngles.notNull() && config.aimbot[weaponIndex].silent)
                 cmd->viewangles = lastAngles;
 
-            auto angle = calculateRelativeAngle(localPlayerEyePosition, bestTarget, cmd->viewangles + aimPunch);
+            auto angle = calculateRelativeAngle(localPlayerEyePosition, bestTarget, cmd->viewangles + viewPunch);
             bool clamped{ false };
 
             if (std::abs(angle.x) > misc.maxAngleDelta() || std::abs(angle.y) > misc.maxAngleDelta()) {
@@ -257,8 +260,10 @@ void Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             
             angle /= config.aimbot[weaponIndex].smooth;
             cmd->viewangles += angle;
-            if (!config.aimbot[weaponIndex].silent)
+            if (!config.aimbot[weaponIndex].silent) {
                 engineInterfaces.getEngine().setViewAngles(cmd->viewangles);
+                cmd->viewangles -= aimPunch;
+            }
 
             if (config.aimbot[weaponIndex].autoScope && activeWeapon.nextPrimaryAttack() <= memory.globalVars->serverTime() && activeWeapon.isSniperRifle() && !localPlayer.get().isScoped())
                 cmd->buttons |= csgo::UserCmd::IN_ATTACK2;
