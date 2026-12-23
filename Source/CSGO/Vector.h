@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
 
 #include "../Helpers.h"
 #include "Utils.h"
@@ -26,6 +27,9 @@ struct Vector {
     {
         return !(a == b);
     }
+
+    // "vector = { }" would pick the float array overload below with a null pointer and crash, so reject it
+    Vector& operator=(std::nullptr_t) = delete;
 
     constexpr Vector& operator=(const float array[3]) noexcept
     {
