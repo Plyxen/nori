@@ -1564,9 +1564,12 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
         std::snprintf(buffer, sizeof(buffer), "Missed %s -> spread (%.1fu beside the target)", name.c_str(), shot.missDistance);
         break;
     case shot_tracker::MissReason::Resolver:
-        std::snprintf(buffer, sizeof(buffer), "Missed %s -> resolver (offset %+.0f deg, %.1fu beside the aim point)%s", name.c_str(), shot.resolverOffset, shot.missDistance, miscConfig.resolver ? " - switching" : "");
-        if (miscConfig.resolver)
+        if (miscConfig.resolver && shot.target >= 1 && shot.target <= 64 && resolverPlayers[shot.target].active) {
+            std::snprintf(buffer, sizeof(buffer), "Missed %s -> resolver (offset %+.0f deg, %.1fu beside the aim point) - switching", name.c_str(), shot.resolverOffset, shot.missDistance);
             resolverOnMiss(shot.target);
+        } else {
+            std::snprintf(buffer, sizeof(buffer), "Missed %s -> they were somewhere else (%.1fu beside the aim point)", name.c_str(), shot.missDistance);
+        }
         break;
     }
     logEvent(buffer, shot.details);
@@ -1689,7 +1692,8 @@ void Misc::antiAfkKick(csgo::UserCmd* cmd) noexcept
 void Misc::fixAnimationLOD(csgo::FrameStage stage) noexcept
 {
 #if IS_WIN32()
-    if (miscConfig.fixAnimationLOD && stage == csgo::FrameStage::RENDER_START) {
+    // the resolver needs enemies outside of the view to be animated as well
+    if ((miscConfig.fixAnimationLOD || miscConfig.resolver) && stage == csgo::FrameStage::RENDER_START) {
         if (!localPlayer)
             return;
 

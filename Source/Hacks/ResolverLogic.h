@@ -50,7 +50,8 @@ struct Player {
             heldBack = 0;
             updates = 0;
             animationVotes = 0;
-            active = tries > 0;
+            active = false;
+            side = 0;
             return;
         }
 
@@ -61,7 +62,7 @@ struct Player {
         for (auto bits = heldBack; bits; bits &= bits - 1)
             ++held;
         // a lost packet looks the same as a held back command, so one or two of them mean nothing
-        active = tries > 0 || (updates >= 8 && held * 3 >= updates);
+        active = updates >= 8 && held * 3 >= updates;
         if (!active) {
             side = 0;
             return;
@@ -83,8 +84,9 @@ struct Player {
 
     void missed() noexcept
     {
+        if (!active) // they can't turn the body away, so something else was wrong
+            return;
         ++tries;
-        active = true;
         side = sideAfterMisses(guess, tries);
     }
 
