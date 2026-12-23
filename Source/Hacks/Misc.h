@@ -139,7 +139,7 @@ public:
     void fromJson(const json& j) noexcept;
     void resetConfig() noexcept;
 
-    bool unhook = false;
+    bool unhook = false; // stays set, everything ends with it
 
 private:
     void logMiss(const shot_tracker::Shot& shot) noexcept;

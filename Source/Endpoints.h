@@ -385,8 +385,10 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
         features->misc.preserveKillfeed();
         features->misc.disablePanoramablur();
         features->visuals.colorWorld();
-        features->misc.updateEventListeners();
-        features->visuals.updateEventListeners();
+        if (!globalContext->removeListenersIfUnhooking()) {
+            features->misc.updateEventListeners();
+            features->visuals.updateEventListeners();
+        }
         if (localPlayer && features->visuals.thirdpersonActive() && features->visuals.thirdpersonAA() && features->antiAim.isEnabled())
             localPlayer.get().eyeAngles() = features->antiAim.getLastFakeAngles();
     }

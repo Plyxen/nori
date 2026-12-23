@@ -153,10 +153,32 @@ void GlobalContext::renderFrame()
 // Runs after the frame is finished, so nothing still uses the menu or the hooks when they go away
 void GlobalContext::unhookIfRequested() noexcept
 {
-    if (!features->misc.unhook)
+    if (!features->misc.unhook || uninstalled)
         return;
-    features->misc.unhook = false;
+
+    // The main thread takes the listeners off first (see removeListenersIfUnhooking), it stops doing so while a map loads
+    static int framesWaited = 0;
+    if (!listenersRemoved && ++framesWaited < 200)
+        return;
+
+    uninstalled = true;
     hooks->uninstall(features->misc, features->glow, features->visuals, features->inventoryChanger);
+}
+
+// The game fires events on the main thread, while the menu and the end of a frame may run on the render thread.
+// Listeners taken off there could be called or added again at the same time, and then be called after the unload.
+bool GlobalContext::removeListenersIfUnhooking() noexcept
+{
+    if (!features->misc.unhook)
+        return false;
+
+    if (!listenersRemoved) {
+        features->misc.updateEventListeners(true);
+        features->visuals.updateEventListeners(true);
+        gameEventListener->remove();
+        listenersRemoved = true;
+    }
+    return true;
 }
 
 void GlobalContext::enable()

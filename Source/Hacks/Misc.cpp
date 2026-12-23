@@ -2329,10 +2329,11 @@ void Misc::updateEventListeners(bool forceRemove) noexcept
     static DefaultEventListener listener;
     static bool listenerRegistered = false;
 
-    if (miscConfig.purchaseList.enabled && !listenerRegistered) {
+    const bool wanted = miscConfig.purchaseList.enabled && !forceRemove;
+    if (wanted && !listenerRegistered) {
         engineInterfaces.getGameEventManager(memory.getEventDescriptor).addListener(&listener, csgo::item_purchase);
         listenerRegistered = true;
-    } else if ((!miscConfig.purchaseList.enabled || forceRemove) && listenerRegistered) {
+    } else if (!wanted && listenerRegistered) {
         engineInterfaces.getGameEventManager(memory.getEventDescriptor).removeListener(&listener);
         listenerRegistered = false;
     }

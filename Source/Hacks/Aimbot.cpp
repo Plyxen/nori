@@ -99,13 +99,21 @@ static float handleBulletPenetration(const OtherInterfaces& interfaces, const Me
     return damage;
 }
 
-// Players of the past are not where the game's traces would find them, so only the world counts
+// Players of the past are not where the game's traces would find them, so only the world counts. The filter is also
+// asked about things that aren't entities (static props), so players are recognised by their address.
 struct WorldFilter : csgo::TraceFilter {
-    using TraceFilter::TraceFilter;
+    WorldFilter(const ClientInterfaces& clientInterfaces, int maxClients) noexcept : TraceFilter{ nullptr }
+    {
+        for (int i = 1; i <= maxClients && i < static_cast<int>(players.size()); ++i)
+            players[i] = clientInterfaces.getEntityList().getEntity(i);
+    }
+
     bool shouldHitEntity(csgo::EntityPOD* entity, int) override
     {
-        return entity != skip && !(entity && csgo::Entity::from(retSpoofGadgets->client, entity).isPlayer());
+        return std::find(players.begin() + 1, players.end(), entity) == players.end();
     }
+
+    std::array<csgo::EntityPOD*, 65> players{ };
 };
 
 static float scaleDamage(float damage, int hitgroup, const csgo::Entity& entity, const csgo::Entity& weapon, const csgo::WeaponInfo& weaponData) noexcept
@@ -122,7 +130,7 @@ struct ScanResult {
 };
 
 // Damage of a bullet to the point. pastHitgroup is the hitgroup at the point if the player was there in the past, or -1.
-static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::Entity& entity, const csgo::Entity& weapon, const csgo::WeaponInfo& weaponData, const csgo::Vector& eyePosition, const csgo::Vector& point, int pastHitgroup, bool allowFriendlyFire) noexcept
+static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::Entity& entity, const csgo::Entity& weapon, const csgo::WeaponInfo& weaponData, const csgo::Vector& eyePosition, const csgo::Vector& point, int pastHitgroup, const WorldFilter& worldFilter, bool allowFriendlyFire) noexcept
 {
     constexpr unsigned int shotMask = 0x4600400B;
     constexpr unsigned int hitboxContents = 0x40000000;
@@ -134,7 +142,6 @@ static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const Oth
     const auto direction = bullet_math::unit(point - eyePosition);
 
     csgo::TraceFilter filter{ localPlayer.get().getPOD() };
-    WorldFilter worldFilter{ localPlayer.get().getPOD() };
 
     for (int hitsLeft = 4; damage >= 1.0f && hitsLeft; --hitsLeft) {
         csgo::Trace trace;
@@ -342,6 +349,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     auto& backtrack = config.getFeatures().backtrack;
     const auto hitboxes = wantedHitboxes(cfg.bone);
     const bool bestDamage = cfg.bone == 1;
+    const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
     Target best;
 
     const auto scanPose = [&](const csgo::Entity& entity, int index, const Pose& pose) noexcept {
@@ -366,7 +374,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 if (!cfg.ignoreSmoke && memory.lineGoesThroughSmoke(eyePosition, point.position, 1))
                     continue;
 
-                const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyePosition, point.position, pose.simulationTime >= 0.0f ? capsule->hitgroup : -1, cfg.friendlyFire);
+                const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyePosition, point.position, pose.simulationTime >= 0.0f ? capsule->hitgroup : -1, worldFilter, cfg.friendlyFire);
                 if (scan.damage < 1.0f || scan.damage < neededDamage || (scan.throughWall && cfg.visibleOnly))
                     continue;
 
