@@ -481,7 +481,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     if (best.pose.simulationTime >= 0.0f)
         cmd->tickCount = backtrack.commandTick(memory, best.pose.simulationTime);
 
-    misc.shotDebugAim({ best.index, best.point.position, misc.resolverOffset(best.index), best.point.hitbox, best.damage, hitChance, best.fov, weaponIndex });
+    misc.shotDebugAim({ best.index, best.point.position, misc.resolverOffset(best.index), best.point.hitbox, best.damage, hitChance, best.fov, { best.pose.capsules.begin(), best.pose.capsules.begin() + best.pose.count }, weaponIndex });
 
     lastAngles = stillTurning ? cmd->viewangles : csgo::Vector{ 0.0f, 0.0f, 0.0f };
     lastCommand = cmd->commandNumber;

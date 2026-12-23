@@ -1516,6 +1516,7 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     shot.eyePosition = player.getEyePosition();
     shot.aimPoint = aim->point;
     shot.resolverOffset = aim->resolverOffset;
+    shot.body = aim->body;
 
     const auto punch = weapon.requiresRecoilControl() ? player.getAimPunch() : csgo::Vector{ };
     const auto error = Aimbot::calculateRelativeAngle(shot.eyePosition, shot.aimPoint, cmd->viewangles + punch);

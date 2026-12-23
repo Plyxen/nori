@@ -1,8 +1,11 @@
 #pragma once
 
+#include <vector>
+
 #include <CSGO/Vector.h>
 
 #include "../JsonForward.h"
+#include "BulletMath.h"
 #include "../Memory.h"
 #include <InventoryChanger/InventoryChanger.h>
 #include <Platform/Macros/IsPlatform.h>
@@ -43,6 +46,7 @@ public:
         float damage = 0.0f;
         float hitChance = -1.0f; // -1 if it was not calculated
         float fov = 0.0f;
+        std::vector<bullet_math::Capsule> body{ }; // the target's hitboxes
         int weaponIndex = 0; // the settings used, see weaponConfigNames
     };
 

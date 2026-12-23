@@ -4,8 +4,11 @@
 #include <deque>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <CSGO/Vector.h>
+
+#include "BulletMath.h"
 
 // Matches the server's answers (bullet impacts, damage) to the shots the aimbot fired.
 // The impact of a bullet that hits arrives before the damage, so a shot only counts as a miss a moment later.
@@ -20,10 +23,12 @@ struct Shot {
     float aimError = 0.0f; // how far beside the aim point the crosshair was, in units
     float resolverOffset = 0.0f;
     std::string details;
+    std::vector<bullet_math::Capsule> body; // the target's hitboxes as we saw them
 
     float impactTime = -1.0f;
     float missDistance = 0.0f;   // how far the bullet's line passes from the aim point
     float impactDistance = 0.0f; // how far the bullet got
+    bool throughBody = false;    // the bullet's line passes through a hitbox
     bool hit = false;
 
     [[nodiscard]] float aimDistance() const noexcept { return (aimPoint - eyePosition).length(); }
@@ -50,13 +55,14 @@ enum class MissReason {
 [[nodiscard]] inline MissReason missReason(const Shot& shot) noexcept
 {
     constexpr float onPoint = 5.0f;    // about the radius of a head
+    const bool onTarget = shot.body.empty() ? shot.missDistance <= onPoint : shot.throughBody;
     constexpr float bodyWidth = 16.0f;
 
     if (shot.aimError > onPoint)
         return MissReason::AimNotOnTarget;
     if (shot.impactDistance + bodyWidth < shot.aimDistance() && shot.missDistance <= bodyWidth)
         return MissReason::Blocked;
-    return shot.missDistance <= onPoint ? MissReason::Resolver : MissReason::Spread;
+    return onTarget ? MissReason::Resolver : MissReason::Spread;
 }
 
 class ShotTracker {
@@ -82,6 +88,9 @@ public:
         shot->missDistance = shot->impactTime < 0.0f ? miss : (std::min)(shot->missDistance, miss); // shotguns have many pellets
         shot->impactDistance = (std::max)(shot->impactDistance, distance);
         shot->impactTime = time;
+
+        const auto direction = bullet_math::unit(position - shot->eyePosition);
+        shot->throughBody = shot->throughBody || std::any_of(shot->body.begin(), shot->body.end(), [&](const auto& capsule) { return bullet_math::rayHitsCapsule(shot->eyePosition, direction, capsule); });
     }
 
     // returns the shot that did the damage
