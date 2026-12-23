@@ -68,7 +68,7 @@ static class Program
             Console.WriteLine("Checking updates (" + Repo + ")...");
             var json = ApiGet("https://api.github.com/repos/" + Repo + "/releases/latest", token);
             latestTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
-            var url = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]*Osiris[^\"]*\\.dll)\"").Groups[1].Value;
+            var url = Regex.Match(json, @"""url""\s*:\s*""(https://api\.github\.com/repos/[^""]*/releases/assets/\d+)""[^{}]*?""name""\s*:\s*""[^""]*Osiris[^""]*\.dll""").Groups[1].Value;
 
             var localTag = File.Exists(tagPath) ? File.ReadAllText(tagPath).Trim() : "";
             if (string.IsNullOrEmpty(url))
