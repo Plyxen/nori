@@ -584,12 +584,13 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
     static int currentConfig = -1;
 
     static std::u8string buffer;
+    static std::u8string selected; // kept apart from the text box, so typing a name can't select another config
 
     timeToNextConfigRefresh -= ImGui::GetIO().DeltaTime;
     if (timeToNextConfigRefresh <= 0.0f) {
         config.listConfigs();
-        if (const auto it = std::find(configItems.begin(), configItems.end(), buffer); it != configItems.end())
-            currentConfig = std::distance(configItems.begin(), it);
+        const auto it = std::find(configItems.begin(), configItems.end(), selected);
+        currentConfig = it != configItems.end() ? std::distance(configItems.begin(), it) : -1;
         timeToNextConfigRefresh = 0.1f;
     }
 
@@ -602,13 +603,13 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
         *out_text = (const char*)vector[idx].c_str();
         return true;
         }, &configItems, configItems.size(), 12) && currentConfig != -1)
-            buffer = configItems[currentConfig];
+            buffer = selected = configItems[currentConfig];
 
         ImGui::PushID(0);
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::InputTextWithHint("", "config name", &buffer, ImGuiInputTextFlags_EnterReturnsTrue)) {
-            if (currentConfig != -1)
-                config.rename(currentConfig, buffer);
+            if (currentConfig != -1 && config.rename(currentConfig, buffer))
+                selected = buffer;
         }
         ImGui::PopID();
         rice::endGroup();
@@ -619,8 +620,10 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
         if (ImGui::Button("Open config directory", { -1.0f, 25.0f }))
             config.openConfigDir();
 
-        if (ImGui::Button("Create config", { -1.0f, 25.0f }))
+        if (ImGui::Button("Create config", { -1.0f, 25.0f })) {
             config.add(interfaces, memory, buffer.c_str());
+            selected = buffer;
+        }
 
         if (ImGui::Button("Reset config", { -1.0f, 25.0f }))
             ImGui::OpenPopup("Config to reset");
@@ -635,8 +638,8 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
                 if (ImGui::Selectable(names[i])) {
                     switch (i) {
                     case 0: config.reset(interfaces, memory); updateColors(config); config.getFeatures().misc.updateClanTag(true); config.getFeatures().inventoryChanger.scheduleHudUpdate(); break;
-                    case 1: config.aimbot = { }; break;
-                    case 2: config.triggerbot = { }; break;
+                    case 1: config.resetAimbot(); break;
+                    case 2: config.resetTriggerbot(); break;
                     case 3: config.getFeatures().backtrack.configure(configurator); break;
                     case 4: config.getFeatures().antiAim.configure(configurator); break;
                     case 5: config.getFeatures().glow.resetConfig(); break;
@@ -668,6 +671,7 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
                     buffer = configItems[currentConfig];
                 else
                     buffer.clear();
+                selected = buffer;
             }
         }
         rice::endGroup();

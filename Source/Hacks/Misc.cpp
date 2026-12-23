@@ -222,6 +222,8 @@ bool Misc::isRadarHackOn() noexcept
 
 bool Misc::isMenuKeyPressed() noexcept
 {
+    if (!miscConfig.menuKey.isSet())
+        miscConfig.menuKey = KeyBind{ KeyBind::INSERT }; // without a key the menu could never be opened again
     return miscConfig.menuKey.isPressed();
 }
 

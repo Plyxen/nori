@@ -32,8 +32,10 @@ public:
     void save(const OtherInterfaces& interfaces, const Memory& memory, std::size_t) const noexcept;
     void add(const OtherInterfaces& interfaces, const Memory& memory, const char8_t*) noexcept;
     void remove(std::size_t) noexcept;
-    void rename(std::size_t, std::u8string_view newName) noexcept;
+    bool rename(std::size_t, std::u8string_view newName) noexcept;
     void reset(const OtherInterfaces& interfaces, const Memory& memory) noexcept;
+    void resetAimbot() noexcept;
+    void resetTriggerbot() noexcept;
     void listConfigs() noexcept;
     void createConfigDir() const noexcept;
     void openConfigDir() const noexcept;

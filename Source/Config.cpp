@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <initializer_list>
 #include <iomanip>
 #include <iterator>
 #include <system_error>
@@ -87,8 +88,6 @@ Config::Config(Features& features, const OtherInterfaces& interfaces, const Memo
 {
     listConfigs();
 
-    load(interfaces, memory, u8"default.json", false);
-
 #if IS_WIN32()
     LOGFONTW logfont;
     logfont.lfCharSet = ANSI_CHARSET;
@@ -99,6 +98,9 @@ Config::Config(Features& features, const OtherInterfaces& interfaces, const Memo
 #endif
 
     std::sort(std::next(systemFonts.begin()), systemFonts.end());
+
+    // after the font list is filled, so the saved ESP fonts are found in it
+    load(interfaces, memory, u8"default.json", false);
 }
 
 static void from_json(const json& j, ColorToggleRounding& ctr)
@@ -278,6 +280,33 @@ static void from_json(const json& j, Config::Style& s)
     }
 }
 
+// Settings equal to their default are not saved. These defaults were true in the files saved
+// before "Version" was added, so a missing value in such a file means true.
+static void restoreOldDefaults(json& j) noexcept
+{
+    if (j.contains("Version"))
+        return;
+
+    const auto setMissing = [&j](const char* section, std::initializer_list<const char*> keys) noexcept {
+        if (!j.contains(section) || !j[section].is_array())
+            return;
+
+        for (auto& weapon : j[section]) {
+            // weapons that were never set up stay blank
+            if (!weapon.is_object() || weapon.empty())
+                continue;
+
+            for (const auto key : keys) {
+                if (!weapon.contains(key))
+                    weapon[key] = true;
+            }
+        }
+    };
+
+    setMissing("Aimbot", { "Visible only", "Scoped only", "Between shots" });
+    setMissing("Triggerbot", { "Scoped only" });
+}
+
 void Config::load(const OtherInterfaces& interfaces, const Memory& memory, size_t id, bool incremental) noexcept
 {
     load(interfaces, memory, configs[id].c_str(), incremental);
@@ -289,11 +318,13 @@ void Config::load(const OtherInterfaces& interfaces, const Memory& memory, const
 
     if (std::ifstream in{ path / name }; in.good()) {
         j = json::parse(in, nullptr, false, true);
-        if (j.is_discarded())
+        if (!j.is_object()) // also when it could not be parsed
             return;
     } else {
         return;
     }
+
+    restoreOldDefaults(j);
 
     if (!incremental)
         reset(interfaces, memory);
@@ -504,6 +535,7 @@ void Config::save(const OtherInterfaces& interfaces, const Memory& memory, size_
 {
     json j;
 
+    j["Version"] = 1;
     j["Aimbot"] = aimbot;
     j["Aimbot On key"] = aimbotOnKey;
     to_json(j["Aimbot Key"], aimbotKey, {});
@@ -554,17 +586,44 @@ void Config::remove(size_t id) noexcept
     configs.erase(configs.cbegin() + id);
 }
 
-void Config::rename(size_t item, std::u8string_view newName) noexcept
+bool Config::rename(size_t item, std::u8string_view newName) noexcept
 {
+    if (newName.empty())
+        return false;
+
+    const auto from = path / configs[item];
+    const auto to = path / newName;
     std::error_code ec;
-    std::filesystem::rename(path / configs[item], path / newName, ec);
+    // renaming would replace another config, only a change of upper/lower case may find an existing file
+    if (std::filesystem::exists(to, ec) && !std::filesystem::equivalent(from, to, ec))
+        return false;
+
+    std::filesystem::rename(from, to, ec);
+    if (ec)
+        return false;
+
     configs[item] = newName;
+    return true;
+}
+
+void Config::resetAimbot() noexcept
+{
+    aimbot = { };
+    aimbotOnKey = false;
+    aimbotKey = { };
+    aimbotKeyMode = 0;
+}
+
+void Config::resetTriggerbot() noexcept
+{
+    triggerbot = { };
+    triggerbotHoldKey = { };
 }
 
 void Config::reset(const OtherInterfaces& interfaces, const Memory& memory) noexcept
 {
-    aimbot = { };
-    triggerbot = { };
+    resetAimbot();
+    resetTriggerbot();
     streamProofESP = { };
     style = { };
 
