@@ -7,6 +7,7 @@
 #include "imgui/imgui_impl_win32.h"
 
 #include "Hooks/WindowProcedureHook.h"
+#include "Platform/Windows/UnloadModule.h"
 #endif
 
 #include "EventListener.h"
@@ -186,7 +187,10 @@ HRESULT __stdcall present(IDirect3DDevice9* device, const RECT* src, const RECT*
     globalContext->features->inventoryChanger.clearUnusedItemIconTextures();
     //
 
-    return globalContext->hooks->originalPresent(device, src, dest, windowOverride, dirtyRegion);
+    // unhook last: the unload thread frees this code shortly after, and Present can block for a while
+    const auto result = globalContext->hooks->originalPresent(device, src, dest, windowOverride, dirtyRegion);
+    globalContext->unhookIfRequested();
+    return result;
 }
 
 #elif IS_LINUX()
@@ -609,7 +613,7 @@ DWORD WINAPI unload(LPVOID) noexcept
     const auto moduleHandle = globalContext->moduleHandle;
     _CRT_INIT(moduleHandle, DLL_PROCESS_DETACH, nullptr);
 
-    FreeLibraryAndExitThread(moduleHandle, 0);
+    unloadModuleAndExitThread(moduleHandle);
 }
 
 #endif

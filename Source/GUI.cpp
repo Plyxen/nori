@@ -110,10 +110,6 @@ void GUI::render(Hooks& hooks, const EngineInterfaces& engineInterfaces, const C
     } else {
         renderGuiStyle2(engineInterfaces, clientInterfaces, interfaces, memory, config);
     }
-    if (features.misc.unhook) {
-        hooks.uninstall(features.misc, features.glow, features.visuals, features.inventoryChanger);
-        features.misc.unhook = false;
-    }
 }
 
 void GUI::updateColors(Config& config) const noexcept

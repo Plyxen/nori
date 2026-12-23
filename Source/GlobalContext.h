@@ -81,6 +81,7 @@ public:
 
     void enable();
     void renderFrame();
+    void unhookIfRequested() noexcept;
 
     GlobalContextState state = GlobalContextState::NotInitialized;
 
