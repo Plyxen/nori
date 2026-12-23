@@ -29,18 +29,6 @@ static csgo::Vector yawDirection(float yaw) noexcept
     return csgo::Vector::fromAngle({ 0.0f, yaw, 0.0f });
 }
 
-bool AntiAim::LowerBodyTimer::advance(float time, float speed) noexcept
-{
-    if (speed > 0.1f) {
-        nextUpdate = time + 0.22f;
-        return false;
-    }
-    if (time <= nextUpdate && nextUpdate - time < 2.0f) // the time starts again on a new map
-        return false;
-    nextUpdate = time + 1.1f;
-    return true;
-}
-
 // the enemy closest to the crosshair
 csgo::EntityPOD* AntiAim::findTarget(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, const csgo::Vector& viewAngles) const noexcept
 {
@@ -140,7 +128,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         return false;
 
     const auto player = localPlayer.get();
-    const bool lowerBodyUpdate = lowerBodyTimer.advance(memory.globalVars->serverTime(), player.velocity().length2D());
+    const bool lowerBodyUpdate = serverBody.lowerBodyDue(memory.globalVars->serverTime(), player.velocity().length2D());
     const bool startOfPacket = commandWasSent;
     commandWasSent = sendPacket;
 
@@ -227,8 +215,8 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         if (!sendPacket) {
             if (moveLowerBody)
                 commandYaw = fakeYaw - side * 2.0f * limit;
-            else if (lowerBodyUpdate)
-                commandYaw = fakeYaw; // don't let the lower body give the side away
+            else if (lowerBodyUpdate) // don't let the lower body give the side away, but be far enough for it to move
+                commandYaw = fakeYaw + side * (std::min)(amount - ServerBody::lowerBodyThreshold - 5.0f, 0.0f);
             else
                 commandYaw = fakeYaw + side * (amount + limit);
         }
@@ -246,6 +234,16 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     }
     visualValid = true;
     return true;
+}
+
+void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd) noexcept
+{
+    if (!localPlayer || !localPlayer.get().isAlive())
+        return;
+
+    const auto player = localPlayer.get();
+    const auto animState = player.getAnimstate();
+    serverBody.advance(memory.globalVars->serverTime(), cmd->viewangles.y, player.velocity().length2D(), player.getMaxDesyncAngle(), animState ? animState->stopToFullRunningFraction : 0.0f);
 }
 
 void AntiAim::updateInput() noexcept

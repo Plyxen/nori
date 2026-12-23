@@ -2,6 +2,7 @@
 
 #include <CSGO/Vector.h>
 #include "../InputUtil.h"
+#include "ServerBody.h"
 
 namespace csgo { struct UserCmd; struct EntityPOD; }
 
@@ -16,6 +17,8 @@ class AntiAim {
 public:
     // sendPacket is false if the command is held back; the desync may hold back more of them
     bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool& sendPacket) noexcept;
+    // call for every command, after its angles are final
+    void commandCreated(const Memory& memory, const csgo::UserCmd* cmd) noexcept;
     void updateInput() noexcept;
 
     [[nodiscard]] bool isEnabled() const noexcept { return enabled; }
@@ -81,12 +84,6 @@ private:
         MANUAL_BACK
     };
 
-    // The server moves the lower body yaw to the eye yaw a while after the player stopped
-    struct LowerBodyTimer {
-        float nextUpdate = 0.0f;
-        [[nodiscard]] bool advance(float time, float speed) noexcept;
-    };
-
     [[nodiscard]] csgo::EntityPOD* findTarget(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, const csgo::Vector& viewAngles) const noexcept;
     [[nodiscard]] int chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw) noexcept;
 
@@ -110,7 +107,7 @@ private:
     KeyBind rightKey;
     KeyBind backKey;
 
-    LowerBodyTimer lowerBodyTimer;
+    ServerBody serverBody;
     int manualYaw = MANUAL_NONE;
     bool inverted = false;
     int autoSide = 1;

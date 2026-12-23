@@ -314,6 +314,8 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade, sendPacketNow)) // faked angles would throw the grenade the wrong way
         features->misc.fixMovement(cmd, currentViewAngles.y, true);
 
+    features->antiAim.commandCreated(*globalContext->memory, cmd);
+
     return false;
 }
 
