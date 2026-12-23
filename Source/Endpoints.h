@@ -440,14 +440,14 @@ void FASTCALL_CONV SurfaceHooks::setDrawColor(FASTCALL_THIS(csgo::SurfacePOD* th
 
 void FASTCALL_CONV ClientModeHooks::overrideView(FASTCALL_THIS(csgo::ClientMode* thisptr), csgo::ViewSetup* setup) noexcept
 {
-    const bool scopedNoZoom = localPlayer && localPlayer.get().isScoped() && globalContext->features->visuals.removeScopeZoom();
-    if (localPlayer && !localPlayer.get().isScoped())
-        setup->fov += globalContext->features->visuals.fov();
-    else if (scopedNoZoom)
+    const bool noZoom = globalContext->features->visuals.overridesScopeZoom();
+    if (noZoom)
         setup->fov = 90.0f + globalContext->features->visuals.fov();
+    else if (localPlayer && !localPlayer.get().isScoped())
+        setup->fov += globalContext->features->visuals.fov();
     setup->farZ += globalContext->features->visuals.farZ() * 10;
     globalContext->hooks->clientModeHooks.getOriginalOverrideView()(thisptr, setup);
-    if (scopedNoZoom)
+    if (noZoom)
         setup->fov = 90.0f + globalContext->features->visuals.fov();
 }
 

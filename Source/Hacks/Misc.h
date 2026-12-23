@@ -26,7 +26,7 @@ class Visuals;
 class Config;
 struct DemoPlaybackParameters;
 
-bool isEventLogEnabled() noexcept;
+bool needsShotEvents() noexcept;
 
 class Misc {
 public:
@@ -62,7 +62,6 @@ public:
     void autoStop(csgo::UserCmd* cmd, float viewYaw, bool aiming = false) noexcept;
     void fakeLag(bool& sendPacket) noexcept;
     void fakeCrouch(csgo::UserCmd* cmd) noexcept;
-    int fakeCrouchMaxTicks() noexcept;
     float resolverOffset(int entityIndex) noexcept;
     void resolverOnMiss(int entityIndex) noexcept;
     void resolverOnHit(int entityIndex) noexcept;

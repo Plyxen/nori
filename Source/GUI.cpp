@@ -19,6 +19,7 @@
 #include "imguiCustom.h"
 
 #include "GUI.h"
+#include "Version.h"
 #include "RiceTheme.h"
 #include "Config.h"
 #include "ConfigStructs.h"
@@ -740,5 +741,5 @@ void GUI::renderGuiStyle2(const EngineInterfaces& engineInterfaces, const Client
     case 11: renderConfigWindow(interfaces, memory, config, true); break;
     }
 
-    rice::endShell(pages[shownPage].name, "v0.9.7");
+    rice::endShell(pages[shownPage].name, noriVersion);
 }

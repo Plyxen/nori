@@ -29,6 +29,12 @@
 #include "Features.h"
 #include "Misc.h"
 #include "../RiceTheme.h"
+#include "../Version.h"
+
+#include <Platform/Macros/IsPlatform.h>
+#if IS_WIN32()
+#include <Platform/Windows/UserDocumentsFolderPath.h>
+#endif
 
 #include <CSGO/PODs/ConVar.h>
 #include <CSGO/Constants/ClassId.h>
@@ -201,6 +207,8 @@ struct MiscConfig {
     OffscreenEnemies offscreenEnemies;
 } miscConfig;
 
+static void appendShotLog(const std::string& text) noexcept;
+
 Misc::Misc(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& otherInterfaces, const Memory& memory, const ClientPatternFinder& clientPatternFinder, const EnginePatternFinder& enginePatternFinder)
     : clientInterfaces{ clientInterfaces }
     , engineInterfaces{ engineInterfaces }
@@ -213,6 +221,7 @@ Misc::Misc(const ClientInterfaces& clientInterfaces, const EngineInterfaces& eng
     , demoFileEndReached{ clientPatternFinder.demoFileEndReached() }
 { 
     money = clientPatternFinder.money();
+    appendShotLog(std::string{ "Nori " } + noriVersion + " loaded"); // so the file exists before the first shot
 }
 
 bool Misc::isRadarHackOn() noexcept
@@ -729,7 +738,7 @@ void Misc::disablePanoramablur() noexcept
 
 void Misc::quickReload(csgo::UserCmd* cmd) noexcept
 {
-    if (miscConfig.quickReload) {
+    if (miscConfig.quickReload && localPlayer) {
         static csgo::EntityPOD* reloadedWeapon = nullptr;
 
         if (reloadedWeapon) {
@@ -1044,6 +1053,10 @@ void Misc::autoStop(csgo::UserCmd* cmd, float viewYaw, bool aiming) noexcept
     cmd->sidemove = std::clamp(-speed * std::sin(radians), -450.0f, 450.0f);
 }
 
+// The server runs at most 16 commands per packet (sv_maxusrcmdprocessticks) and drops the rest. Its value can't be
+// read from the client, so stay a little under the default.
+static constexpr int maxChokedCommands = 14;
+
 void Misc::fakeLag(bool& sendPacket) noexcept
 {
     // fake crouch (fake duck): choke the duck/un-duck alternation and send only the ducked tail command
@@ -1051,7 +1064,7 @@ void Misc::fakeLag(bool& sendPacket) noexcept
         && localPlayer && localPlayer.get().isAlive() && (localPlayer.get().flags() & 1)
         && engineInterfaces.getEngine().isInGame()) {
         if (const auto netChannel = engineInterfaces.getEngine().getNetworkChannel(); netChannel) {
-            sendPacket = netChannel->chokedPackets >= fakeCrouchMaxTicks();
+            sendPacket = netChannel->chokedPackets >= maxChokedCommands;
             return;
         }
     }
@@ -1069,7 +1082,7 @@ void Misc::fakeLag(bool& sendPacket) noexcept
     if (!netChannel)
         return;
 
-    const int limit = std::max(1, miscConfig.fakeLagLimit);
+    const int limit = std::clamp(miscConfig.fakeLagLimit, 1, maxChokedCommands);
     int chokeLimit{ 0 };
 
     switch (miscConfig.fakeLagMode) {
@@ -1175,9 +1188,9 @@ bool Misc::eventLogEnabled() noexcept
     return miscConfig.eventLog;
 }
 
-bool isEventLogEnabled() noexcept
+bool needsShotEvents() noexcept
 {
-    return miscConfig.eventLog;
+    return miscConfig.eventLog || miscConfig.resolver; // the resolver learns from hits and misses
 }
 
 bool Misc::streamProofEnabled() noexcept
@@ -1185,52 +1198,56 @@ bool Misc::streamProofEnabled() noexcept
     return miscConfig.streamProof;
 }
 
-static void appendShotLog(const char* path, const std::string& text) noexcept
+#if IS_WIN32()
+static std::FILE* openShotLog() noexcept
 {
-    if (std::FILE* file = std::fopen(path, "a")) {
+    // Next to the cheat DLL, so a tester only has to send shotlog.txt from the folder they loaded it from.
+    // Wide paths: a narrow fopen can't open folders with accented letters in the name.
+    static const std::wstring besideDll = [] {
+        HMODULE self{ };
+        wchar_t path[MAX_PATH]{ };
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&openShotLog), &self))
+            return std::wstring{ };
+        if (const auto length = GetModuleFileNameW(self, path, MAX_PATH); length == 0 || length >= MAX_PATH)
+            return std::wstring{ };
+        std::wstring result{ path };
+        result.resize(result.find_last_of(L"\\/") + 1);
+        return result + L"shotlog.txt";
+    }();
+
+    if (!besideDll.empty()) {
+        if (const auto file = _wfopen(besideDll.c_str(), L"a"))
+            return file;
+    }
+
+    // only when the DLL's folder can't be written to
+    static const std::wstring inDocuments = std::wstring{ UserDocumentsFolderPath{ }.get() } + L"\\nori_shotlog.txt";
+    return _wfopen(inDocuments.c_str(), L"a");
+}
+#endif
+
+static void appendShotLog(const std::string& text) noexcept
+{
+#if IS_WIN32()
+    if (const auto file = openShotLog()) {
         SYSTEMTIME st{ };
         GetLocalTime(&st);
-        std::fprintf(file, "[%02u:%02u:%02u] %s\n", st.wHour, st.wMinute, st.wSecond, text.c_str());
+        std::fprintf(file, "[%04u-%02u-%02u %02u:%02u:%02u] %s\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, text.c_str());
         std::fclose(file);
     }
+#endif
 }
 
 void Misc::logEvent(std::string text) noexcept
 {
+    if (!miscConfig.eventLog)
+        return;
+
     if (eventLogEntries.size() >= 8)
         eventLogEntries.pop_front();
     eventLogEntries.push_back({ memory.globalVars ? memory.globalVars->realtime : 0.0f, text });
 
-    // The shot log lives next to the cheat DLL, so a tester only needs to send shotlog.txt from the DLL folder.
-    {
-        HMODULE self{ };
-        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                reinterpret_cast<LPCWSTR>(&appendShotLog), &self) && self) {
-            wchar_t widePath[MAX_PATH]{ };
-            if (GetModuleFileNameW(self, widePath, MAX_PATH)) {
-                std::wstring folder = widePath;
-                if (const auto slash = folder.find_last_of(L"\\/"); slash != std::wstring::npos)
-                    folder.resize(slash + 1);
-                folder += L"shotlog.txt";
-                char narrowPath[MAX_PATH * 2]{ };
-                if (WideCharToMultiByte(CP_UTF8, 0, folder.c_str(), -1, narrowPath, sizeof(narrowPath), nullptr, nullptr))
-                    appendShotLog(narrowPath, text);
-            }
-        }
-    }
-
-    // Fallbacks on any Windows PC (friend testers):
-    char path[MAX_PATH]{ };
-    if (const char* profile = std::getenv("USERPROFILE"); profile && *profile) {
-        std::snprintf(path, sizeof(path), "%s\\Documents\\osiris-csgo\\shotlog.txt", profile);
-        appendShotLog(path, text);
-        std::snprintf(path, sizeof(path), "%s\\Documents\\osiris_shotlog.txt", profile);
-        appendShotLog(path, text);
-    }
-    if (const char* temp = std::getenv("TEMP"); temp && *temp) {
-        std::snprintf(path, sizeof(path), "%s\\osiris_shotlog.txt", temp);
-        appendShotLog(path, text);
-    }
+    appendShotLog(text);
 }
 
 void Misc::shotDebugAim(int entityIndex, const csgo::Vector& aimPoint, float resolverOffset, float inaccuracy) noexcept
@@ -1244,7 +1261,7 @@ void Misc::shotDebugAim(int entityIndex, const csgo::Vector& aimPoint, float res
 
 void Misc::armShotDebug() noexcept
 {
-    if (!miscConfig.eventLog || !shotDebug.hasAim || !localPlayer)
+    if (!needsShotEvents() || !shotDebug.hasAim || !localPlayer)
         return;
 
     shotDebug.pending = true;
@@ -1262,7 +1279,7 @@ void Misc::armShotDebug() noexcept
 
 void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
 {
-    if (!miscConfig.eventLog || !localPlayer)
+    if (!needsShotEvents() || !localPlayer)
         return;
 
     auto engine = engineInterfaces.getEngine();
@@ -1291,7 +1308,7 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
 
 void Misc::shotDebugOnImpact(const csgo::GameEvent& event) noexcept
 {
-    if (!miscConfig.eventLog || !shotDebug.pending || !localPlayer)
+    if (!needsShotEvents() || !shotDebug.pending || !localPlayer)
         return;
 
     auto engine = engineInterfaces.getEngine();
@@ -1380,16 +1397,6 @@ void Misc::drawEventLog(ImDrawList* drawList) noexcept
     }
 }
 
-int Misc::fakeCrouchMaxTicks() noexcept
-{
-    static const int maxTicks = [this] {
-        const auto pod = interfaces.getCvar().findVar("sv_maxusrcmdprocessticks");
-        const int value = pod ? csgo::ConVar::from(retSpoofGadgets->client, pod).getInt() : 0;
-        return value >= 8 && value <= 64 ? value : 14;
-    }();
-    return maxTicks;
-}
-
 void Misc::fakeCrouch(csgo::UserCmd* cmd) noexcept
 {
     if (!miscConfig.fakeCrouch)
@@ -1407,7 +1414,7 @@ void Misc::fakeCrouch(csgo::UserCmd* cmd) noexcept
 
     // classic fake duck: toggle IN_DUCK inside the choke window, the server only processes the ducked tail command
     cmd->buttons |= csgo::UserCmd::IN_BULLRUSH;
-    if (netChannel->chokedPackets >= fakeCrouchMaxTicks() / 2)
+    if (netChannel->chokedPackets >= maxChokedCommands / 2)
         cmd->buttons |= csgo::UserCmd::IN_DUCK;
     else
         cmd->buttons &= ~csgo::UserCmd::IN_DUCK;
@@ -2157,7 +2164,7 @@ void Misc::drawMainGUI() noexcept
     ImGui::hotkeyBeside("Slowwalk Key", miscConfig.slowwalkKey);
     rice::toggle("Fake crouch", &miscConfig.fakeCrouch);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Fake duck: while the key is held (or always when unbound) the cheat chokes packets and toggles ducking so the server sees you crouched while you keep standing speed.");
+        ImGui::SetTooltip("Fake duck: while the key is held (or always when unbound) you bob between standing and crouching, but others only see you crouched. Works on the ground and replaces fake lag while active.");
     ImGui::hotkeyBeside("Fake crouch key", miscConfig.fakeCrouchKey);
     rice::toggle("Fast duck", &miscConfig.fastDuck);
     rice::toggle("Fast Stop", &miscConfig.fastStop);
@@ -2300,6 +2307,8 @@ void Misc::drawInterfaceGUI() noexcept
     ImGui::PopID();
     ImGuiCustom::colorPicker("Bomb timer", miscConfig.bombTimer);
     rice::toggle("Event log", &miscConfig.eventLog);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Shows hits and misses on screen and saves them to shotlog.txt next to the DLL.");
     rice::endGroup();
 
     rice::beginGroup("Crosshair", 0);
