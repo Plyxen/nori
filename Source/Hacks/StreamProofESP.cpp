@@ -261,7 +261,7 @@ struct FontPush {
                     return font.medium;
                 return font.tiny;
             }(it->second, distance);
-            // those fonts live in the game ImGui context's atlas; the stream-proof overlay has its own atlas
+            // only fonts from the current atlas can be pushed
             if (espFont && espFont->ContainerAtlas == ImGui::GetIO().Fonts)
                 ImGui::PushFont(espFont);
             else

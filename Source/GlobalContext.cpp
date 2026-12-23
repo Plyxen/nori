@@ -9,7 +9,6 @@
 
 #include "SdlFunctions.h"
 #endif
-#include "StreamProofOverlay.h"
 
 #include "EventListener.h"
 #include "GameData.h"
@@ -110,80 +109,24 @@ void GlobalContext::swapWindowHook(SDL_Window* window)
 
 #endif
 
-static StreamProofOverlay* streamProofOverlay = nullptr;
-bool g_streamProofOverlayFrame = false;
-
-void cleanupStreamProofOverlay() noexcept
-{
-    if (streamProofOverlay) {
-        streamProofOverlay->shutdown();
-        delete streamProofOverlay;
-        streamProofOverlay = nullptr;
-    }
-}
-
 void GlobalContext::renderFrame()
 {
     ImGui::NewFrame();
 
     if (const auto& displaySize = ImGui::GetIO().DisplaySize; displaySize.x > 0.0f && displaySize.y > 0.0f) {
-        const bool streamProof = features && config && features->misc.streamProofEnabled();
-
-        if (streamProof && !streamProofOverlay) {
-            streamProofOverlay = new StreamProofOverlay();
-            if (!streamProofOverlay->initialize()) {
-                delete streamProofOverlay;
-                streamProofOverlay = nullptr;
-            }
-        }
-        if (!streamProof && streamProofOverlay)
-            cleanupStreamProofOverlay();
-
-        // overlay lifecycle is tied to being in a map: destroy it outside the game (map load/transition)
-        // so the extra D3D device is never touched while the game re-creates its own device
-        const bool inGame = getEngineInterfaces().getEngine().isInGame();
-        if (streamProof && !inGame && streamProofOverlay)
-            cleanupStreamProofOverlay();
-
-        const bool overlayActive = streamProof && inGame && streamProofOverlay && streamProofOverlay->isReady();
-
-        const auto drawOverlay = [&]() {
-            StreamProofESP::render(*memory, *config);
-            features->misc.purchaseList();
-            features->misc.noscopeCrosshair(ImGui::GetBackgroundDrawList());
-            features->misc.recoilCrosshair(ImGui::GetBackgroundDrawList());
-            features->misc.drawOffscreenEnemies(ImGui::GetBackgroundDrawList());
-            features->misc.drawBombTimer();
-            features->misc.drawGrenadeWarnings(ImGui::GetBackgroundDrawList());
-            features->misc.spectatorList();
-            features->visuals.hitMarker(nullptr, ImGui::GetBackgroundDrawList());
-            features->visuals.drawMolotovHull(ImGui::GetBackgroundDrawList());
-            features->misc.watermark(*config);
-            features->misc.drawEventLog(ImGui::GetBackgroundDrawList());
-            features->antiAim.drawVisuals(ImGui::GetBackgroundDrawList(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getEngineInterfaces(), *memory);
-        };
-
-        if (overlayActive) {
-            // stream proof: draw the whole overlay on the capture-excluded window, keep the game frame clean.
-            // The second Present + fullscreen DWM colorkey composition is the main frame-time cost, so cap the
-            // overlay redraw rate (~70 fps) instead of presenting it every game frame (kills the 1% lows).
-            static ULONGLONG lastOverlayPresent{ 0 };
-            const ULONGLONG now = GetTickCount64();
-            if (now - lastOverlayPresent >= 14) {
-                lastOverlayPresent = now;
-                const ImGuiIO gameIo = ImGui::GetIO();
-                if (streamProofOverlay->beginFrame(gameIo)) {
-                    drawOverlay();
-                    if (gui->isOpen())
-                        gui->render(*hooks, getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getOtherInterfaces(), *memory, *config);
-                    streamProofOverlay->endFrame();
-                } else {
-                    cleanupStreamProofOverlay(); // resize/transition: rebuild the overlay device fresh next frame
-                }
-            }
-        } else if (!streamProof) {
-            drawOverlay();
-        }
+        StreamProofESP::render(*memory, *config);
+        features->misc.purchaseList();
+        features->misc.noscopeCrosshair(ImGui::GetBackgroundDrawList());
+        features->misc.recoilCrosshair(ImGui::GetBackgroundDrawList());
+        features->misc.drawOffscreenEnemies(ImGui::GetBackgroundDrawList());
+        features->misc.drawBombTimer();
+        features->misc.drawGrenadeWarnings(ImGui::GetBackgroundDrawList());
+        features->misc.spectatorList();
+        features->visuals.hitMarker(nullptr, ImGui::GetBackgroundDrawList());
+        features->visuals.drawMolotovHull(ImGui::GetBackgroundDrawList());
+        features->misc.watermark(*config);
+        features->misc.drawEventLog(ImGui::GetBackgroundDrawList());
+        features->antiAim.drawVisuals(ImGui::GetBackgroundDrawList(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getEngineInterfaces(), *memory);
 
         features->aimbot.updateInput(*config);
         features->visuals.updateInput();
@@ -198,7 +141,7 @@ void GlobalContext::renderFrame()
         if (menuWasOpen && !gui->isOpen())
             config->logSettings();
 
-        if (gui->isOpen() && !overlayActive)
+        if (gui->isOpen())
             gui->render(*hooks, getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getOtherInterfaces(), *memory, *config);
     }
 

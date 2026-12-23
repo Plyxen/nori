@@ -34,7 +34,7 @@ using Microsoft::WRL::ComPtr;
 
 #include "../../Source/Resources/Shaders/Build/default_vs.h"
 
-// DirectX data - per ImGui context (the game and the stream-proof overlay each have their own device)
+// DirectX data - per ImGui context
 struct ImGui_ImplDX9_State {
     LPDIRECT3DDEVICE9        pd3dDevice = NULL;
     LPDIRECT3DVERTEXBUFFER9  pVB = NULL;

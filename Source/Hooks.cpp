@@ -31,7 +31,6 @@
 #include "GameData.h"
 #include "GUI.h"
 #include "Hooks.h"
-#include "StreamProofOverlay.h"
 #include "Memory.h"
 
 #include "Hacks/Aimbot.h"
@@ -145,7 +144,6 @@ void Hooks::install() noexcept
 
 void Hooks::uninstall(Misc& misc, Glow& glow, Visuals& visuals, inventory_changer::InventoryChanger& inventoryChanger) noexcept
 {
-    cleanupStreamProofOverlay();
     misc.updateEventListeners(true);
     visuals.updateEventListeners(true);
 

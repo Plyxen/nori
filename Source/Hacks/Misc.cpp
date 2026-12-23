@@ -145,7 +145,6 @@ struct MiscConfig {
     KeyBind fakeCrouchKey;
     bool resolver{ false };
     bool eventLog{ true };
-    bool streamProof{ false };
     bool disableModelOcclusion{ false };
     bool nameStealer{ false };
     bool disablePanoramablur{ false };
@@ -1367,11 +1366,6 @@ bool needsShotEvents() noexcept
     return miscConfig.eventLog || miscConfig.resolver; // the resolver learns from hits and misses
 }
 
-bool Misc::streamProofEnabled() noexcept
-{
-    return miscConfig.streamProof;
-}
-
 #if IS_WIN32()
 static std::FILE* openShotLog() noexcept
 {
@@ -2478,9 +2472,6 @@ void Misc::drawMainGUI() noexcept
         ImGui::EndPopup();
     }
     ImGui::PopID();
-    rice::toggle("Stream proof", &miscConfig.streamProof);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draws the overlay (ESP, HUD, event log, crosshairs, AA visuals) in a capture-excluded window: invisible in OBS / Discord screen share and still visible on your monitor. Also turns off chams & glow while enabled.");
     rice::toggle("Fix animation LOD", &miscConfig.fixAnimationLOD);
     rice::toggle("Fix tablet signal", &miscConfig.fixTabletSignal);
     rice::toggle("Disable model occlusion", &miscConfig.disableModelOcclusion);
@@ -2692,7 +2683,6 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Fake crouch key", m.fakeCrouchKey);
     read(j, "Resolver", m.resolver);
     read(j, "Event log", m.eventLog);
-    read(j, "Stream proof", m.streamProof);
     read(j, "Bunny hop", m.bunnyHop);
     read(j, "Custom clan tag", m.customClanTag);
     read(j, "Clock tag", m.clocktag);
@@ -2849,7 +2839,6 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Fake crouch key", fakeCrouchKey);
     WRITE("Resolver", resolver);
     WRITE("Event log", eventLog);
-    WRITE("Stream proof", streamProof);
     WRITE("Bunny hop", bunnyHop);
     WRITE("Custom clan tag", customClanTag);
     WRITE("Clock tag", clocktag);

@@ -12,7 +12,6 @@
 
 #include "EventListener.h"
 #include "GlobalContext.h"
-#include "StreamProofOverlay.h"
 
 #include <Platform/Macros/CallStack.h>
 
@@ -153,8 +152,6 @@ LRESULT __stdcall WindowProcedureHook::wndProc(HWND window, UINT msg, WPARAM wPa
 
 HRESULT __stdcall reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params) noexcept
 {
-    if (g_streamProofOverlayFrame)
-        return globalContext->hooks->originalReset(device, params);
     ImGui_ImplDX9_InvalidateDeviceObjects();
     globalContext->features->inventoryChanger.clearItemIconTextures();
     GameData::clearTextures();
@@ -164,9 +161,6 @@ HRESULT __stdcall reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params)
 
 HRESULT __stdcall present(IDirect3DDevice9* device, const RECT* src, const RECT* dest, HWND windowOverride, const RGNDATA* dirtyRegion) noexcept
 {
-    if (g_streamProofOverlayFrame)
-        return globalContext->hooks->originalPresent(device, src, dest, windowOverride, dirtyRegion);
-
     [[maybe_unused]] static bool imguiInit{ ImGui_ImplDX9_Init(device) };
 
     const bool fontsScheduled = globalContext->config->loadScheduledFonts();
@@ -327,8 +321,7 @@ void FASTCALL_CONV ClientModeHooks::doPostScreenEffects(FASTCALL_THIS(csgo::Clie
         features->visuals.reduceFlashEffect();
         features->visuals.updateBrightness();
         features->visuals.remove3dSky();
-        if (!features->misc.streamProofEnabled())
-            features->glow.render(globalContext->getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, *globalContext->memory);
+        features->glow.render(globalContext->getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, *globalContext->memory);
     }
     globalContext->hooks->clientModeHooks.getOriginalDoPostScreenEffects()(thisptr, param);
 }
@@ -353,7 +346,7 @@ void FASTCALL_CONV ModelRenderHooks::drawModelExecute(FASTCALL_THIS(csgo::ModelR
     if (features->visuals.removeHands(info.model->name) || features->visuals.removeSleeves(info.model->name) || features->visuals.removeWeapons(info.model->name))
         return;
 
-    if (features->misc.streamProofEnabled() || !features->chams.render(features->backtrack, ctx, state, info, customBoneToWorld))
+    if (!features->chams.render(features->backtrack, ctx, state, info, customBoneToWorld))
         globalContext->hooks->modelRenderHooks.getOriginalDrawModelExecute()(thisptr, ctx, state, &info, customBoneToWorld);
 
     globalContext->getOtherInterfaces().getStudioRender().forcedMaterialOverride(nullptr);

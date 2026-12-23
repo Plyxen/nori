@@ -89,7 +89,6 @@ public:
     void drawFakeLagGUI() noexcept;
     void drawKnifebotGUI() noexcept;
     bool eventLogEnabled() noexcept;
-    bool streamProofEnabled() noexcept;
     void logEvent(std::string text, const std::string& details = { }) noexcept;
     static void writeToLog(const std::string& text) noexcept; // file only
     void shotDebugAim(const AimInfo& aim) noexcept;

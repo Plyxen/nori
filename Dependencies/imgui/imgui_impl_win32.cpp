@@ -52,7 +52,7 @@
 //  2017-10-23: Inputs: Using Win32 ::SetCapture/::GetCapture() to retrieve mouse positions outside the client area when dragging.
 //  2016-11-12: Inputs: Only call Win32 ::SetCursor(NULL) when io.MouseDrawCursor is set.
 
-// Win32 Data - per ImGui context (the game and the stream-proof overlay each have their own window)
+// Win32 Data - per ImGui context
 struct ImGui_ImplWin32_State {
     HWND                 hWnd = NULL;
     INT64                Time = 0;
