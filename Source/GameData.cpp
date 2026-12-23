@@ -383,6 +383,15 @@ ProjectileData::ProjectileData(const ClientInterfaces& clientInterfaces, const M
     }
 
     handle = projectile.handle();
+
+    switch (projectile.getNetworkable().getClientClass()->classId) {
+    case ClassId::BaseCSGrenadeProjectile: danger = std::strcmp(name, "HE Grenade") == 0 ? Danger::Explosion : Danger::None; break;
+    case ClassId::MolotovProjectile: danger = Danger::Fire; break;
+    default: break;
+    }
+    firstSeenTime = memory.globalVars->currenttime;
+    networkedOrigin = projectile.origin();
+    velocity = projectile.grenadeVelocity();
 }
 
 void ProjectileData::update(const Memory& memory, const csgo::Entity& projectile) noexcept
@@ -391,6 +400,11 @@ void ProjectileData::update(const Memory& memory, const csgo::Entity& projectile
 
     if (const auto& pos = projectile.getAbsOrigin(); trajectory.size() < 1 || trajectory[trajectory.size() - 1].second != pos)
         trajectory.emplace_back(memory.globalVars->realtime, pos);
+
+    networkedOrigin = projectile.origin();
+    velocity = projectile.grenadeVelocity();
+    if (danger == Danger::Explosion)
+        detonated = projectile.explodeEffectTickBegin() > 0;
 }
 
 PlayerData::PlayerData(const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::Entity& entity) noexcept : BaseData{ entity }, handle{ entity.handle() }

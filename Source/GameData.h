@@ -109,6 +109,13 @@ struct ProjectileData : BaseData {
     int handle;
     const char* name = nullptr;
     std::vector<std::pair<float, csgo::Vector>> trajectory;
+
+    enum class Danger { None, Explosion, Fire };
+    Danger danger = Danger::None;
+    float firstSeenTime = 0.0f;
+    bool detonated = false;
+    csgo::Vector networkedOrigin{ 0.0f, 0.0f, 0.0f };
+    csgo::Vector velocity{ 0.0f, 0.0f, 0.0f };
 };
 
 enum class Team;

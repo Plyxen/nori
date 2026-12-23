@@ -43,6 +43,7 @@ public:
     void modifySmoke(csgo::FrameStage stage) noexcept;
     void thirdperson() noexcept;
     void removeVisualRecoil(csgo::FrameStage stage) noexcept;
+    void removeCrosshair(csgo::FrameStage stage) noexcept;
     void removeBlur(csgo::FrameStage stage) noexcept;
     void updateBrightness() noexcept;
     void removeGrass(csgo::FrameStage stage) noexcept;
@@ -88,6 +89,7 @@ public:
         configurator("Post-processing Disabler", postProcessingDisabler);
         configurator("Scope Overlay Remover", scopeOverlayRemover);
         configurator("No scope zoom", noScopeZoom).def(false);
+        configurator("No crosshair", noCrosshair).def(false);
         configurator("Inverse ragdoll gravity", inverseRagdollGravity_).def(false);
         configurator("No fog", noFog).def(false);
         configurator("No 3d sky", no3dSky).def(false);
@@ -137,4 +139,5 @@ private:
     bool wireframeSmoke;
     bool zoom;
     bool noScopeZoom;
+    bool noCrosshair;
 };

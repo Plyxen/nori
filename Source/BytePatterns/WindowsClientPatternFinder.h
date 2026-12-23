@@ -43,6 +43,16 @@ struct WindowsClientPatternFinder {
         return finder("8B 0D ? ? ? ? FF B7 ? ? ? ? 8B 01 FF 90 ? ? ? ? 8B 7C 24 1C"_pat).as<ReturnAddress>();
     }
 
+    [[nodiscard]] ReturnAddress scopeSharpLines() const noexcept
+    {
+        return finder("FF 50 3C 8B 0D ? ? ? ? 83 FE 01"_pat).add(3).as<ReturnAddress>();
+    }
+
+    [[nodiscard]] ReturnAddress scopeBlurredLines() const noexcept
+    {
+        return finder("FF 50 3C 8B 0D ? ? ? ? FF B7 ? ? ? ? 8B 01 FF 90 ? ? ? ? 8B 4C 24 24"_pat).add(3).as<ReturnAddress>();
+    }
+
     [[nodiscard]] float* vignette() const noexcept
     {
         return finder("0F 11 05 ? ? ? ? F3 0F 7E 87"_pat).add(3).deref().add(4).as<float*>();

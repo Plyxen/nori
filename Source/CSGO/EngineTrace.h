@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstring>
 
 #include "Vector.h"
 #include "VirtualMethod.h"
@@ -10,6 +11,15 @@ namespace csgo
 
 struct Ray {
     Ray(const Vector& src, const Vector& dest) : start(src), delta(dest - src) { isSwept = delta.x || delta.y || delta.z; }
+
+    // a box of the given half size instead of a line
+    Ray(const Vector& src, const Vector& dest, float halfSize) : Ray{ src, dest }
+    {
+        const float extents[3]{ halfSize, halfSize, halfSize };
+        std::memcpy(pad2 + 20, extents, sizeof(extents));
+        isRay = false;
+    }
+
     Vector start{ };
     float pad{ };
     Vector delta{ };
@@ -85,7 +95,8 @@ namespace csgo
 struct Trace {
     Vector startpos;
     Vector endpos;
-    std::byte pad[20];
+    Vector planeNormal;
+    std::byte pad[8];
     float fraction;
     int contents;
     unsigned short dispFlags;
