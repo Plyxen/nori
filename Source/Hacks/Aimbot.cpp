@@ -222,6 +222,7 @@ namespace
         float score = 0.0f;
         float damage = 0.0f;
         float neededDamage = 0.0f;
+        bool readyToShoot = false; // likely enough to hit already, not only once we are more accurate
     };
 }
 
@@ -380,11 +381,12 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
                 // what the bullet is worth: the health it takes, more if it kills, by how likely it is to hit
                 const float chance = bullet_math::roughHitChance(point.radius, (point.position - eyePosition).length(), inaccuracy, spread);
+                const bool ready = cfg.hitChance <= 0 || chance * 115.0f >= static_cast<float>(cfg.hitChance); // the guess is a little low
                 const float score = chance * ((std::min)(scan.damage, health) / health * 100.0f + (scan.damage >= health ? 100.0f : 0.0f)) - fov * 0.05f;
-                if (bestDamage && best.entity && score <= best.score)
+                if (bestDamage && best.entity && (ready != best.readyToShoot ? !ready : score <= best.score))
                     continue;
 
-                best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, neededDamage };
+                best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, neededDamage, ready };
                 found = true;
                 if (!bestDamage && cfg.bone) // the other points are only for when the middle is covered
                     break;
