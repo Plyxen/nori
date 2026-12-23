@@ -740,5 +740,5 @@ void GUI::renderGuiStyle2(const EngineInterfaces& engineInterfaces, const Client
     case 11: renderConfigWindow(interfaces, memory, config, true); break;
     }
 
-    rice::endShell(pages[shownPage].name, "v0.9.5");
+    rice::endShell(pages[shownPage].name, "v0.9.6");
 }
