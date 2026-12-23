@@ -49,7 +49,7 @@ private:
 
     void showFailureMessageBox(const char* comparator) noexcept
     {
-        SimpleMessageBox{}.showError("Osiris verification failure", buildFailureMessage(comparator));
+        SimpleMessageBox{}.showError("Nori verification failure", buildFailureMessage(comparator));
     }
 
     [[nodiscard]] const char* buildFailureMessage(const char* comparator) noexcept

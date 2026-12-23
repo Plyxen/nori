@@ -79,7 +79,7 @@ int CALLBACK fontCallback(const LOGFONTW* lpelfe, const TEXTMETRICW*, DWORD, LPA
     path = UserHomeFolderPath{}.get();
 #endif
 
-    path /= "Osiris";
+    path /= "Nori";
     return path;
 }
 

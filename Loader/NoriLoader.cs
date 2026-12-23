@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 
 static class Program
 {
-    const string Repo = "Plyxen/osiris-hv";
-    const string LocalDll = "Osiris.dll";
+    const string Repo = "Plyxen/nori";
+    const string LocalDll = "Nori.dll";
     const string LocalTag = "current.txt";
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -46,7 +46,7 @@ static class Program
     {
         using (var wc = new WebClient())
         {
-            wc.Headers.Add("User-Agent", "OsirisLoader");
+            wc.Headers.Add("User-Agent", "NoriLoader");
             wc.Headers.Add("Accept", "application/vnd.github+json");
             if (!string.IsNullOrEmpty(token)) wc.Headers.Add("Authorization", "Bearer " + token);
             return wc.DownloadString(url);
@@ -56,7 +56,7 @@ static class Program
     static void Main()
     {
         ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2 (GitHub requires it)
-        Console.Title = "Osiris Loader";
+        Console.Title = "Nori Loader";
         var dir = AppDomain.CurrentDomain.BaseDirectory;
         var dllPath = Path.Combine(dir, LocalDll);
         var tagPath = Path.Combine(dir, LocalTag);
@@ -68,7 +68,7 @@ static class Program
             Console.WriteLine("Checking updates (" + Repo + ")...");
             var json = ApiGet("https://api.github.com/repos/" + Repo + "/releases/latest", token);
             latestTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
-            var url = Regex.Match(json, @"""url""\s*:\s*""(https://api\.github\.com/repos/[^""]*/releases/assets/\d+)""[^{}]*?""name""\s*:\s*""[^""]*Osiris[^""]*\.dll""").Groups[1].Value;
+            var url = Regex.Match(json, @"""url""\s*:\s*""(https://api\.github\.com/repos/[^""]*/releases/assets/\d+)""[^{}]*?""name""\s*:\s*""[^""]*Nori[^""]*\.dll""").Groups[1].Value;
 
             var localTag = File.Exists(tagPath) ? File.ReadAllText(tagPath).Trim() : "";
             if (string.IsNullOrEmpty(url))
@@ -87,7 +87,7 @@ static class Program
                 if (!string.IsNullOrEmpty(url))
                 {
                     var req = (HttpWebRequest)WebRequest.Create(url);
-                    req.UserAgent = "OsirisLoader";
+                    req.UserAgent = "NoriLoader";
                     req.Accept = "application/octet-stream";
                     req.AllowAutoRedirect = false;
                     if (!string.IsNullOrEmpty(token)) req.Headers["Authorization"] = "Bearer " + token;
@@ -101,7 +101,7 @@ static class Program
                 }
                 using (var wc = new WebClient())
                 {
-                    wc.Headers.Add("User-Agent", "OsirisLoader");
+                    wc.Headers.Add("User-Agent", "NoriLoader");
                     wc.DownloadFile(dlUrl, tmp);
                 }
                 if (File.Exists(dllPath)) File.Delete(dllPath);
@@ -115,7 +115,7 @@ static class Program
             Console.WriteLine("Update check failed: " + e.Message);
             if (!File.Exists(dllPath))
             {
-                Console.WriteLine("No local Osiris.dll and update failed. Put a valid token.txt (GitHub token with repo read) beside this exe.");
+                Console.WriteLine("No local Nori.dll and update failed. Put a valid token.txt (GitHub token with repo read) beside this exe.");
                 Console.WriteLine("Press Enter to exit...");
                 Console.ReadLine();
                 return;
@@ -124,7 +124,7 @@ static class Program
 
         if (!File.Exists(dllPath))
         {
-            Console.WriteLine("Osiris.dll not found - cannot load.");
+            Console.WriteLine("Nori.dll not found - cannot load.");
             Console.ReadLine();
             return;
         }

@@ -247,7 +247,7 @@ void rice::beginShell(const Page* pages, int pageCount, int& currentPage, ImText
     ImGui::SetNextWindowSize(ImVec2{ 980.0f, 660.0f }, ImGuiCond_FirstUseEver);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 0.0f, 0.0f });
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2{ 820.0f, 420.0f });
-    ImGui::Begin("Osiris", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+    ImGui::Begin("Nori", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
     ImGui::PopStyleVar();
 
     const ImVec2 pos = ImGui::GetWindowPos();
@@ -332,9 +332,9 @@ void rice::endShell(const char* pageName, const char* version) noexcept
     ImDrawList* const drawList = ImGui::GetWindowDrawList();
 
     // the light block at the left end of the status line, like a vim mode
-    const float blockWidth = textWidth("OSIRIS") + 24.0f;
+    const float blockWidth = textWidth("NORI") + 24.0f;
     drawList->AddRectFilled(ImVec2{ pos.x + 1.0f, top }, ImVec2{ pos.x + blockWidth, pos.y + size.y - 1.0f }, bar);
-    drawList->AddText(ImVec2{ pos.x + 12.0f, textY }, ink, "OSIRIS");
+    drawList->AddText(ImVec2{ pos.x + 12.0f, textY }, ink, "NORI");
 
     const std::string left = lower(pageName) + "   " + version;
     drawList->AddText(ImVec2{ pos.x + blockWidth + 12.0f, textY }, fgDim, left.c_str());
