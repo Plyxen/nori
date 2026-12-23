@@ -864,14 +864,10 @@ void Misc::fixMovement(csgo::UserCmd* cmd, float yaw, bool force) noexcept
     }
 }
 
-static csgo::Vector lastAimPunch{ };
-
 void Misc::recoilControl(csgo::UserCmd* cmd, Config& config) noexcept
 {
-    if (!localPlayer || !localPlayer.get().isAlive() || !(cmd->buttons & csgo::UserCmd::IN_ATTACK)) {
-        lastAimPunch = csgo::Vector{ };
+    if (!localPlayer || !localPlayer.get().isAlive() || !(cmd->buttons & csgo::UserCmd::IN_ATTACK))
         return;
-    }
 
     // weapon-specific RCS: exact weapon -> weapon class -> "All" (index 0)
     const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, localPlayer.get().getActiveWeapon());
@@ -888,20 +884,13 @@ void Misc::recoilControl(csgo::UserCmd* cmd, Config& config) noexcept
     if (!config.aimbot[weaponIndex].recoilControl)
         return;
 
-    // bullets leave at viewangles + aimPunch * weapon_recoil_scale (2.0 by default, varies per server)
-    static const auto weaponRecoilScale = csgo::ConVar::from(retSpoofGadgets->client, interfaces.getCvar().findVar("weapon_recoil_scale"));
-    const float recoilScale = weaponRecoilScale.getPOD() ? weaponRecoilScale.getFloat() : 2.0f;
-
+    // Bullets leave at viewangles + getAimPunch(), which already includes weapon_recoil_scale.
+    // createMove returns false, so the game drops these angles after each command: remove the whole punch every tick.
     const auto aimPunch = localPlayer.get().getAimPunch();
-    const float scale = recoilScale * std::clamp(config.aimbot[weaponIndex].recoilControlScale, 0.0f, 100.0f) / 100.0f;
+    const float scale = std::clamp(config.aimbot[weaponIndex].recoilControlScale, 0.0f, 100.0f) / 100.0f;
 
-    // the carried view angles include the previous tick's compensation, so only subtract the CHANGE in punch
-    // (subtracting the full punch every tick accumulated into the floor)
-    csgo::Vector aimPunchDelta{ aimPunch.x - lastAimPunch.x, aimPunch.y - lastAimPunch.y, 0.0f };
-    lastAimPunch = aimPunch;
-
-    cmd->viewangles.x -= aimPunchDelta.x * scale;
-    cmd->viewangles.y -= aimPunchDelta.y * scale;
+    cmd->viewangles.x -= aimPunch.x * scale;
+    cmd->viewangles.y -= aimPunch.y * scale;
     cmd->viewangles.normalize();
     cmd->viewangles.x = std::clamp(cmd->viewangles.x, -89.0f, 89.0f);
 }
