@@ -869,7 +869,7 @@ static csgo::Vector lastAimPunch{ };
 void Misc::recoilControl(csgo::UserCmd* cmd, Config& config) noexcept
 {
     if (!localPlayer || !localPlayer.get().isAlive() || !(cmd->buttons & csgo::UserCmd::IN_ATTACK)) {
-        lastAimPunch = { };
+        lastAimPunch = csgo::Vector{ };
         return;
     }
 
