@@ -39,7 +39,9 @@ public:
         int target = 0;
         csgo::Vector point{ };
         float resolverOffset = 0.0f;
-        int bone = 0;
+        int hitbox = -1;
+        float damage = 0.0f;
+        float hitChance = -1.0f; // -1 if it was not calculated
         float fov = 0.0f;
         int weaponIndex = 0; // the settings used, see weaponConfigNames
     };
@@ -80,10 +82,10 @@ public:
     void autoStop(csgo::UserCmd* cmd, float viewYaw, bool aiming = false) noexcept;
     void fakeLag(bool& sendPacket) noexcept;
     void fakeCrouch(csgo::UserCmd* cmd) noexcept;
+    void runResolver(csgo::FrameStage stage) noexcept;
     float resolverOffset(int entityIndex) noexcept;
     void resolverOnMiss(int entityIndex) noexcept;
     void resolverOnHit(int entityIndex) noexcept;
-    void resolverReset(int entityIndex) noexcept;
     void resetResolver() noexcept;
     void drawAccuracyGUI(Config& config, int weaponIndex) noexcept;
     void drawFakeLagGUI() noexcept;

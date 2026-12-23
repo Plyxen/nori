@@ -31,6 +31,7 @@
 
 #include "EnginePrediction.h"
 #include "GrenadeMath.h"
+#include "ResolverLogic.h"
 #include "ShotTracker.h"
 #include "Features.h"
 #include "Misc.h"
@@ -1251,7 +1252,7 @@ void Misc::fakeLag(bool& sendPacket) noexcept
         && localPlayer && localPlayer.get().isAlive() && (localPlayer.get().flags() & 1)
         && engineInterfaces.getEngine().isInGame()) {
         if (const auto netChannel = engineInterfaces.getEngine().getNetworkChannel(); netChannel) {
-            sendPacket = netChannel->chokedPackets >= maxChokedCommands;
+            sendPacket = sendPacket && netChannel->chokedPackets >= maxChokedCommands;
             return;
         }
     }
@@ -1289,15 +1290,12 @@ void Misc::fakeLag(bool& sendPacket) noexcept
         break;
     }
 
-    sendPacket = netChannel->chokedPackets >= chokeLimit;
+    sendPacket = sendPacket && netChannel->chokedPackets >= chokeLimit;
 }
 
 namespace {
-    struct ResolverPlayerState {
-        int candidate{ 0 };
-        int misses{ 0 };
-    };
-    ResolverPlayerState resolverState[65];
+    std::array<resolver::Player, 65> resolverPlayers;
+    std::array<int, 65> resolverUserIds;
 
     std::optional<Misc::AimInfo> currentAim; // of the command being created
     shot_tracker::ShotTracker shotTracker;
@@ -1310,49 +1308,89 @@ namespace {
     std::deque<EventLogEntry> eventLogEntries;
 }
 
+// On which side of the enemy a wall is closer to hiding the head from us, as anti-aim usually picks that side
+static int hiddenSide(const csgo::EngineTrace& engineTrace, const csgo::Entity& enemy, float eyeYaw) noexcept
+{
+    const auto eyePosition = localPlayer.get().getEyePosition();
+    const auto head = enemy.getAbsOrigin() + csgo::Vector{ 0.0f, 0.0f, 62.0f };
+    const auto visible = [&](float yaw) noexcept {
+        csgo::Trace trace;
+        engineTrace.traceRay({ eyePosition, head + csgo::Vector::fromAngle({ 0.0f, yaw, 0.0f }) * 25.0f }, 0x4600400B, localPlayer.get().getPOD(), trace);
+        return trace.fraction >= 0.97f || trace.entity == enemy.getPOD();
+    };
+    const bool left = visible(eyeYaw + 60.0f);
+    const bool right = visible(eyeYaw - 60.0f);
+    return left == right ? 0 : left ? -1 : 1;
+}
+
+// Turns the enemies' bodies to where the server has them. It happens right before the game animates them, so the
+// aimbot, backtrack and visuals all work with the corrected body.
+void Misc::runResolver(csgo::FrameStage stage) noexcept
+{
+#if IS_WIN32()
+    if (!miscConfig.resolver || stage != csgo::FrameStage::RENDER_START)
+        return;
+    if (!localPlayer || !localPlayer.get().isAlive())
+        return;
+
+    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients() && i < static_cast<int>(resolverPlayers.size()); i++) {
+        const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
+        if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, localPlayer.get()))
+            continue;
+
+        const auto animState = entity.getAnimstate();
+        if (!animState)
+            continue;
+
+        auto& player = resolverPlayers[i];
+        const float eyeYaw = entity.eyeAngles().y;
+        if (player.simulationTime != entity.simulationTime()) {
+            resolver::Input input;
+            input.simulationTime = entity.simulationTime();
+            input.tickInterval = memory.globalVars->intervalPerTick;
+            input.eyeYaw = eyeYaw;
+            input.lowerBodyYaw = entity.lby();
+            input.speed = entity.velocity().length2D();
+            input.hiddenSide = player.active ? hiddenSide(engineInterfaces.engineTrace(), entity, eyeYaw) : 0;
+            player.update(input);
+
+            // the slot may belong to somebody else by now
+            if (const int userId = player.updates ? resolverUserIds[i] : entity.getUserId(engineInterfaces.getEngine()); userId != resolverUserIds[i]) {
+                resolverUserIds[i] = userId;
+                player = { };
+            }
+        }
+
+        if (player.active)
+            animState->goalFeetYaw = std::remainder(eyeYaw + player.side * entity.getMaxDesyncAngle(), 360.0f);
+    }
+#endif
+}
+
 float Misc::resolverOffset(int entityIndex) noexcept
 {
-    if (!miscConfig.resolver || entityIndex < 1 || entityIndex > 64)
+    if (!miscConfig.resolver || entityIndex < 1 || entityIndex > 64 || !resolverPlayers[entityIndex].active)
         return 0.0f;
 
-    const int candidate = resolverState[entityIndex].candidate;
-    if (candidate == 0)
-        return 0.0f;
-
-    float maxDesync = 58.0f;
-    if (const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(entityIndex)); entity.getPOD() != nullptr) {
-        if (const float desync = entity.getMaxDesyncAngle(); desync > 1.0f && desync < 90.0f)
-            maxDesync = desync;
-    }
-    return candidate == 1 ? maxDesync : -maxDesync;
+    const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(entityIndex));
+    return entity.getPOD() != nullptr ? resolverPlayers[entityIndex].side * entity.getMaxDesyncAngle() : 0.0f;
 }
 
 void Misc::resolverOnMiss(int entityIndex) noexcept
 {
-    if (entityIndex < 1 || entityIndex > 64)
-        return;
-    auto& state = resolverState[entityIndex];
-    state.misses++;
-    state.candidate = (state.candidate + 1) % 3;
+    if (entityIndex >= 1 && entityIndex <= 64)
+        resolverPlayers[entityIndex].missed();
 }
 
 void Misc::resolverOnHit(int entityIndex) noexcept
 {
-    if (entityIndex < 1 || entityIndex > 64)
-        return;
-    resolverState[entityIndex].misses = 0;
-}
-
-void Misc::resolverReset(int entityIndex) noexcept
-{
-    if (entityIndex >= 0 && entityIndex < 65)
-        resolverState[entityIndex] = ResolverPlayerState{ };
+    if (entityIndex >= 1 && entityIndex <= 64)
+        resolverPlayers[entityIndex].hit();
 }
 
 void Misc::resetResolver() noexcept
 {
-    for (auto& state : resolverState)
-        state = ResolverPlayerState{ };
+    // what was learned about a player's anti-aim stays, it rarely changes between rounds
     shotTracker.clear();
 }
 
@@ -1492,13 +1530,15 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     }
 
     const auto netChannel = engine.getNetworkChannel();
-    static constexpr const char* boneNames[]{ "pelvis", "stomach", "chest", "upper chest", "neck", "head" }; // from bone 3
+    static constexpr const char* hitboxNames[]{ "head", "neck", "pelvis", "stomach", "lower chest", "chest", "upper chest", "right thigh", "left thigh",
+        "right calf", "left calf", "right foot", "left foot", "right hand", "left hand", "right upper arm", "right forearm", "left upper arm", "left forearm" };
+    static_assert(std::size(hitboxNames) == static_cast<std::size_t>(Hitbox::Max));
     char buffer[512];
     std::snprintf(buffer, sizeof(buffer),
-        " | %s, settings of \"%s\", aimed at %s, distance %.0f, fov %.1f, aim off by %.2f deg, inaccuracy %.3f, resolver %+.0f"
+        " | %s, settings of \"%s\", aimed at %s, damage %.0f, hit chance %.0f%%, distance %.0f, fov %.1f, aim off by %.2f deg, inaccuracy %.3f, resolver %+.0f"
         " | me: %d hp, speed %.0f%s%s%s | target: %d hp, speed %.0f | backtrack %d ticks, choked %d, ping %d ms, %.0f fps",
         weaponConfigNames[getWeaponIndex(weapon.itemDefinitionIndex())], weaponConfigNames[aim->weaponIndex],
-        aim->bone >= 3 && aim->bone <= 8 ? boneNames[aim->bone - 3] : "?", shot.aimDistance(), aim->fov, errorDegrees, weapon.getInaccuracy(), shot.resolverOffset,
+        aim->hitbox >= 0 && aim->hitbox < static_cast<int>(std::size(hitboxNames)) ? hitboxNames[aim->hitbox] : "?", aim->damage, aim->hitChance, shot.aimDistance(), aim->fov, errorDegrees, weapon.getInaccuracy(), shot.resolverOffset,
         player.health(), player.velocity().length2D(), player.isOnGround() ? "" : ", in air", cmd->buttons & csgo::UserCmd::IN_DUCK ? ", ducking" : "", player.isScoped() ? ", scoped" : "",
         targetHealth, targetSpeed, memory.globalVars->tickCount - cmd->tickCount, netChannel ? netChannel->chokedPackets : 0, GameData::getNetOutgoingLatency(),
         memory.globalVars->absoluteFrameTime > 0.0f ? 1.0f / memory.globalVars->absoluteFrameTime : 0.0f);
@@ -1584,7 +1624,6 @@ void Misc::shotDebugOnDeath(const csgo::GameEvent& event) noexcept
 {
     auto engine = engineInterfaces.getEngine();
     const int victim = engine.getPlayerForUserID(event.getInt("userid"));
-    resolverReset(victim);
     shotTracker.targetDied(victim);
 }
 
@@ -2337,7 +2376,7 @@ void Misc::drawAccuracyGUI(Config& config, int weaponIndex) noexcept
     }
     rice::toggle("Resolver", &miscConfig.resolver);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Brute-force enemy anti-aim resolver (0 / +desync / -desync), driven by shot results.");
+        ImGui::SetTooltip("Turns the body of enemies with desync anti-aim to where it really is.\nReads their animation and lower body yaw, and tries the other side after a miss.");
 }
 
 void Misc::drawFakeLagGUI() noexcept

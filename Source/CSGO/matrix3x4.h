@@ -8,6 +8,12 @@ namespace csgo
 struct matrix3x4 {
     constexpr auto operator[](int i) const noexcept { return mat[i]; }
     constexpr auto origin() const noexcept;
+    constexpr void move(const Vector& by) noexcept
+    {
+        mat[0][3] += by.x;
+        mat[1][3] += by.y;
+        mat[2][3] += by.z;
+    }
 private:
     float mat[3][4];
 };

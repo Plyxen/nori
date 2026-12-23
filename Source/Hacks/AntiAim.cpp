@@ -3,33 +3,154 @@
 #include <cstdio>
 #include <limits>
 
+#include "Aimbot.h"
 #include "AntiAim.h"
 #include "../Helpers.h"
 #include "../Memory.h"
 #include <CSGO/Engine.h>
+#include <CSGO/EngineTrace.h>
 #include <CSGO/Entity.h>
 #include <CSGO/EntityList.h>
+#include <CSGO/GlobalVars.h>
 #include <CSGO/LocalPlayer.h>
+#include <CSGO/NetworkChannel.h>
 #include <CSGO/UserCmd.h>
+#include <CSGO/WeaponData.h>
+#include <CSGO/WeaponId.h>
 #include <imgui/imgui.h>
+#include "../imguiCustom.h"
 #include "../RiceTheme.h"
 #include "Misc.h"
 #include <Interfaces/ClientInterfaces.h>
 #include <Interfaces/EngineInterfaces.h>
 
-bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted) noexcept
+static csgo::Vector yawDirection(float yaw) noexcept
 {
-    if (!enabled)
+    return csgo::Vector::fromAngle({ 0.0f, yaw, 0.0f });
+}
+
+bool AntiAim::LowerBodyTimer::advance(float time, float speed) noexcept
+{
+    if (speed > 0.1f) {
+        nextUpdate = time + 0.22f;
+        return false;
+    }
+    if (time <= nextUpdate && nextUpdate - time < 2.0f) // the time starts again on a new map
+        return false;
+    nextUpdate = time + 1.1f;
+    return true;
+}
+
+// the enemy closest to the crosshair
+csgo::EntityPOD* AntiAim::findTarget(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, const csgo::Vector& viewAngles) const noexcept
+{
+    const auto eyePosition = localPlayer.get().getEyePosition();
+    float bestFov = std::numeric_limits<float>::max();
+    csgo::EntityPOD* target = nullptr;
+
+    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); ++i) {
+        const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
+        if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, localPlayer.get()))
+            continue;
+
+        const auto angle = Aimbot::calculateRelativeAngle(eyePosition, entity.getAbsOrigin(), { 0.0f, viewAngles.y, 0.0f });
+        if (const float fov = std::abs(angle.y); fov < bestFov) {
+            bestFov = fov;
+            target = entity.getPOD();
+        }
+    }
+    return target;
+}
+
+// Can the target see the head if the body faces this way?
+static bool headExposed(const csgo::EngineTrace& engineTrace, const csgo::Entity& target, float bodyYaw, float distance) noexcept
+{
+    const auto head = localPlayer.get().getEyePosition() + yawDirection(bodyYaw) * distance;
+    csgo::Trace trace;
+    engineTrace.traceRay({ target.getAbsOrigin() + csgo::Vector{ 0.0f, 0.0f, 64.0f }, head }, 0x4600400B, target.getPOD(), trace);
+    return trace.fraction >= 0.97f || trace.entity == localPlayer.get().getPOD();
+}
+
+int AntiAim::chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw) noexcept
+{
+    int side = 1;
+    switch (desyncSide) {
+    case SIDE_RIGHT:
+        side = -1;
+        break;
+    case SIDE_JITTER:
+        side = jitterToggle ? 1 : -1;
+        break;
+    case SIDE_AUTO:
+        if (target) {
+            const auto enemy = csgo::Entity::from(retSpoofGadgets->client, target);
+            const bool leftExposed = headExposed(engineInterfaces.engineTrace(), enemy, fakeYaw + 60.0f, 25.0f);
+            const bool rightExposed = headExposed(engineInterfaces.engineTrace(), enemy, fakeYaw - 60.0f, 25.0f);
+            if (leftExposed != rightExposed)
+                autoSide = leftExposed ? -1 : 1;
+        }
+        side = autoSide;
+        break;
+    }
+    return inverted ? -side : side;
+}
+
+// The angles have to be the real ones on a tick where something may leave the player's hands
+static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd) noexcept
+{
+    if (cmd->buttons & csgo::UserCmd::IN_USE)
+        return true;
+
+    const auto player = localPlayer.get();
+    if (player.moveType() == MoveType::LADDER || player.moveType() == MoveType::NOCLIP)
+        return true;
+
+    if (!(cmd->buttons & (csgo::UserCmd::IN_ATTACK | csgo::UserCmd::IN_ATTACK2)))
         return false;
 
-    // never fake the angles on a tick where a shot may go out or the aimbot already worked on them
-    if (aimAdjusted || cmd->buttons & csgo::UserCmd::IN_ATTACK)
-        return false;
+    const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
+    if (weapon.getPOD() == nullptr)
+        return true;
 
+    switch (weapon.getWeaponType()) {
+    case WeaponType::Pistol:
+    case WeaponType::SubMachinegun:
+    case WeaponType::Rifle:
+    case WeaponType::Shotgun:
+    case WeaponType::SniperRifle:
+    case WeaponType::Machinegun:
+        break;
+    default:
+        return true;
+    }
+
+    if (weapon.itemDefinitionIndex() == WeaponId::Revolver || weapon.burstShotsRemaining() > 0)
+        return true; // fires on a later tick
+    if (!(cmd->buttons & csgo::UserCmd::IN_ATTACK))
+        return weapon.itemDefinitionIndex() == WeaponId::Taser;
+
+    // between two shots of a spray the angles can be fake; one tick of reserve, the prediction may be off
+    const float soon = memory.globalVars->serverTime() + memory.globalVars->intervalPerTick * 1.5f;
+    return weapon.nextPrimaryAttack() <= soon && player.nextAttack() <= soon;
+}
+
+bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool& sendPacket) noexcept
+{
     if (!localPlayer || !localPlayer.get().isAlive())
         return false;
 
-    jitterToggle = !jitterToggle;
+    const auto player = localPlayer.get();
+    const bool lowerBodyUpdate = lowerBodyTimer.advance(memory.globalVars->serverTime(), player.velocity().length2D());
+    const bool startOfPacket = commandWasSent;
+    commandWasSent = sendPacket;
+
+    if (!enabled || aimAdjusted || needsRealAngles(memory, cmd)) {
+        lowerBodyJustMoved = false;
+        return false;
+    }
+
+    if (startOfPacket) // others only see the angles of the last command in a packet
+        jitterToggle = !jitterToggle;
 
     const int pitchMode = spinbot ? PITCH_DOWN : pitch;
     if (pitchMode == PITCH_DOWN)
@@ -42,61 +163,103 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         cmd->viewangles.x = std::clamp(cmd->viewangles.x, -89.0f, 89.0f);
 
     const int yawMode = spinbot ? YAW_SPIN : yaw;
-    const float realYaw = cmd->viewangles.y;
+    const float viewYaw = cmd->viewangles.y;
 
+    const bool targetWanted = atTargets || yawMode == YAW_AT_TARGET || freestanding || (desync && desyncSide == SIDE_AUTO);
+    const auto target = targetWanted ? findTarget(clientInterfaces, engineInterfaces, memory, cmd->viewangles) : nullptr;
+
+    // where the front would be without anti-aim
+    float baseYaw = viewYaw;
+    if (target && (atTargets || yawMode == YAW_AT_TARGET))
+        baseYaw = (csgo::Entity::from(retSpoofGadgets->client, target).getAbsOrigin() - player.getAbsOrigin()).toAngle().y;
+
+    float fakeYaw = baseYaw + 180.0f;
     switch (yawMode) {
-    case YAW_BACKWARD:
-        cmd->viewangles.y = realYaw + 180.0f;
-        break;
     case YAW_SIDEWAYS:
-        cmd->viewangles.y = realYaw + (jitterToggle ? 90.0f : -90.0f);
+        fakeYaw = baseYaw + (jitterToggle ? 90.0f : -90.0f);
         break;
     case YAW_JITTER:
-        cmd->viewangles.y = realYaw + (jitterToggle ? yawOffset : -yawOffset);
+        fakeYaw = baseYaw + (jitterToggle ? yawOffset : -yawOffset);
         break;
     case YAW_SPIN:
-        spinAngle += spinSpeed;
-        if (spinAngle >= 360.0f || spinAngle <= -360.0f)
-            spinAngle = std::fmod(spinAngle, 360.0f);
-        cmd->viewangles.y = realYaw + spinAngle;
+        spinAngle = std::fmod(spinAngle + spinSpeed, 360.0f);
+        fakeYaw = baseYaw + spinAngle;
         break;
-    case YAW_AT_TARGET: {
-        const auto eyePos = localPlayer.get().getEyePosition();
-        float bestDist = std::numeric_limits<float>::max();
-        csgo::Vector bestPos{};
-
-        for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); ++i) {
-            const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
-            if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, localPlayer.get()))
-                continue;
-
-            const auto bonePos = entity.getBonePosition(8);
-            if (!bonePos.notNull())
-                continue;
-
-            const float dist = (bonePos - eyePos).squareLength();
-            if (dist < bestDist) {
-                bestDist = dist;
-                bestPos = bonePos;
-            }
-        }
-
-        if (bestPos.notNull())
-            cmd->viewangles.y = (bestPos - eyePos).toAngle().y;
-        break;
-    }
     case YAW_STATIC:
-        cmd->viewangles.y = realYaw + yawOffset;
+        fakeYaw = baseYaw + yawOffset;
+        break;
+    default: // backward
+        fakeYaw += jitterToggle ? yawJitter : -yawJitter;
         break;
     }
 
+    if (manualYaw != MANUAL_NONE) {
+        fakeYaw = viewYaw + (manualYaw == MANUAL_LEFT ? 90.0f : manualYaw == MANUAL_RIGHT ? -90.0f : 180.0f);
+    } else if (freestanding && target) {
+        // turn the head behind the cover, if only one side has some
+        const auto enemy = csgo::Entity::from(retSpoofGadgets->client, target);
+        const float toEnemy = (enemy.getAbsOrigin() - player.getAbsOrigin()).toAngle().y;
+        const bool leftExposed = headExposed(engineInterfaces.engineTrace(), enemy, toEnemy + 90.0f, 25.0f);
+        const bool rightExposed = headExposed(engineInterfaces.engineTrace(), enemy, toEnemy - 90.0f, 25.0f);
+        if (leftExposed != rightExposed)
+            fakeYaw = toEnemy + (leftExposed ? -90.0f : 90.0f);
+    }
+
+    float commandYaw = fakeYaw;
+    float bodyYaw = fakeYaw;
+
+    if (desync) {
+        // The server animates every command, but only the last one of a packet is shown to others. A held back
+        // command turned far to one side drags the body along, and the sent one then leaves it at the edge.
+        const float limit = player.getMaxDesyncAngle();
+        const float amount = limit * std::clamp(desyncAmount, 0.0f, 100.0f) / 100.0f;
+        const float side = static_cast<float>(chooseSide(engineInterfaces, target, fakeYaw));
+        bodyYaw = fakeYaw + side * amount;
+
+        const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();
+        const int heldBack = netChannel ? netChannel->chokedPackets : 0;
+        const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw;
+
+        // after the lower body was turned the other way, the body needs another command to come back
+        if (netChannel && heldBack < 4 && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved))
+            sendPacket = false;
+
+        if (!sendPacket) {
+            if (moveLowerBody)
+                commandYaw = fakeYaw - side * 2.0f * limit;
+            else if (lowerBodyUpdate)
+                commandYaw = fakeYaw; // don't let the lower body give the side away
+            else
+                commandYaw = fakeYaw + side * (amount + limit);
+        }
+        lowerBodyJustMoved = !sendPacket && moveLowerBody;
+        commandWasSent = sendPacket;
+    }
+
+    cmd->viewangles.y = commandYaw;
     cmd->viewangles.normalize();
 
-    visualFakePitch = cmd->viewangles.x;
-    visualFakeYaw = cmd->viewangles.y;
-    visualRealYaw = realYaw;
+    if (sendPacket || !visualValid) {
+        visualFakePitch = cmd->viewangles.x;
+        visualFakeYaw = std::remainder(fakeYaw, 360.0f);
+        visualRealYaw = std::remainder(desync ? bodyYaw : viewYaw, 360.0f);
+    }
     visualValid = true;
     return true;
+}
+
+void AntiAim::updateInput() noexcept
+{
+    const auto toggleManual = [this](const KeyBind& key, ManualYaw direction) noexcept {
+        if (key.isSet() && key.isPressed())
+            manualYaw = manualYaw == direction ? MANUAL_NONE : direction;
+    };
+    toggleManual(leftKey, MANUAL_LEFT);
+    toggleManual(rightKey, MANUAL_RIGHT);
+    toggleManual(backKey, MANUAL_BACK);
+
+    if (invertKey.isSet() && invertKey.isPressed())
+        inverted = !inverted;
 }
 
 csgo::Vector AntiAim::getLastFakeAngles() const noexcept
@@ -147,7 +310,7 @@ void AntiAim::drawVisuals(ImDrawList* drawList, const ClientInterfaces& clientIn
     std::snprintf(buffer, sizeof(buffer), "AA %+.0f", diff);
     const ImVec2 textSize = ImGui::CalcTextSize(buffer);
     drawList->AddText(ImVec2{ fakeScreen.x - textSize.x * 0.5f, fakeScreen.y + 6.0f }, fakeColor, buffer);
-    drawList->AddText(ImVec2{ headScreen.x - textSize.x * 0.5f, headScreen.y - textSize.y - 6.0f }, IM_COL32(163, 163, 163, 220), "REAL");
+    drawList->AddText(ImVec2{ headScreen.x - textSize.x * 0.5f, headScreen.y - textSize.y - 6.0f }, IM_COL32(163, 163, 163, 220), desync ? "BODY" : "REAL");
 }
 
 void AntiAim::menuBarItem() noexcept
@@ -187,7 +350,42 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
     ImGui::Combo("##Yaw", &yaw, "Backward\0Sideways\0Jitter\0Spin\0At target\0Static\0");
     rice::row("Yaw offset");
     ImGui::SliderFloat("##Yaw offset", &yawOffset, -180.0f, 180.0f, "%.0f deg");
-    ImGui::TextDisabled("Angles stay real while you hold fire.");
+    if (yaw == YAW_BACKWARD || yaw == YAW_AT_TARGET) {
+        rice::row("Yaw jitter");
+        ImGui::SliderFloat("##Yaw jitter", &yawJitter, 0.0f, 90.0f, "%.0f deg");
+    }
+    rice::toggle("At targets", &atTargets);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Measures the yaw from the enemy closest to your crosshair instead of from your view.");
+    rice::toggle("Freestanding", &freestanding);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Turns sideways when that hides your head behind a wall.");
+    ImGui::TextDisabled("Angles are real on the ticks you shoot.");
+    rice::endGroup();
+
+    rice::beginGroup("Desync", 1);
+    rice::toggle("Desync", &desync);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Turns your body away from the yaw others see, up to 58 degrees.\nHolds back every other command to do it.");
+    if (desync) {
+        rice::row("Side");
+        ImGui::Combo("##Side", &desyncSide, "Left\0Right\0Jitter\0Auto\0");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Auto: the side where a wall hides your head.");
+        rice::row("Amount");
+        ImGui::SliderFloat("##Amount", &desyncAmount, 0.0f, 100.0f, "%.0f%%");
+        rice::toggle("Break lower body yaw", &breakLowerBodyYaw);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("While you stand still, turns the lower body to the other side, so the enemy's game shows you the wrong way round.");
+    }
+    ImGui::hotkeyRow("Invert side", invertKey);
+    rice::endGroup();
+
+    rice::beginGroup("Manual yaw", 1);
+    ImGui::hotkeyRow("Left", leftKey);
+    ImGui::hotkeyRow("Right", rightKey);
+    ImGui::hotkeyRow("Back", backKey);
+    ImGui::TextDisabled("Press again to go back to the yaw mode.");
     rice::endGroup();
 
     rice::beginGroup("Spin", 0);

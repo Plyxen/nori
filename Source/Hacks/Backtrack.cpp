@@ -60,10 +60,16 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
                 continue;
 
             Record record{ };
-            record.origin = entity.getAbsOrigin();
+            record.origin = entity.origin();
             record.simulationTime = entity.simulationTime();
 
-            entity.setupBones(record.matrix, 256, 0x7FF00, memory.globalVars->currenttime);
+            if (!entity.setupBones(record.matrix, 256, 0x7FF00, memory.globalVars->currenttime))
+                continue;
+
+            // The bones are drawn a moment behind, but the server puts the player where they were at simulationTime
+            const auto behind = record.origin - entity.getAbsOrigin();
+            for (auto& bone : record.matrix)
+                bone.move(behind);
 
             records[i].push_front(record);
 
@@ -144,8 +150,13 @@ void Backtrack::run(const ClientInterfaces& clientInterfaces, const EngineInterf
     if (bestRecord) {
         const auto& record = records[bestTargetIndex][bestRecord];
         memory.setAbsOrigin(bestTarget, record.origin);
-        cmd->tickCount = timeToTicks(memory, record.simulationTime + getLerp());
+        cmd->tickCount = commandTick(memory, record.simulationTime);
     }
+}
+
+int Backtrack::commandTick(const Memory& memory, float simulationTime) noexcept
+{
+    return timeToTicks(memory, simulationTime + getLerp());
 }
 
 std::deque<Backtrack::Record>* Backtrack::getRecords(std::size_t index) noexcept

@@ -64,6 +64,8 @@ public:
         float maxShotInaccuracy{ 1.0f };
         int minDamage{ 1 };
         bool killshot{ false };
+        int hitChance{ 0 };
+        int multipoint{ 0 };
         bool betweenShots{ false };
         bool recoilControl{ false };
         float recoilControlScale{ 100.0f };

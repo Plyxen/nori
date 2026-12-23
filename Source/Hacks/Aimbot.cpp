@@ -3,8 +3,11 @@
 #include <cmath>
 #include <initializer_list>
 #include <memory>
+#include <vector>
 
 #include "Aimbot.h"
+#include "BulletMath.h"
+#include "Features.h"
 #include "../Config.h"
 #include "../InputUtil.h"
 #include "../Memory.h"
@@ -14,6 +17,8 @@
 #include <CSGO/Entity.h>
 #include <CSGO/EntityList.h>
 #include <CSGO/LocalPlayer.h>
+#include <CSGO/matrix3x4.h>
+#include <CSGO/ModelInfo.h>
 #include <CSGO/UserCmd.h>
 #include <CSGO/Vector.h>
 #include <CSGO/WeaponId.h>
@@ -68,6 +73,8 @@ static float handleBulletPenetration(const OtherInterfaces& interfaces, const Me
         return -1.0f;
 
     csgo::SurfaceData* exitSurfaceData = interfaces.getPhysicsSurfaceProps().getSurfaceData(exitTrace.surface.surfaceProps);
+    if (!exitSurfaceData)
+        return -1.0f;
 
     float damageModifier = 0.16f;
     float penetrationModifier = (enterSurfaceData->penetrationmodifier + exitSurfaceData->penetrationmodifier) / 2.0f;
@@ -92,46 +99,176 @@ static float handleBulletPenetration(const OtherInterfaces& interfaces, const Me
     return damage;
 }
 
-static bool canScan(const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::Entity& entity, const csgo::Vector& destination, const csgo::WeaponInfo* weaponData, int minDamage, bool allowFriendlyFire) noexcept
+// Players of the past are not where the game's traces would find them, so only the world counts
+struct WorldFilter : csgo::TraceFilter {
+    using TraceFilter::TraceFilter;
+    bool shouldHitEntity(csgo::EntityPOD* entity, int) override
+    {
+        return entity != skip && !(entity && csgo::Entity::from(retSpoofGadgets->client, entity).isPlayer());
+    }
+};
+
+static float scaleDamage(float damage, int hitgroup, const csgo::Entity& entity, const csgo::Entity& weapon, const csgo::WeaponInfo& weaponData) noexcept
 {
-    if (!localPlayer)
-        return false;
+    if (weapon.itemDefinitionIndex() == WeaponId::Taser)
+        return damage;
+    damage *= hitgroup == HitGroup::Head ? weaponData.headshotMultiplier : HitGroup::getDamageMultiplier(hitgroup);
+    return HitGroup::isArmored(hitgroup, entity.hasHelmet()) ? bullet_math::damageThroughArmor(damage, weaponData.armorRatio, entity.armor()) : damage;
+}
 
-    float damage{ static_cast<float>(weaponData->damage) };
+struct ScanResult {
+    float damage = 0.0f;
+    bool throughWall = false;
+};
 
-    csgo::Vector start{ localPlayer.get().getEyePosition() };
-    csgo::Vector direction{ destination - start };
-    direction /= direction.length();
+// Damage of a bullet to the point. pastHitgroup is the hitgroup at the point if the player was there in the past, or -1.
+static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::Entity& entity, const csgo::Entity& weapon, const csgo::WeaponInfo& weaponData, const csgo::Vector& eyePosition, const csgo::Vector& point, int pastHitgroup, bool allowFriendlyFire) noexcept
+{
+    constexpr unsigned int shotMask = 0x4600400B;
+    constexpr unsigned int hitboxContents = 0x40000000;
 
-    int hitsLeft = 4;
+    ScanResult result;
+    float damage = static_cast<float>(weaponData.damage);
+    float travelled = 0.0f;
+    csgo::Vector start{ eyePosition };
+    const auto direction = bullet_math::unit(point - eyePosition);
 
-    while (damage >= 1.0f && hitsLeft) {
+    csgo::TraceFilter filter{ localPlayer.get().getPOD() };
+    WorldFilter worldFilter{ localPlayer.get().getPOD() };
+
+    for (int hitsLeft = 4; damage >= 1.0f && hitsLeft; --hitsLeft) {
         csgo::Trace trace;
-        engineInterfaces.engineTrace().traceRay({ start, destination }, 0x4600400B, localPlayer.get().getPOD(), trace);
+        const auto segment = point - start;
+        if (segment.dotProduct(direction) <= 0.0f)
+            return result; // came out of the wall behind the point
 
-        if (!allowFriendlyFire && trace.entity && csgo::Entity::from(retSpoofGadgets->client, trace.entity).isPlayer() && !localPlayer.get().isOtherEnemy(memory, csgo::Entity::from(retSpoofGadgets->client, trace.entity)))
-            return false;
+        if (pastHitgroup >= 0)
+            engineInterfaces.engineTrace().traceRay({ start, point }, shotMask & ~hitboxContents, worldFilter, trace);
+        else
+            engineInterfaces.engineTrace().traceRay({ start, point }, shotMask, filter, trace);
+
+        travelled += trace.fraction * segment.length();
+        if (travelled > weaponData.range)
+            return result;
+        damage *= std::pow(weaponData.rangeModifier, travelled / 500.0f);
+
+        if (pastHitgroup >= 0 && trace.fraction == 1.0f) {
+            result.damage = scaleDamage(damage, pastHitgroup, entity, weapon, weaponData);
+            return result;
+        }
 
         if (trace.fraction == 1.0f)
-            break;
+            return result;
 
         if (trace.entity == entity.getPOD() && trace.hitgroup > HitGroup::Generic && trace.hitgroup <= HitGroup::RightLeg) {
-            damage = HitGroup::getDamageMultiplier(trace.hitgroup) * damage * std::pow(weaponData->rangeModifier, trace.fraction * weaponData->range / 500.0f);
-
-            if (float armorRatio{ weaponData->armorRatio / 2.0f }; HitGroup::isArmored(trace.hitgroup, csgo::Entity::from(retSpoofGadgets->client, trace.entity).hasHelmet()))
-                damage -= (csgo::Entity::from(retSpoofGadgets->client, trace.entity).armor() < damage * armorRatio / 2.0f ? csgo::Entity::from(retSpoofGadgets->client, trace.entity).armor() * 4.0f : damage) * (1.0f - armorRatio);
-
-            return damage >= minDamage;
+            result.damage = scaleDamage(damage, trace.hitgroup, entity, weapon, weaponData);
+            return result;
         }
+
+        if (!allowFriendlyFire && trace.entity) {
+            if (const auto inTheWay = csgo::Entity::from(retSpoofGadgets->client, trace.entity); inTheWay.isPlayer() && !localPlayer.get().isOtherEnemy(memory, inTheWay))
+                return result;
+        }
+
         const auto surfaceData = interfaces.getPhysicsSurfaceProps().getSurfaceData(trace.surface.surfaceProps);
+        if (!surfaceData || surfaceData->penetrationmodifier < 0.1f || weaponData.penetration <= 0.0f)
+            return result;
 
-        if (surfaceData->penetrationmodifier < 0.1f)
-            break;
-
-        damage = handleBulletPenetration(interfaces, memory, surfaceData, trace, direction, start, weaponData->penetration, damage);
-        hitsLeft--;
+        damage = handleBulletPenetration(interfaces, memory, surfaceData, trace, direction, start, weaponData.penetration, damage);
+        result.throughWall = true;
     }
-    return false;
+    return result;
+}
+
+namespace
+{
+    struct HitboxCapsule : bullet_math::Capsule {
+        int hitbox = 0;
+        int hitgroup = 0;
+    };
+
+    struct Pose {
+        std::array<HitboxCapsule, static_cast<std::size_t>(Hitbox::Max)> capsules;
+        int count = 0;
+        float simulationTime = -1.0f; // below 0: the player as they are on the screen
+
+        [[nodiscard]] const HitboxCapsule* find(Hitbox hitbox) const noexcept
+        {
+            const auto end = capsules.begin() + count;
+            const auto it = std::find_if(capsules.begin(), end, [hitbox](const HitboxCapsule& capsule) { return capsule.hitbox == static_cast<int>(hitbox); });
+            return it != end ? &*it : nullptr;
+        }
+    };
+
+    struct AimPoint {
+        csgo::Vector position{ };
+        int hitbox = 0;
+        float radius = 0.0f; // of the hitbox around the point
+    };
+
+    struct Target {
+        csgo::EntityPOD* entity = nullptr;
+        int index = 0;
+        AimPoint point;
+        Pose pose;
+        float fov = 0.0f;
+        float score = 0.0f;
+        float damage = 0.0f;
+        float neededDamage = 0.0f;
+    };
+}
+
+static Pose makePose(const csgo::matrix3x4* bones, csgo::StudioHitboxSet& set, float simulationTime) noexcept
+{
+    Pose pose;
+    pose.simulationTime = simulationTime;
+    for (int i = 0; i < set.numHitboxes && i < static_cast<int>(Hitbox::Max); ++i) {
+        const auto box = set.getHitbox(i);
+        if (!box || box->bone < 0 || box->bone >= MAXSTUDIOBONES)
+            continue;
+        auto& capsule = pose.capsules[pose.count++];
+        capsule.start = transform(box->bbMin, bones[box->bone]);
+        capsule.end = transform(box->bbMax, bones[box->bone]);
+        capsule.radius = box->capsuleRadius > 0.0f ? box->capsuleRadius : 2.5f; // feet and hands may be boxes
+        capsule.hitbox = i;
+        capsule.hitgroup = box->group;
+    }
+    return pose;
+}
+
+// Hitboxes of the "Bone" setting
+static std::vector<Hitbox> wantedHitboxes(int boneSetting) noexcept
+{
+    switch (boneSetting) {
+    case 1: // best damage
+        return { Hitbox::Head, Hitbox::UpperChest, Hitbox::Thorax, Hitbox::LowerChest, Hitbox::Belly, Hitbox::Pelvis, Hitbox::LeftUpperArm, Hitbox::RightUpperArm, Hitbox::LeftThigh, Hitbox::RightThigh, Hitbox::LeftCalf, Hitbox::RightCalf };
+    case 2: return { Hitbox::Head };
+    case 3: return { Hitbox::Neck };
+    case 4: return { Hitbox::UpperChest };
+    case 5: return { Hitbox::Thorax };
+    case 6: return { Hitbox::Belly };
+    case 7: return { Hitbox::Pelvis };
+    default: return { Hitbox::Head, Hitbox::Neck, Hitbox::UpperChest, Hitbox::Thorax, Hitbox::Belly, Hitbox::Pelvis };
+    }
+}
+
+static int makePoints(const HitboxCapsule& capsule, const csgo::Vector& eyePosition, int multipoint, std::array<AimPoint, 4>& points) noexcept
+{
+    const auto center = capsule.center();
+    points[0] = { center, capsule.hitbox, capsule.radius };
+    if (multipoint <= 0)
+        return 1;
+
+    const float scale = std::clamp(multipoint, 0, 95) / 100.0f;
+    const float offset = capsule.radius * scale;
+    const float radius = capsule.radius - offset;
+    const auto side = bullet_math::unit(bullet_math::cross(center - eyePosition, { 0.0f, 0.0f, 1.0f })) * offset;
+    points[1] = { center + side, capsule.hitbox, radius };
+    points[2] = { center - side, capsule.hitbox, radius };
+    if (capsule.hitbox != static_cast<int>(Hitbox::Head))
+        return 3;
+    points[3] = { (capsule.start.z > capsule.end.z ? capsule.start : capsule.end) + csgo::Vector{ 0.0f, 0.0f, offset }, capsule.hitbox, radius };
+    return 4;
 }
 
 static bool keyPressed = false;
@@ -144,143 +281,201 @@ void Aimbot::updateInput(const Config& config) noexcept
         keyPressed = !keyPressed;
 }
 
-void Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Config& config, const Memory& memory, csgo::UserCmd* cmd) noexcept
+bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Config& config, const Memory& memory, csgo::UserCmd* cmd) noexcept
 {
-    if (!localPlayer || localPlayer.get().nextAttack() > memory.globalVars->serverTime() || localPlayer.get().isDefusing() || localPlayer.get().waitForNoAttack())
-        return;
+    const float now = memory.globalVars->serverTime();
+    if (!localPlayer || !localPlayer.get().isAlive() || localPlayer.get().nextAttack() > now || localPlayer.get().isDefusing() || localPlayer.get().waitForNoAttack())
+        return false;
 
     const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, localPlayer.get().getActiveWeapon());
     if (activeWeapon.getPOD() == nullptr || !activeWeapon.clip())
-        return;
+        return false;
 
     if (localPlayer.get().shotsFired() > 0 && !activeWeapon.isFullAuto())
-        return;
+        return false;
 
     auto weaponIndex = getWeaponIndex(activeWeapon.itemDefinitionIndex());
     if (!weaponIndex)
-        return;
+        return false;
 
-    auto weaponClass = getWeaponClass(activeWeapon.itemDefinitionIndex());
     if (!config.aimbot[weaponIndex].enabled)
-        weaponIndex = weaponClass;
-
+        weaponIndex = getWeaponClass(activeWeapon.itemDefinitionIndex());
     if (!config.aimbot[weaponIndex].enabled)
         weaponIndex = 0;
 
-    if (!config.aimbot[weaponIndex].betweenShots && activeWeapon.nextPrimaryAttack() > memory.globalVars->serverTime())
-        return;
+    const auto& cfg = config.aimbot[weaponIndex];
+    if (!cfg.enabled)
+        return false;
 
-    // better silent aim: only override view angles on ticks where the weapon can actually fire.
-    // Between shots the real view angles go out (and anti-aim is free to fake them as usual).
-    if (config.aimbot[weaponIndex].silent && activeWeapon.nextPrimaryAttack() > memory.globalVars->serverTime())
-        return;
+    // With silent aim the angles are only changed on ticks where the weapon can fire.
+    // Between the shots the real ones go out, and anti-aim is free to fake them.
+    const bool canFire = activeWeapon.nextPrimaryAttack() <= now;
+    if (!canFire && (!cfg.betweenShots || cfg.silent))
+        return false;
 
-    if (!config.aimbot[weaponIndex].ignoreFlash && localPlayer.get().isFlashed())
-        return;
+    if (!cfg.ignoreFlash && localPlayer.get().isFlashed())
+        return false;
 
     if (config.aimbotOnKey && !keyPressed)
-        return;
+        return false;
 
-    if (config.aimbot[weaponIndex].enabled && (cmd->buttons & csgo::UserCmd::IN_ATTACK || config.aimbot[weaponIndex].autoShot || config.aimbot[weaponIndex].aimlock) && activeWeapon.getInaccuracy() <= config.aimbot[weaponIndex].maxAimInaccuracy) {
+    if (!(cmd->buttons & csgo::UserCmd::IN_ATTACK) && !cfg.autoShot && !cfg.aimlock)
+        return false;
 
-        if (config.aimbot[weaponIndex].scopedOnly && activeWeapon.isSniperRifle() && !localPlayer.get().isScoped())
-            return;
+    const auto weaponData = activeWeapon.getWeaponData();
+    const float inaccuracy = activeWeapon.getInaccuracy();
+    if (!weaponData || inaccuracy > cfg.maxAimInaccuracy)
+        return false;
 
-        auto bestFov = config.aimbot[weaponIndex].fov;
-        csgo::Vector bestTarget{ };
-        float bestResolverOffset{ 0.0f };
-        int bestTargetIndex{ 0 };
-        int bestBone{ 0 };
-        const auto localPlayerEyePosition = localPlayer.get().getEyePosition();
+    const bool needsScope = activeWeapon.isSniperRifle() && !localPlayer.get().isScoped();
+    const bool willScope = needsScope && cfg.autoScope;
+    if (needsScope && cfg.scopedOnly && !willScope)
+        return false;
 
-        const auto aimPunch = activeWeapon.requiresRecoilControl() ? localPlayer.get().getAimPunch() : csgo::Vector{ };
-        // Without silent aim the player's view follows the target. Recoil is taken off the shot only,
-        // otherwise the crosshair would slide down during a spray, so the view is compared without it.
-        const auto viewPunch = config.aimbot[weaponIndex].silent ? aimPunch : csgo::Vector{ };
+    const auto eyePosition = localPlayer.get().getEyePosition();
+    const float spread = activeWeapon.getSpread();
+    const auto aimPunch = activeWeapon.requiresRecoilControl() ? localPlayer.get().getAimPunch() : csgo::Vector{ };
+    // Without silent aim the player's view follows the target. Recoil is taken off the shot only,
+    // otherwise the crosshair would slide down during a spray, so the view is compared without it.
+    const auto viewPunch = cfg.silent ? aimPunch : csgo::Vector{ };
 
-        for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); i++) {
-            const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
-            if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive()
-                || !entity.isOtherEnemy(memory, localPlayer.get()) && !config.aimbot[weaponIndex].friendlyFire || entity.gunGameImmunity())
+    auto& backtrack = config.getFeatures().backtrack;
+    const auto hitboxes = wantedHitboxes(cfg.bone);
+    const bool bestDamage = cfg.bone == 1;
+    Target best;
+
+    const auto scanPose = [&](const csgo::Entity& entity, int index, const Pose& pose) noexcept {
+        const float health = static_cast<float>(entity.health());
+        const float neededDamage = cfg.killshot ? health : (std::min)(static_cast<float>(cfg.minDamage), health);
+        bool found = false;
+
+        for (const auto hitbox : hitboxes) {
+            const auto capsule = pose.find(hitbox);
+            if (!capsule)
                 continue;
 
-            for (auto bone : { 8, 4, 3, 7, 6, 5 }) {
-                const int usedBone = config.aimbot[weaponIndex].bone > 1 ? 10 - config.aimbot[weaponIndex].bone : bone;
-                auto bonePosition = entity.getBonePosition(usedBone);
-
-                // resolver: rotate the aim point around the enemy origin by the guessed fake-yaw offset
-                const int entityIndex = entity.getNetworkable().index();
-                const float resolverOffset = misc.resolverOffset(entityIndex);
-                if (resolverOffset != 0.0f) {
-                    const auto origin = entity.origin();
-                    const csgo::Vector relative = bonePosition - origin;
-                    const float rad = resolverOffset * 3.14159265f / 180.0f;
-                    const float cs = std::cos(rad);
-                    const float sn = std::sin(rad);
-                    bonePosition = origin + csgo::Vector{ relative.x * cs - relative.y * sn, relative.x * sn + relative.y * cs, relative.z };
-                }
-                const auto angle = calculateRelativeAngle(localPlayerEyePosition, bonePosition, cmd->viewangles + viewPunch);
-                
-                const auto fov = std::hypot(angle.x, angle.y);
-                if (fov > bestFov)
+            std::array<AimPoint, 4> points;
+            const int pointCount = makePoints(*capsule, eyePosition, cfg.multipoint, points);
+            for (int i = 0; i < pointCount; ++i) {
+                const auto& point = points[i];
+                const auto angle = calculateRelativeAngle(eyePosition, point.position, cmd->viewangles + viewPunch);
+                const float fov = std::hypot(angle.x, angle.y);
+                if (fov > cfg.fov || (!bestDamage && best.entity && fov >= best.fov))
                     continue;
 
-                if (!config.aimbot[weaponIndex].ignoreSmoke && memory.lineGoesThroughSmoke(localPlayerEyePosition, bonePosition, 1))
+                if (!cfg.ignoreSmoke && memory.lineGoesThroughSmoke(eyePosition, point.position, 1))
                     continue;
 
-                if (!entity.isVisible(engineInterfaces.engineTrace(), bonePosition) && (config.aimbot[weaponIndex].visibleOnly || !canScan(engineInterfaces, interfaces, memory, entity, bonePosition, activeWeapon.getWeaponData(), config.aimbot[weaponIndex].killshot ? entity.health() : config.aimbot[weaponIndex].minDamage, config.aimbot[weaponIndex].friendlyFire)))
+                const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyePosition, point.position, pose.simulationTime >= 0.0f ? capsule->hitgroup : -1, cfg.friendlyFire);
+                if (scan.damage < 1.0f || scan.damage < neededDamage || (scan.throughWall && cfg.visibleOnly))
                     continue;
 
-                if (fov < bestFov) {
-                    bestFov = fov;
-                    bestTarget = bonePosition;
-                    bestResolverOffset = resolverOffset;
-                    bestTargetIndex = entityIndex;
-                    bestBone = usedBone;
-                }
-                if (config.aimbot[weaponIndex].bone)
+                // what the bullet is worth: the health it takes, more if it kills, by how likely it is to hit
+                const float chance = bullet_math::roughHitChance(point.radius, (point.position - eyePosition).length(), inaccuracy, spread);
+                const float score = chance * ((std::min)(scan.damage, health) / health * 100.0f + (scan.damage >= health ? 100.0f : 0.0f)) - fov * 0.05f;
+                if (bestDamage && best.entity && score <= best.score)
+                    continue;
+
+                best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, neededDamage };
+                found = true;
+                if (!bestDamage && cfg.bone) // the other points are only for when the middle is covered
                     break;
             }
         }
+        return found;
+    };
 
-        if (bestTarget.notNull()) {
-            misc.shotDebugAim({ bestTargetIndex, bestTarget, bestResolverOffset, bestBone, bestFov, weaponIndex });
+    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); i++) {
+        const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
+        if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive()
+            || (!entity.isOtherEnemy(memory, localPlayer.get()) && !cfg.friendlyFire) || entity.gunGameImmunity() || entity.health() <= 0)
+            continue;
 
-            static csgo::Vector lastAngles{ cmd->viewangles };
-            static int lastCommand{ };
+        const auto model = entity.getRenderable().getModel();
+        const auto studioModel = model ? engineInterfaces.getModelInfo().getStudioModel(model) : nullptr;
+        const auto hitboxSet = studioModel ? studioModel->getHitboxSet(entity.hitboxSet()) : nullptr;
+        if (!hitboxSet)
+            continue;
 
-            if (lastCommand == cmd->commandNumber - 1 && lastAngles.notNull() && config.aimbot[weaponIndex].silent)
-                cmd->viewangles = lastAngles;
+        csgo::matrix3x4 bones[MAXSTUDIOBONES];
+        if (!entity.setupBones(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime))
+            continue;
 
-            auto angle = calculateRelativeAngle(localPlayerEyePosition, bestTarget, cmd->viewangles + viewPunch);
-            bool clamped{ false };
+        if (scanPose(entity, i, makePose(bones, *hitboxSet, -1.0f)))
+            continue;
 
-            if (std::abs(angle.x) > misc.maxAngleDelta() || std::abs(angle.y) > misc.maxAngleDelta()) {
-                    angle.x = std::clamp(angle.x, -misc.maxAngleDelta(), misc.maxAngleDelta());
-                    angle.y = std::clamp(angle.y, -misc.maxAngleDelta(), misc.maxAngleDelta());
-                    clamped = true;
-            }
-            
-            angle /= config.aimbot[weaponIndex].smooth;
-            cmd->viewangles += angle;
-            if (!config.aimbot[weaponIndex].silent) {
-                engineInterfaces.getEngine().setViewAngles(cmd->viewangles);
-                cmd->viewangles -= aimPunch;
-            }
-
-            if (config.aimbot[weaponIndex].autoScope && activeWeapon.nextPrimaryAttack() <= memory.globalVars->serverTime() && activeWeapon.isSniperRifle() && !localPlayer.get().isScoped())
-                cmd->buttons |= csgo::UserCmd::IN_ATTACK2;
-
-            if (config.aimbot[weaponIndex].autoShot && activeWeapon.nextPrimaryAttack() <= memory.globalVars->serverTime() && !clamped && activeWeapon.getInaccuracy() <= config.aimbot[weaponIndex].maxShotInaccuracy)
-                cmd->buttons |= csgo::UserCmd::IN_ATTACK;
-
-            if (clamped)
-                cmd->buttons &= ~csgo::UserCmd::IN_ATTACK;
-
-            if (clamped || config.aimbot[weaponIndex].smooth > 1.0f) lastAngles = cmd->viewangles;
-            else lastAngles = csgo::Vector{ };
-
-            lastCommand = cmd->commandNumber;
+        // Not to be hit now, so try where the player was: the oldest moment the server still accepts, then the middle
+        const auto records = backtrack.getRecords(i);
+        if (!records || records->size() <= 3)
+            continue;
+        const auto engine = engineInterfaces.getEngine();
+        for (const auto recordIndex : { records->size() - 1, records->size() / 2 }) {
+            const auto& record = (*records)[recordIndex];
+            if (backtrack.valid(engine, memory, record.simulationTime) && scanPose(entity, i, makePose(record.matrix, *hitboxSet, record.simulationTime)))
+                break;
         }
     }
+
+    static csgo::Vector lastAngles{ };
+    static int lastCommand{ };
+
+    if (!best.entity)
+        return false;
+
+    const auto anglesBefore = cmd->viewangles;
+    if (lastCommand == cmd->commandNumber - 1 && lastAngles.notNull() && cfg.silent)
+        cmd->viewangles = lastAngles;
+
+    auto angle = calculateRelativeAngle(eyePosition, best.point.position, cmd->viewangles + viewPunch);
+    const bool clamped = std::abs(angle.x) > misc.maxAngleDelta() || std::abs(angle.y) > misc.maxAngleDelta();
+    if (clamped) {
+        angle.x = std::clamp(angle.x, -misc.maxAngleDelta(), misc.maxAngleDelta());
+        angle.y = std::clamp(angle.y, -misc.maxAngleDelta(), misc.maxAngleDelta());
+    }
+
+    angle /= cfg.smooth;
+    cmd->viewangles += angle;
+    if (!cfg.silent) {
+        engineInterfaces.getEngine().setViewAngles(cmd->viewangles);
+        cmd->viewangles -= aimPunch;
+    }
+
+    float hitChance = -1.0f;
+    if (canFire && willScope) {
+        cmd->buttons |= csgo::UserCmd::IN_ATTACK2;
+    } else if (canFire && cfg.autoShot && !clamped && inaccuracy <= cfg.maxShotInaccuracy) {
+        if (cfg.hitChance > 0) {
+            // only hitboxes that do enough damage count
+            const float perMultiplier = best.damage / (std::max)(scaleDamage(100.0f, best.pose.find(static_cast<Hitbox>(best.point.hitbox))->hitgroup, csgo::Entity::from(retSpoofGadgets->client, best.entity), activeWeapon, *weaponData), 1.0f);
+            std::vector<bullet_math::Capsule> capsules;
+            for (int i = 0; i < best.pose.count; ++i) {
+                const auto& capsule = best.pose.capsules[i];
+                if (capsule.hitbox == best.point.hitbox || scaleDamage(100.0f, capsule.hitgroup, csgo::Entity::from(retSpoofGadgets->client, best.entity), activeWeapon, *weaponData) * perMultiplier >= best.neededDamage)
+                    capsules.push_back(capsule);
+            }
+            hitChance = bullet_math::hitChance(eyePosition, best.point.position, inaccuracy, spread, capsules);
+        }
+        if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance))
+            cmd->buttons |= csgo::UserCmd::IN_ATTACK;
+    }
+
+    if (clamped)
+        cmd->buttons &= ~csgo::UserCmd::IN_ATTACK;
+
+    const bool stillTurning = clamped || cfg.smooth > 1.0f;
+    if (cfg.silent && !cfg.aimlock && !stillTurning && !(cmd->buttons & csgo::UserCmd::IN_ATTACK)) {
+        // nothing leaves the barrel on this tick, so don't show others where we would aim
+        cmd->viewangles = anglesBefore;
+        lastAngles = csgo::Vector{ 0.0f, 0.0f, 0.0f };
+        return true;
+    }
+
+    if (best.pose.simulationTime >= 0.0f)
+        cmd->tickCount = backtrack.commandTick(memory, best.pose.simulationTime);
+
+    misc.shotDebugAim({ best.index, best.point.position, misc.resolverOffset(best.index), best.point.hitbox, best.damage, hitChance, best.fov, weaponIndex });
+
+    lastAngles = stillTurning ? cmd->viewangles : csgo::Vector{ 0.0f, 0.0f, 0.0f };
+    lastCommand = cmd->commandNumber;
+    return true;
 }

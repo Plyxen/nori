@@ -7,6 +7,7 @@
 #include <CSGO/UserCmd.h>
 #include <CSGO/WeaponData.h>
 #include <CSGO/WeaponId.h>
+#include "BulletMath.h"
 #include "Triggerbot.h"
 
 static bool keyPressed;
@@ -91,8 +92,8 @@ void Triggerbot::run(const csgo::EngineTrace& engineTrace, const OtherInterfaces
 
     float damage = (activeWeapon.itemDefinitionIndex() != WeaponId::Taser ? HitGroup::getDamageMultiplier(trace.hitgroup) : 1.0f) * weaponData->damage * std::pow(weaponData->rangeModifier, trace.fraction * weaponData->range / 500.0f);
 
-    if (float armorRatio{ weaponData->armorRatio / 2.0f }; activeWeapon.itemDefinitionIndex() != WeaponId::Taser && HitGroup::isArmored(trace.hitgroup, entity.hasHelmet()))
-        damage -= (entity.armor() < damage * armorRatio / 2.0f ? entity.armor() * 4.0f : damage) * (1.0f - armorRatio);
+    if (activeWeapon.itemDefinitionIndex() != WeaponId::Taser && HitGroup::isArmored(trace.hitgroup, entity.hasHelmet()))
+        damage = bullet_math::damageThroughArmor(damage, weaponData->armorRatio, entity.armor());
 
     if (damage >= (cfg.killshot ? entity.health() : cfg.minDamage)) {
         cmd->buttons |= csgo::UserCmd::IN_ATTACK;

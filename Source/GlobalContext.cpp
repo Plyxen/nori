@@ -129,6 +129,7 @@ void GlobalContext::renderFrame()
         features->antiAim.drawVisuals(ImGui::GetBackgroundDrawList(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getEngineInterfaces(), *memory);
 
         features->aimbot.updateInput(*config);
+        features->antiAim.updateInput();
         features->visuals.updateInput();
         StreamProofESP::updateInput(*config);
         features->misc.updateInput();

@@ -38,6 +38,8 @@ public:
 
     std::deque<Record>* getRecords(std::size_t index) noexcept;
     bool valid(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept;
+    // the tick count of a command that shoots at the players as they were at that time
+    [[nodiscard]] int commandTick(const Memory& memory, float simulationTime) noexcept;
 
     // GUI
     void menuBarItem() noexcept;
