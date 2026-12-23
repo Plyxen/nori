@@ -1,0 +1,128 @@
+#pragma once
+
+#include <algorithm>
+#include <deque>
+#include <optional>
+#include <string>
+
+#include <CSGO/Vector.h>
+
+// Matches the server's answers (bullet impacts, damage) to the shots the aimbot fired.
+// The impact of a bullet that hits arrives before the damage, so a shot only counts as a miss a moment later.
+namespace shot_tracker
+{
+
+struct Shot {
+    int target = 0;
+    float fireTime = 0.0f;
+    csgo::Vector eyePosition{ };
+    csgo::Vector aimPoint{ };
+    float aimError = 0.0f; // how far beside the aim point the crosshair was, in units
+    float resolverOffset = 0.0f;
+    std::string details;
+
+    float impactTime = -1.0f;
+    float missDistance = 0.0f;   // how far the bullet's line passes from the aim point
+    float impactDistance = 0.0f; // how far the bullet got
+    bool hit = false;
+
+    [[nodiscard]] float aimDistance() const noexcept { return (aimPoint - eyePosition).length(); }
+};
+
+enum class MissReason {
+    AimNotOnTarget,
+    Blocked,
+    Spread,
+    Resolver // the bullet went through the aim point, but the player wasn't there
+};
+
+[[nodiscard]] inline float distanceToLine(const csgo::Vector& start, const csgo::Vector& through, const csgo::Vector& point) noexcept
+{
+    auto direction = through - start;
+    const float length = direction.length();
+    const auto toPoint = point - start;
+    if (length < 0.001f)
+        return toPoint.length();
+    direction /= length;
+    return (toPoint - direction * (std::max)(toPoint.dotProduct(direction), 0.0f)).length();
+}
+
+[[nodiscard]] inline MissReason missReason(const Shot& shot) noexcept
+{
+    constexpr float onPoint = 5.0f;    // about the radius of a head
+    constexpr float bodyWidth = 16.0f;
+
+    if (shot.aimError > onPoint)
+        return MissReason::AimNotOnTarget;
+    if (shot.impactDistance + bodyWidth < shot.aimDistance() && shot.missDistance <= bodyWidth)
+        return MissReason::Blocked;
+    return shot.missDistance <= onPoint ? MissReason::Resolver : MissReason::Spread;
+}
+
+class ShotTracker {
+public:
+    void fired(Shot shot)
+    {
+        if (shots.size() >= 16)
+            shots.pop_front();
+        shots.push_back(std::move(shot));
+    }
+
+    void impact(const csgo::Vector& position, float time) noexcept
+    {
+        // events of one bullet arrive together, a later one belongs to the next shot
+        auto shot = std::find_if(shots.begin(), shots.end(), [time](const Shot& s) { return s.impactTime == time; });
+        if (shot == shots.end())
+            shot = std::find_if(shots.begin(), shots.end(), [](const Shot& s) { return s.impactTime < 0.0f; });
+        if (shot == shots.end())
+            return;
+
+        const float miss = distanceToLine(shot->eyePosition, position, shot->aimPoint);
+        const float distance = (position - shot->eyePosition).length();
+        shot->missDistance = shot->impactTime < 0.0f ? miss : (std::min)(shot->missDistance, miss); // shotguns have many pellets
+        shot->impactDistance = (std::max)(shot->impactDistance, distance);
+        shot->impactTime = time;
+    }
+
+    // returns the shot that did the damage
+    const Shot* hurt(float time) noexcept
+    {
+        auto shot = std::find_if(shots.begin(), shots.end(), [time](const Shot& s) { return s.impactTime == time; });
+        if (shot == shots.end())
+            shot = std::find_if(shots.begin(), shots.end(), [](const Shot& s) { return s.impactTime < 0.0f; });
+        if (shot == shots.end())
+            return nullptr;
+        shot->impactTime = time;
+        shot->hit = true;
+        return &*shot;
+    }
+
+    void targetDied(int target)
+    {
+        shots.erase(std::remove_if(shots.begin(), shots.end(), [target](const Shot& s) { return s.target == target && !s.hit; }), shots.end());
+    }
+
+    // call until it returns nothing
+    [[nodiscard]] std::optional<Shot> nextMiss(float time)
+    {
+        while (!shots.empty()) {
+            const auto& shot = shots.front();
+            const bool answered = shot.impactTime >= 0.0f;
+            if (time >= shot.fireTime && time - (answered ? shot.impactTime : shot.fireTime) < (answered ? 0.1f : 1.5f))
+                break;
+            const bool missed = answered && !shot.hit && time >= shot.fireTime;
+            auto finished = std::move(shots.front());
+            shots.pop_front();
+            if (missed)
+                return finished;
+        }
+        return std::nullopt;
+    }
+
+    void clear() noexcept { shots.clear(); }
+
+private:
+    std::deque<Shot> shots;
+};
+
+}

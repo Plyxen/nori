@@ -25,6 +25,7 @@
 #include "imgui/imgui.h"
 
 #include "Config.h"
+#include "WeaponConfigNames.h"
 #include "Hacks/Backtrack.h"
 #include "Hacks/Glow.h"
 #include "InventoryChanger/InventoryChanger.h"
@@ -101,6 +102,7 @@ Config::Config(Features& features, const OtherInterfaces& interfaces, const Memo
 
     // after the font list is filled, so the saved ESP fonts are found in it
     load(interfaces, memory, u8"default.json", false);
+    logSettings();
 }
 
 static void from_json(const json& j, ColorToggleRounding& ctr)
@@ -310,6 +312,7 @@ static void restoreOldDefaults(json& j) noexcept
 void Config::load(const OtherInterfaces& interfaces, const Memory& memory, size_t id, bool incremental) noexcept
 {
     load(interfaces, memory, configs[id].c_str(), incremental);
+    logSettings();
 }
 
 void Config::load(const OtherInterfaces& interfaces, const Memory& memory, const char8_t* name, bool incremental) noexcept
@@ -356,6 +359,8 @@ void Config::load(const OtherInterfaces& interfaces, const Memory& memory, const
     LoadConfigurator soundConfigurator{ j["Sound"] };
     features.sound.configure(soundConfigurator);
     features.misc.fromJson(j["Misc"]);
+
+    loadedConfig = incremental && !loadedConfig.empty() ? loadedConfig + u8" + " + name : name;
 }
 
 static void to_json(json& j, const ColorToggleRounding& o, const ColorToggleRounding& dummy = {})
@@ -531,8 +536,12 @@ void removeEmptyObjects(json& j) noexcept
     }
 }
 
-void Config::save(const OtherInterfaces& interfaces, const Memory& memory, size_t id) const noexcept
+// everything that changes how the cheat plays, without the menu colors and the inventory
+static json gameplaySettings(const Config& config) noexcept
 {
+    const auto& [aimbot, aimbotOnKey, aimbotKey, aimbotKeyMode] = std::tie(config.aimbot, config.aimbotOnKey, config.aimbotKey, config.aimbotKeyMode);
+    const auto& [triggerbot, triggerbotHoldKey, streamProofESP] = std::tie(config.triggerbot, config.triggerbotHoldKey, config.streamProofESP);
+    Features& features = config.getFeatures();
     json j;
 
     j["Version"] = 1;
@@ -561,6 +570,39 @@ void Config::save(const OtherInterfaces& interfaces, const Memory& memory, size_
     j["Sound"] = soundConfigurator.getJson();
     j["Visuals"] = features.visuals.toJson();
     j["Misc"] = features.misc.toJson();
+    return j;
+}
+
+void Config::logSettings() noexcept
+{
+    json j = gameplaySettings(*this);
+    removeEmptyObjects(j);
+
+    // weapon names instead of 40 numbered entries
+    for (const auto section : { "Aimbot", "Triggerbot" }) {
+        json byWeapon = json::object();
+        if (const auto it = j.find(section); it != j.end() && it->is_array()) {
+            for (std::size_t i = 0; i < it->size() && i < weaponConfigNames.size(); ++i) {
+                if (!(*it)[i].empty())
+                    byWeapon[weaponConfigNames[i]] = (*it)[i];
+            }
+        }
+        j[section] = std::move(byWeapon);
+    }
+
+    // names typed by the user may not be valid UTF-8, a plain dump() would end the program
+    auto settings = j.dump(-1, ' ', false, json::error_handler_t::replace);
+    const std::string name = loadedConfig.empty() ? "none (defaults)" : std::string{ loadedConfig.begin(), loadedConfig.end() };
+    settings = "Config: " + name + " | current settings, only what differs from the defaults: " + settings;
+    if (settings == loggedSettings)
+        return;
+    loggedSettings = std::move(settings);
+    Misc::writeToLog(loggedSettings);
+}
+
+void Config::save(const OtherInterfaces& interfaces, const Memory& memory, size_t id) noexcept
+{
+    json j = gameplaySettings(*this);
     j["Style"] = style;
     j["Inventory Changer"] = toJson(interfaces, memory, features.inventoryChanger);
 
@@ -569,6 +611,7 @@ void Config::save(const OtherInterfaces& interfaces, const Memory& memory, size_
     createConfigDir();
     if (std::ofstream out{ path / configs[id] }; out.good())
         out << std::setw(2) << j;
+    loadedConfig = configs[id];
 }
 
 void Config::add(const OtherInterfaces& interfaces, const Memory& memory, const char8_t* name) noexcept
@@ -636,6 +679,7 @@ void Config::reset(const OtherInterfaces& interfaces, const Memory& memory) noex
     features.inventoryChanger.reset(memory);
     features.sound.configure(configurator);
     features.misc.resetConfig();
+    loadedConfig.clear();
 }
 
 void Config::listConfigs() noexcept

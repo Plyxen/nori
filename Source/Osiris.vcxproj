@@ -311,6 +311,8 @@
     <ClInclude Include="Hacks\Features.h" />
     <ClInclude Include="Hacks\Glow.h" />
     <ClInclude Include="Hacks\GrenadeMath.h" />
+    <ClInclude Include="Hacks\ShotTracker.h" />
+    <ClInclude Include="WeaponConfigNames.h" />
     <ClInclude Include="Hacks\Misc.h" />
     <ClInclude Include="Hacks\Sound.h" />
     <ClInclude Include="Hacks\StreamProofESP.h" />

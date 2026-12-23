@@ -3,6 +3,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <fstream>
+#include <optional>
+#include <utility>
 #include <ctime>
 #include <iomanip>
 #include <mutex>
@@ -13,6 +16,7 @@
 #include <vector>
 
 #include <windows.h>
+#pragma comment(lib, "advapi32") // RegGetValueA
 
 #include <imgui/imgui.h>
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -27,10 +31,12 @@
 
 #include "EnginePrediction.h"
 #include "GrenadeMath.h"
+#include "ShotTracker.h"
 #include "Features.h"
 #include "Misc.h"
 #include "../RiceTheme.h"
 #include "../Version.h"
+#include "../WeaponConfigNames.h"
 
 #include <Platform/Macros/IsPlatform.h>
 #if IS_WIN32()
@@ -212,6 +218,40 @@ struct MiscConfig {
 
 static void appendShotLog(const std::string& text) noexcept;
 
+static std::string gameVersion() noexcept
+{
+#if IS_WIN32()
+    wchar_t path[MAX_PATH]{ };
+    if (const auto length = GetModuleFileNameW(nullptr, path, MAX_PATH); length == 0 || length >= MAX_PATH)
+        return "?";
+    std::wstring file{ path };
+    file.resize(file.find_last_of(L"\\/") + 1);
+    if (std::ifstream in{ (file + L"csgo\\steam.inf").c_str() }; in.good()) {
+        constexpr std::string_view key = "PatchVersion=";
+        for (std::string line; std::getline(in, line);) {
+            if (line.starts_with(key)) {
+                line.erase(0, key.size());
+                while (!line.empty() && line.back() == '\r')
+                    line.pop_back();
+                return line;
+            }
+        }
+    }
+#endif
+    return "?";
+}
+
+static std::string windowsBuild() noexcept
+{
+#if IS_WIN32()
+    char build[32]{ };
+    DWORD size = sizeof(build);
+    if (RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuildNumber", RRF_RT_REG_SZ, nullptr, build, &size) == ERROR_SUCCESS)
+        return build;
+#endif
+    return "?";
+}
+
 Misc::Misc(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& otherInterfaces, const Memory& memory, const ClientPatternFinder& clientPatternFinder, const EnginePatternFinder& enginePatternFinder)
     : clientInterfaces{ clientInterfaces }
     , engineInterfaces{ engineInterfaces }
@@ -224,7 +264,8 @@ Misc::Misc(const ClientInterfaces& clientInterfaces, const EngineInterfaces& eng
     , demoFileEndReached{ clientPatternFinder.demoFileEndReached() }
 { 
     money = clientPatternFinder.money();
-    appendShotLog(std::string{ "Nori " } + noriVersion + " loaded"); // so the file exists before the first shot
+    appendShotLog("----------------------------------------");
+    appendShotLog(std::string{ "Nori " } + noriVersion + " loaded, built " __DATE__ " " __TIME__ ", CS:GO " + gameVersion() + ", Windows build " + windowsBuild());
 }
 
 bool Misc::isRadarHackOn() noexcept
@@ -1247,23 +1288,9 @@ namespace {
     };
     ResolverPlayerState resolverState[65];
 
-    struct ShotDebugData {
-        bool hasAim{ false };
-        int aimTarget{ 0 };
-        csgo::Vector aimPoint{ };
-        float aimOffset{ 0.0f };
-        float aimInaccuracy{ 0.0f };
-
-        bool pending{ false };
-        int target{ 0 };
-        csgo::Vector eyePos{ };
-        csgo::Vector targetPoint{ };
-        float offset{ 0.0f };
-        float inaccuracy{ 0.0f };
-        float fireTime{ 0.0f };
-        float aimDistance{ 0.0f };
-        float localSpeed{ 0.0f };
-    } shotDebug;
+    std::optional<Misc::AimInfo> currentAim; // of the command being created
+    shot_tracker::ShotTracker shotTracker;
+    std::string loggedMap;
 
     struct EventLogEntry {
         float time{ 0.0f };
@@ -1315,7 +1342,7 @@ void Misc::resetResolver() noexcept
 {
     for (auto& state : resolverState)
         state = ResolverPlayerState{ };
-    shotDebug = ShotDebugData{ };
+    shotTracker.clear();
 }
 
 bool Misc::eventLogEnabled() noexcept
@@ -1373,7 +1400,7 @@ static void appendShotLog(const std::string& text) noexcept
 #endif
 }
 
-void Misc::logEvent(std::string text) noexcept
+void Misc::logEvent(std::string text, const std::string& details) noexcept
 {
     if (!miscConfig.eventLog)
         return;
@@ -1382,34 +1409,104 @@ void Misc::logEvent(std::string text) noexcept
         eventLogEntries.pop_front();
     eventLogEntries.push_back({ memory.globalVars ? memory.globalVars->realtime : 0.0f, text });
 
+    appendShotLog(text + details); // the details would not fit on the screen
+}
+
+void Misc::writeToLog(const std::string& text) noexcept
+{
     appendShotLog(text);
 }
 
-void Misc::shotDebugAim(int entityIndex, const csgo::Vector& aimPoint, float resolverOffset, float inaccuracy) noexcept
+void Misc::shotDebugAim(const AimInfo& aim) noexcept
 {
-    shotDebug.hasAim = true;
-    shotDebug.aimTarget = entityIndex;
-    shotDebug.aimPoint = aimPoint;
-    shotDebug.aimOffset = resolverOffset;
-    shotDebug.aimInaccuracy = inaccuracy;
+    currentAim = aim;
 }
 
-void Misc::armShotDebug() noexcept
+void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
 {
-    if (!needsShotEvents() || !shotDebug.hasAim || !localPlayer)
+    const auto aim = std::exchange(currentAim, std::nullopt);
+    if (!needsShotEvents() || !localPlayer)
         return;
 
-    shotDebug.pending = true;
-    shotDebug.target = shotDebug.aimTarget;
-    shotDebug.eyePos = localPlayer.get().getEyePosition();
-    shotDebug.targetPoint = shotDebug.aimPoint;
-    shotDebug.offset = shotDebug.aimOffset;
-    shotDebug.inaccuracy = shotDebug.aimInaccuracy;
-    shotDebug.fireTime = memory.globalVars->realtime;
-    const auto eyeNow = localPlayer.get().getEyePosition();
-    shotDebug.aimDistance = (shotDebug.targetPoint - eyeNow).length();
-    shotDebug.localSpeed = localPlayer.get().velocity().length2D();
-    shotDebug.hasAim = false;
+    const auto engine = engineInterfaces.getEngine();
+    if (const char* const map = engine.getLevelName(); map && loggedMap != map) {
+        loggedMap = map;
+        int width = 0, height = 0;
+        engine.getScreenSize(width, height);
+        char buffer[256];
+        std::snprintf(buffer, sizeof(buffer), "Map: %s, %d player slots, %.0f tick, %dx%d", map, engine.getMaxClients(), 1.0f / memory.globalVars->intervalPerTick, width, height);
+        appendShotLog(buffer);
+    }
+
+    while (const auto miss = shotTracker.nextMiss(memory.globalVars->realtime))
+        logMiss(*miss);
+
+    if (!aimed || !aim || !(cmd->buttons & csgo::UserCmd::IN_ATTACK))
+        return;
+
+    const auto player = localPlayer.get();
+    const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
+    if (weapon.getPOD() == nullptr || weapon.nextPrimaryAttack() > memory.globalVars->serverTime())
+        return; // held down between two shots
+
+    shot_tracker::Shot shot;
+    shot.target = aim->target;
+    shot.fireTime = memory.globalVars->realtime;
+    shot.eyePosition = player.getEyePosition();
+    shot.aimPoint = aim->point;
+    shot.resolverOffset = aim->resolverOffset;
+
+    const auto punch = weapon.requiresRecoilControl() ? player.getAimPunch() : csgo::Vector{ };
+    const auto error = Aimbot::calculateRelativeAngle(shot.eyePosition, shot.aimPoint, cmd->viewangles + punch);
+    const float errorDegrees = std::hypot(error.x, error.y);
+    shot.aimError = shot.aimDistance() * std::tan(Helpers::deg2rad((std::min)(errorDegrees, 89.0f)));
+
+    float targetSpeed = 0.0f;
+    int targetHealth = 0;
+    if (const auto target = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(aim->target)); target.getPOD() != nullptr) {
+        targetSpeed = target.velocity().length2D();
+        targetHealth = target.health();
+    }
+
+    const auto netChannel = engine.getNetworkChannel();
+    static constexpr const char* boneNames[]{ "pelvis", "stomach", "chest", "upper chest", "neck", "head" }; // from bone 3
+    char buffer[512];
+    std::snprintf(buffer, sizeof(buffer),
+        " | %s, settings of \"%s\", aimed at %s, distance %.0f, fov %.1f, aim off by %.2f deg, inaccuracy %.3f, resolver %+.0f"
+        " | me: %d hp, speed %.0f%s%s%s | target: %d hp, speed %.0f | backtrack %d ticks, choked %d, ping %d ms, %.0f fps",
+        weaponConfigNames[getWeaponIndex(weapon.itemDefinitionIndex())], weaponConfigNames[aim->weaponIndex],
+        aim->bone >= 3 && aim->bone <= 8 ? boneNames[aim->bone - 3] : "?", shot.aimDistance(), aim->fov, errorDegrees, weapon.getInaccuracy(), shot.resolverOffset,
+        player.health(), player.velocity().length2D(), player.isOnGround() ? "" : ", in air", cmd->buttons & csgo::UserCmd::IN_DUCK ? ", ducking" : "", player.isScoped() ? ", scoped" : "",
+        targetHealth, targetSpeed, memory.globalVars->tickCount - cmd->tickCount, netChannel ? netChannel->chokedPackets : 0, GameData::getNetOutgoingLatency(),
+        memory.globalVars->absoluteFrameTime > 0.0f ? 1.0f / memory.globalVars->absoluteFrameTime : 0.0f);
+    shot.details = buffer;
+    shotTracker.fired(std::move(shot));
+}
+
+void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
+{
+    std::string name = "player";
+    if (csgo::PlayerInfo info{ }; engineInterfaces.getEngine().getPlayerInfo(shot.target, info))
+        name = info.name;
+
+    char buffer[256];
+    switch (shot_tracker::missReason(shot)) {
+    case shot_tracker::MissReason::AimNotOnTarget:
+        std::snprintf(buffer, sizeof(buffer), "Missed %s -> aim was not on the target yet (%.0fu beside it)", name.c_str(), shot.aimError);
+        break;
+    case shot_tracker::MissReason::Blocked:
+        std::snprintf(buffer, sizeof(buffer), "Missed %s -> blocked at %.0fu (target %.0fu)", name.c_str(), shot.impactDistance, shot.aimDistance());
+        break;
+    case shot_tracker::MissReason::Spread:
+        std::snprintf(buffer, sizeof(buffer), "Missed %s -> spread (%.1fu beside the target)", name.c_str(), shot.missDistance);
+        break;
+    case shot_tracker::MissReason::Resolver:
+        std::snprintf(buffer, sizeof(buffer), "Missed %s -> resolver (offset %+.0f deg, %.1fu beside the aim point)%s", name.c_str(), shot.resolverOffset, shot.missDistance, miscConfig.resolver ? " - switching" : "");
+        if (miscConfig.resolver)
+            resolverOnMiss(shot.target);
+        break;
+    }
+    logEvent(buffer, shot.details);
 }
 
 void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
@@ -1433,64 +1530,31 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
     static constexpr const char* hitgroupNames[] = { "generic", "head", "chest", "stomach", "left arm", "right arm", "left leg", "right leg" };
     const char* groupName = (hitgroup >= 1 && hitgroup <= 7) ? hitgroupNames[hitgroup] : "body";
 
-    char buffer[192];
+    char buffer[256];
     std::snprintf(buffer, sizeof(buffer), "Hit %s for %d (%s)", name.c_str(), event.getInt("dmg_health"), groupName);
-    logEvent(buffer);
 
-    resolverOnHit(victim);
-    shotDebug.pending = false;
+    const std::string_view weapon = event.getString("weapon");
+    std::string details = " | " + std::string{ weapon } + ", " + std::to_string(event.getInt("health")) + " hp left";
+
+    // grenades, fire and knives do damage on their own while a shot is on its way
+    const bool bullet = weapon != "hegrenade" && weapon != "inferno" && weapon != "molotov" && weapon != "flashbang" && weapon != "smokegrenade" && weapon != "decoy" && weapon.find("knife") == std::string_view::npos && weapon != "bayonet";
+    if (bullet) {
+        if (const auto shot = shotTracker.hurt(memory.globalVars->realtime))
+            details += shot->details;
+        resolverOnHit(victim);
+    }
+    logEvent(buffer, details);
 }
 
 void Misc::shotDebugOnImpact(const csgo::GameEvent& event) noexcept
 {
-    if (!needsShotEvents() || !shotDebug.pending || !localPlayer)
+    if (!needsShotEvents() || !localPlayer)
         return;
 
-    auto engine = engineInterfaces.getEngine();
-    if (event.getInt("userid") != localPlayer.get().getUserId(engine))
+    if (event.getInt("userid") != localPlayer.get().getUserId(engineInterfaces.getEngine()))
         return;
 
-    shotDebug.pending = false;
-
-    if (memory.globalVars->realtime - shotDebug.fireTime > 1.5f)
-        return;
-
-    const csgo::Vector impact{ event.getFloat("x"), event.getFloat("y"), event.getFloat("z") };
-    csgo::Vector dir = impact - shotDebug.eyePos;
-    if (dir.length() < 1.0f)
-        return;
-    dir.normalize();
-
-    // how far off the line was from the point we fired at, and how far the bullet flew before impacting?
-    float missOffset = -1.0f;
-    if (shotDebug.targetPoint.notNull()) {
-        const auto toAim = shotDebug.targetPoint - shotDebug.eyePos;
-        const float along = toAim.dotProduct(dir);
-        if (along > 1.0f) {
-            const auto closest = shotDebug.eyePos + dir * along;
-            missOffset = (shotDebug.targetPoint - closest).length();
-        }
-    }
-    const float impactDistance = (impact - shotDebug.eyePos).length();
-    const bool passesThroughTarget = missOffset >= 0.0f && missOffset < 5.0f;
-
-    std::string name = "player";
-    if (csgo::PlayerInfo info{ }; engine.getPlayerInfo(shotDebug.target, info))
-        name = info.name;
-
-    char buffer[256];
-    if (passesThroughTarget) {
-        std::snprintf(buffer, sizeof(buffer), "Missed %s -> resolver (offset %+.0f deg, ray %.1fu off) - switching", name.c_str(), shotDebug.offset, missOffset);
-        logEvent(buffer);
-        resolverOnMiss(shotDebug.target);
-    } else if (impactDistance + 3.0f < shotDebug.aimDistance) {
-        std::snprintf(buffer, sizeof(buffer), "Missed %s -> blocked at %.0fu (target %.0fu, inacc %.2f)", name.c_str(), impactDistance, shotDebug.aimDistance, shotDebug.inaccuracy);
-        logEvent(buffer);
-    } else {
-        std::snprintf(buffer, sizeof(buffer), "Missed %s -> spread (inacc %.2f, dev %.1fu @ %.0fu, speed %.0f)", name.c_str(),
-            shotDebug.inaccuracy, missOffset < 0.0f ? 0.0f : missOffset, shotDebug.aimDistance, shotDebug.localSpeed);
-        logEvent(buffer);
-    }
+    shotTracker.impact(csgo::Vector{ event.getFloat("x"), event.getFloat("y"), event.getFloat("z") }, memory.globalVars->realtime);
 }
 
 void Misc::shotDebugOnDeath(const csgo::GameEvent& event) noexcept
@@ -1498,8 +1562,7 @@ void Misc::shotDebugOnDeath(const csgo::GameEvent& event) noexcept
     auto engine = engineInterfaces.getEngine();
     const int victim = engine.getPlayerForUserID(event.getInt("userid"));
     resolverReset(victim);
-    if (shotDebug.pending && shotDebug.target == victim)
-        shotDebug.pending = false;
+    shotTracker.targetDied(victim);
 }
 
 void Misc::drawEventLog(ImDrawList* drawList) noexcept

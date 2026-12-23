@@ -1,5 +1,7 @@
 #pragma once
 
+#include <CSGO/Vector.h>
+
 #include "../JsonForward.h"
 #include "../Memory.h"
 #include <InventoryChanger/InventoryChanger.h>
@@ -28,8 +30,20 @@ struct DemoPlaybackParameters;
 
 bool needsShotEvents() noexcept;
 
+namespace shot_tracker { struct Shot; }
+
 class Misc {
 public:
+    // what the aimbot aimed at, for the shot log
+    struct AimInfo {
+        int target = 0;
+        csgo::Vector point{ };
+        float resolverOffset = 0.0f;
+        int bone = 0;
+        float fov = 0.0f;
+        int weaponIndex = 0; // the settings used, see weaponConfigNames
+    };
+
     Misc(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& otherInterfaces, const Memory& memory, const ClientPatternFinder& clientPatternFinder, const EnginePatternFinder& enginePatternFinder);
 
     bool isRadarHackOn() noexcept;
@@ -76,9 +90,10 @@ public:
     void drawKnifebotGUI() noexcept;
     bool eventLogEnabled() noexcept;
     bool streamProofEnabled() noexcept;
-    void logEvent(std::string text) noexcept;
-    void shotDebugAim(int entityIndex, const csgo::Vector& aimPoint, float resolverOffset, float inaccuracy) noexcept;
-    void armShotDebug() noexcept;
+    void logEvent(std::string text, const std::string& details = { }) noexcept;
+    static void writeToLog(const std::string& text) noexcept; // file only
+    void shotDebugAim(const AimInfo& aim) noexcept;
+    void updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept;
     void shotDebugOnHurt(const csgo::GameEvent& event) noexcept;
     void shotDebugOnImpact(const csgo::GameEvent& event) noexcept;
     void shotDebugOnDeath(const csgo::GameEvent& event) noexcept;
@@ -126,6 +141,7 @@ public:
     bool unhook = false;
 
 private:
+    void logMiss(const shot_tracker::Shot& shot) noexcept;
     void onVoteStart(const void* data, int size) noexcept;
     void onVotePass() noexcept;
     void onVoteFailed() noexcept;
