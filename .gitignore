@@ -1,0 +1,11 @@
+Release/
+Source/Release/
+**/obj/
+*.pdb
+*.log
+*.tmp
+Loader/current.txt
+Loader/Osiris.dll
+Loader/token.txt
+share/
+CsgoChatTranslator*
