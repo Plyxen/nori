@@ -611,7 +611,7 @@ void Visuals::drawWorldGUI() noexcept
     ImGuiCustom::colorPicker("World color", visualsConfig.world);
     ImGuiCustom::colorPicker("Sky color", visualsConfig.sky);
     rice::toggle("Skybox", &skyboxChanger.enabled);
-    rice::beside(226.0f);
+    rice::beside((std::min)(226.0f, ImGui::GetWindowContentRegionWidth() - 96.0f)); // keeps clear of the label in a narrow window
     ImGui::Combo("##Skybox", &skyboxChanger.skybox, SkyboxChanger::skyboxList.data(), SkyboxChanger::skyboxList.size());
     rice::row("Brightness");
     ImGui::SliderFloat("##Brightness", &visualsConfig.brightness, 0.0f, 1.0f, "%.2f");
@@ -622,13 +622,13 @@ void Visuals::drawWorldGUI() noexcept
         ImGui::OpenPopup("##popup");
 
     if (ImGui::BeginPopup("##popup")) {
-        ImGui::VSliderFloat("##1", { 40.0f, 160.0f }, &colorCorrection.blue, 0.0f, 1.0f, "Blue\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##2", { 40.0f, 160.0f }, &colorCorrection.red, 0.0f, 1.0f, "Red\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##3", { 40.0f, 160.0f }, &colorCorrection.mono, 0.0f, 1.0f, "Mono\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##4", { 40.0f, 160.0f }, &colorCorrection.saturation, 0.0f, 1.0f, "Sat\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##5", { 40.0f, 160.0f }, &colorCorrection.ghost, 0.0f, 1.0f, "Ghost\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##6", { 40.0f, 160.0f }, &colorCorrection.green, 0.0f, 1.0f, "Green\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##7", { 40.0f, 160.0f }, &colorCorrection.yellow, 0.0f, 1.0f, "Yellow\n%.3f"); ImGui::SameLine();
+        ImGui::VSliderFloat("##1", { 54.0f, 160.0f }, &colorCorrection.blue, 0.0f, 1.0f, "Blue\n%.3f"); ImGui::SameLine();
+        ImGui::VSliderFloat("##2", { 54.0f, 160.0f }, &colorCorrection.red, 0.0f, 1.0f, "Red\n%.3f"); ImGui::SameLine();
+        ImGui::VSliderFloat("##3", { 54.0f, 160.0f }, &colorCorrection.mono, 0.0f, 1.0f, "Mono\n%.3f"); ImGui::SameLine();
+        ImGui::VSliderFloat("##4", { 54.0f, 160.0f }, &colorCorrection.saturation, 0.0f, 1.0f, "Sat\n%.3f"); ImGui::SameLine();
+        ImGui::VSliderFloat("##5", { 54.0f, 160.0f }, &colorCorrection.ghost, 0.0f, 1.0f, "Ghost\n%.3f"); ImGui::SameLine();
+        ImGui::VSliderFloat("##6", { 54.0f, 160.0f }, &colorCorrection.green, 0.0f, 1.0f, "Green\n%.3f"); ImGui::SameLine();
+        ImGui::VSliderFloat("##7", { 54.0f, 160.0f }, &colorCorrection.yellow, 0.0f, 1.0f, "Yellow\n%.3f"); ImGui::SameLine();
         ImGui::EndPopup();
     }
     rice::endGroup();
