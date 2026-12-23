@@ -614,15 +614,15 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
         rice::beginGroup("Actions", 1);
         rice::toggle("Incremental Load", &incrementalLoad);
 
-        if (ImGui::Button("Open config directory", { -1.0f, 25.0f }))
+        if (rice::button("Open config directory", 25.0f))
             config.openConfigDir();
 
-        if (ImGui::Button("Create config", { -1.0f, 25.0f })) {
+        if (rice::button("Create config", 25.0f)) {
             config.add(interfaces, memory, buffer.c_str());
             selected = buffer;
         }
 
-        if (ImGui::Button("Reset config", { -1.0f, 25.0f }))
+        if (rice::button("Reset config", 25.0f))
             ImGui::OpenPopup("Config to reset");
 
         if (ImGui::BeginPopup("Config to reset")) {
@@ -653,15 +653,15 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
             ImGui::EndPopup();
         }
         if (currentConfig != -1) {
-            if (ImGui::Button("Load selected", { -1.0f, 25.0f })) {
+            if (rice::button("Load selected", 25.0f)) {
                 config.load(interfaces, memory, currentConfig, incrementalLoad);
                 updateColors(config);
                 config.getFeatures().inventoryChanger.scheduleHudUpdate();
                 config.getFeatures().misc.updateClanTag(true);
             }
-            if (ImGui::Button("Save selected", { -1.0f, 25.0f }))
+            if (rice::button("Save selected", 25.0f))
                 config.save(interfaces, memory, currentConfig);
-            if (ImGui::Button("Delete selected", { -1.0f, 25.0f })) {
+            if (rice::button("Delete selected", 25.0f)) {
                 config.remove(currentConfig);
 
                 if (static_cast<std::size_t>(currentConfig) < configItems.size())
@@ -713,29 +713,46 @@ void GUI::renderGuiStyle2(const EngineInterfaces& engineInterfaces, const Client
     };
     static int currentPage = 0;
 
-    rice::beginShell(pages, IM_ARRAYSIZE(pages), currentPage, getWallpaper(), ImVec2{ 736.0f, 414.0f });
-    const int shownPage = currentPage;
     auto& features = config.getFeatures();
 
-    switch (shownPage) {
-    case 0: renderAimbotWindow(config, true); break;
-    case 1: features.antiAim.drawGUI(true, features.misc); break;
-    case 2: renderTriggerbotWindow(config, true); break;
-    case 3: StreamProofESP::drawGUI(config, true); break;
-    case 4:
-        rice::beginColumns();
-        drawChamsGroup(config);
-        features.glow.drawGroup(1);
-        rice::endColumns();
-        break;
-    case 5: features.visuals.drawWorldGUI(); break;
-    case 6: features.visuals.drawViewGUI(); break;
-    case 7: features.misc.drawMainGUI(); break;
-    case 8: features.misc.drawInterfaceGUI(); break;
-    case 9: features.inventoryChanger.drawGUI(memory, true); break;
-    case 10: features.sound.drawGUI(true); break;
-    case 11: renderConfigWindow(interfaces, memory, config, true); break;
+    const auto drawPage = [&](int page) {
+        switch (page) {
+        case 0: renderAimbotWindow(config, true); break;
+        case 1: features.antiAim.drawGUI(true, features.misc); break;
+        case 2: renderTriggerbotWindow(config, true); break;
+        case 3: StreamProofESP::drawGUI(config, true); break;
+        case 4:
+            rice::beginColumns();
+            drawChamsGroup(config);
+            features.glow.drawGroup(1);
+            rice::endColumns();
+            break;
+        case 5: features.visuals.drawWorldGUI(); break;
+        case 6: features.visuals.drawViewGUI(); break;
+        case 7: features.misc.drawMainGUI(); break;
+        case 8: features.misc.drawInterfaceGUI(); break;
+        case 9: features.inventoryChanger.drawGUI(memory, true); break;
+        case 10: features.sound.drawGUI(true); break;
+        case 11: renderConfigWindow(interfaces, memory, config, true); break;
+        }
+    };
+
+    if (rice::searchNeedsIndex()) {
+        for (int i = 0; i < IM_ARRAYSIZE(pages); ++i) {
+            if (i == 9) // a list of owned items, not settings
+                continue;
+            rice::beginIndexPage(i);
+            drawPage(i);
+            rice::endIndexPage();
+        }
     }
+
+    rice::beginShell(pages, IM_ARRAYSIZE(pages), currentPage, getWallpaper(), ImVec2{ 736.0f, 414.0f });
+    const int shownPage = currentPage;
+    if (rice::searching())
+        rice::drawSearchResults(pages, IM_ARRAYSIZE(pages), currentPage);
+    else
+        drawPage(shownPage);
 
     rice::endShell(pages[shownPage].name, noriVersion);
 }

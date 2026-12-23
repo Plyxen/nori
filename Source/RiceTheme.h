@@ -39,6 +39,14 @@ namespace rice
     void beginShell(const Page* pages, int pageCount, int& currentPage, ImTextureID wallpaper, const ImVec2& wallpaperSize) noexcept;
     void endShell(const char* pageName, const char* version) noexcept;
 
+    // Search box in the title bar. Settings are found by drawing every page once, out of sight, and noting its rows,
+    // so new settings show up on their own. Draw the results instead of the page while searching() is true.
+    [[nodiscard]] bool searchNeedsIndex() noexcept;
+    void beginIndexPage(int page) noexcept;
+    void endIndexPage() noexcept;
+    [[nodiscard]] bool searching() noexcept;
+    void drawSearchResults(const Page* pages, int pageCount, int& currentPage) noexcept;
+
     // Two columns of titled group boxes, each as tall as its content.
     void beginColumns() noexcept;
     void beginGroup(const char* title, int column) noexcept;
@@ -51,6 +59,7 @@ namespace rice
     void label(const char* text) noexcept;                // only the label; add controls with beside()
     void row(const char* text) noexcept;                  // label, then the next widget fills the right half
     void beside(float width) noexcept;                    // the next widget goes on the same row, left of what is there
+    bool button(const char* label, float height = 0.0f) noexcept; // as wide as the group
     bool gear() noexcept;                                 // "..." button on the same row
 
     // HUD pieces. They draw into the current window at `pos`; the size functions tell how big to make it.

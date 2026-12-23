@@ -1,10 +1,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <string_view>
 #include <system_error>
 
 #include "RiceTheme.h"
 #include "imgui/imgui_internal.h"
+#include "imgui/imgui_stdlib.h"
 
 namespace
 {
@@ -112,6 +114,95 @@ namespace
         float rowRight = 0.0f;
     } layout;
 
+    struct Setting {
+        int page;
+        std::string group;
+        std::string label; // empty for the group itself
+
+        bool operator==(const Setting&) const = default;
+    };
+
+    constexpr int settleFrames = 8;   // groups need a few frames to get their final height
+    constexpr float glowTime = 1.6f;
+
+    struct {
+        std::string query;
+        std::string indexedQuery;
+        std::vector<Setting> index;
+        bool indexing = false;
+        bool enterPressed = false;
+        int page = 0; // the one being drawn
+
+        Setting target{ -1, { }, { } }; // the setting a result was clicked for
+        int scrollFrames = 0;
+        float glow = 0.0f;
+    } search;
+
+    void jumpTo(const Setting& setting) noexcept
+    {
+        search.target = setting;
+        search.scrollFrames = settleFrames;
+        search.glow = glowTime;
+        search.query.clear();
+    }
+
+    // called for every group and every row of a group
+    void noteSetting(const char* label, const ImVec2& min, float right, float height) noexcept
+    {
+        if (search.indexing) {
+            Setting setting{ search.page, layout.title, std::string{ label, ImGui::FindRenderedTextEnd(label) } };
+            if ((label[0] == '\0' || !setting.label.empty()) && std::find(search.index.begin(), search.index.end(), setting) == search.index.end())
+                search.index.push_back(std::move(setting));
+            return;
+        }
+
+        if (search.glow <= 0.0f || search.target.page != search.page || search.target.group != layout.title || search.target.label != label)
+            return;
+        if (search.scrollFrames > 0 && layout.host)
+            ImGui::SetScrollFromPosY(layout.host, min.y - layout.host->Pos.y, 0.35f);
+        const int alpha = static_cast<int>(110.0f * (std::min)(search.glow, 1.0f));
+        ImGui::GetWindowDrawList()->AddRectFilled(min, ImVec2{ right, min.y + height }, rice::grey(255, alpha), 2.0f);
+    }
+
+    // lower case, letters and digits only, so "noscope" finds "No scope lines"
+    std::string simplify(std::string_view text)
+    {
+        std::string result;
+        for (const char c : text) {
+            const auto byte = static_cast<unsigned char>(c);
+            if (byte >= 0x80 || std::isalnum(byte))
+                result += static_cast<char>(byte >= 0x80 ? byte : std::tolower(byte));
+        }
+        return result;
+    }
+
+    // short names people type that aren't in the labels
+    std::string_view expand(std::string_view word) noexcept
+    {
+        constexpr std::pair<std::string_view, std::string_view> aliases[]{
+            { "bhop", "bunnyhop" }, { "rcs", "recoil" }, { "aa", "antiaim" }, { "nade", "grenade" }, { "nades", "grenade" }, { "xhair", "crosshair" },
+            { "wh", "esp" }, { "wallhack", "esp" }, { "fakeduck", "fakecrouch" }, { "tp", "thirdperson" }, { "skins", "inventory" }, { "molly", "molotov" }
+        };
+        for (const auto& [shortName, name] : aliases) {
+            if (word == shortName)
+                return name;
+        }
+        return word;
+    }
+
+    std::vector<std::string> queryWords()
+    {
+        std::vector<std::string> words;
+        std::string_view rest{ search.query };
+        while (!rest.empty()) {
+            const auto end = (std::min)(rest.find(' '), rest.size());
+            if (const auto word = simplify(rest.substr(0, end)); !word.empty())
+                words.emplace_back(expand(word));
+            rest.remove_prefix((std::min)(end + 1, rest.size()));
+        }
+        return words;
+    }
+
     void beginRow() noexcept
     {
         layout.row = ImGui::GetCursorScreenPos();
@@ -120,6 +211,7 @@ namespace
 
     void addRowLabel(const char* text) noexcept
     {
+        noteSetting(text, layout.row, layout.rowRight, ImGui::GetFrameHeight());
         ImGui::RenderText(ImVec2{ layout.row.x, layout.row.y + ImGui::GetStyle().FramePadding.y }, text);
     }
 
@@ -267,9 +359,32 @@ void rice::beginShell(const Page* pages, int pageCount, int& currentPage, ImText
     drawList->AddLine(ImVec2{ pos.x + sidebarWidth, pos.y + titleHeight }, ImVec2{ pos.x + sidebarWidth, end.y - statusHeight }, line);
 
     const float titleY = pos.y + (titleHeight - lineHeight) * 0.5f;
+    search.page = currentPage;
+    search.scrollFrames = (std::max)(search.scrollFrames - 1, 0);
+    search.glow = (std::max)(search.glow - ImGui::GetIO().DeltaTime, 0.0f);
+
     addBoldText(drawList, ImVec2{ pos.x + 14.0f, titleY }, fgStrong, "nori");
     const std::string file = "~/.config/nori/" + lower(pages[currentPage].name) + ".conf";
     drawList->AddText(ImVec2{ pos.x + 14.0f + textWidth("nori") + 12.0f, titleY }, fgFaint, file.c_str());
+
+    constexpr float searchWidth = 260.0f;
+    constexpr float clearWidth = 24.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{ 8.0f, 3.0f });
+    ImGui::SetCursorPos(ImVec2{ size.x - searchWidth - 10.0f, std::floor((titleHeight - lineHeight) * 0.5f) - 3.0f });
+    if (!search.query.empty()) {
+        const ImVec2 box = ImGui::GetCursorPos();
+        ImGui::SetCursorPos(ImVec2{ box.x + searchWidth - clearWidth, box.y });
+        if (ImGui::Button("x##clear search", ImVec2{ clearWidth, 0.0f }))
+            search.query.clear();
+        ImGui::SetCursorPos(box);
+    }
+    ImGui::SetNextItemWidth(search.query.empty() ? searchWidth : searchWidth - clearWidth - 4.0f);
+#ifdef _WIN32
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed('F', false))
+        ImGui::SetKeyboardFocusHere();
+#endif
+    search.enterPressed = ImGui::InputTextWithHint("##search", "search settings (ctrl+f)", &search.query, ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::PopStyleVar();
 
     ImGui::SetCursorPos(ImVec2{ 1.0f, titleHeight + 1.0f });
     ImGui::BeginChild("##sidebar", ImVec2{ sidebarWidth - 1.0f, paneHeight - 1.0f }, false);
@@ -289,9 +404,12 @@ void rice::beginShell(const Page* pages, int pageCount, int& currentPage, ImText
             const ImVec2 rowSize{ ImGui::GetContentRegionAvail().x, 27.0f };
             const ImVec2 rowEnd{ row.x + rowSize.x, row.y + rowSize.y };
 
-            if (ImGui::InvisibleButton(pages[i].name, rowSize))
+            if (ImGui::InvisibleButton(pages[i].name, rowSize)) {
                 currentPage = i;
-            const bool selected = currentPage == i;
+                search.page = i;
+                search.query.clear();
+            }
+            const bool selected = currentPage == i && !rice::searching();
             const bool hovered = ImGui::IsItemHovered();
             if (selected)
                 sidebar->AddRectFilled(row, rowEnd, bar);
@@ -317,7 +435,7 @@ void rice::beginShell(const Page* pages, int pageCount, int& currentPage, ImText
     const ImVec2 heading = ImGui::GetCursorScreenPos();
     ImDrawList* const content = ImGui::GetWindowDrawList();
     content->AddText(heading, fgFaint, "#");
-    addBoldText(content, ImVec2{ heading.x + textWidth("# "), heading.y }, fgStrong, lower(pages[currentPage].name).c_str());
+    addBoldText(content, ImVec2{ heading.x + textWidth("# "), heading.y }, fgStrong, searching() ? "search" : lower(pages[currentPage].name).c_str());
     ImGui::Dummy(ImVec2{ 0.0f, lineHeight + 6.0f });
 }
 
@@ -345,6 +463,120 @@ void rice::endShell(const char* pageName, const char* version) noexcept
     ImGui::End();
 }
 
+bool rice::searching() noexcept
+{
+    return !search.query.empty();
+}
+
+bool rice::searchNeedsIndex() noexcept
+{
+    // again on every change of the text: some rows only exist while another setting is on
+    if (search.query == search.indexedQuery)
+        return false;
+    search.indexedQuery = search.query;
+    if (search.query.empty())
+        return false;
+    search.index.clear();
+    return true;
+}
+
+void rice::beginIndexPage(int page) noexcept
+{
+    search.indexing = true;
+    search.page = page;
+    ImGui::SetNextWindowPos(ImVec2{ -20000.0f, -20000.0f });
+    ImGui::SetNextWindowSize(ImVec2{ 800.0f, 600.0f });
+    ImGui::Begin("##search index", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::PushID(page);
+}
+
+void rice::endIndexPage() noexcept
+{
+    ImGui::PopID();
+    ImGui::End();
+    search.indexing = false;
+}
+
+void rice::drawSearchResults(const Page* pages, int pageCount, int& currentPage) noexcept
+{
+    struct Result {
+        int rank;
+        const Setting* setting;
+    };
+    std::vector<Setting> pageEntries;
+    for (int i = 0; i < pageCount; ++i)
+        pageEntries.push_back({ i, { }, { } });
+
+    const auto words = queryWords();
+    const auto contains = [&words](const std::string& text) noexcept {
+        return std::all_of(words.begin(), words.end(), [&text](const auto& word) { return text.find(word) != std::string::npos; });
+    };
+
+    std::vector<Result> results;
+    const auto addIfFound = [&](const Setting& setting) {
+        const auto page = simplify(pages[setting.page].name);
+        const auto group = simplify(setting.group);
+        const auto label = simplify(setting.label);
+        const auto& name = setting.group.empty() ? page : setting.label.empty() ? group : label;
+        if (contains(name))
+            results.push_back({ name.starts_with(words.front()) ? 0 : 1, &setting });
+        else if (!setting.label.empty() && contains(page + '|' + group + '|' + label))
+            results.push_back({ 2, &setting });
+    };
+    if (!words.empty()) {
+        std::for_each(pageEntries.begin(), pageEntries.end(), addIfFound);
+        std::for_each(search.index.begin(), search.index.end(), addIfFound);
+    }
+    std::stable_sort(results.begin(), results.end(), [](const Result& a, const Result& b) { return a.rank < b.rank; });
+
+    if (results.empty()) {
+        if (search.query == search.indexedQuery) // the index is a frame behind the text
+            ImGui::TextDisabled("Nothing found.");
+        return;
+    }
+
+    ImDrawList* const drawList = ImGui::GetWindowDrawList();
+    const float lineHeight = ImGui::GetTextLineHeight();
+    const Setting* chosen = nullptr;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{ 0.0f, 0.0f });
+    for (std::size_t i = 0; i < results.size(); ++i) {
+        const Setting& setting = *results[i].setting;
+        const ImVec2 row = ImGui::GetCursorScreenPos();
+        const ImVec2 rowSize{ (std::max)(ImGui::GetContentRegionAvail().x, 1.0f), 27.0f };
+        const ImVec2 rowEnd{ row.x + rowSize.x, row.y + rowSize.y };
+
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::InvisibleButton("##result", rowSize) || (i == 0 && search.enterPressed))
+            chosen = &setting;
+        ImGui::PopID();
+        if (ImGui::IsItemHovered())
+            drawList->AddRectFilled(row, rowEnd, hover);
+        if (i == 0) // the one Enter opens
+            drawList->AddRect(row, rowEnd, line);
+
+        std::string path;
+        if (!setting.group.empty()) {
+            path = lower(pages[setting.page].name);
+            if (!setting.label.empty())
+                path += " / " + lower(setting.group.c_str());
+        } else {
+            path = "page";
+        }
+
+        const char* const name = setting.group.empty() ? pages[setting.page].name : setting.label.empty() ? setting.group.c_str() : setting.label.c_str();
+        const float textY = row.y + std::floor((rowSize.y - lineHeight) * 0.5f);
+        drawList->AddText(ImVec2{ row.x + 10.0f, textY }, results[i].rank < 2 ? fgStrong : fgDim, name);
+        drawList->AddText(ImVec2{ rowEnd.x - textWidth(path) - 10.0f, textY }, fgFaint, path.c_str());
+    }
+    ImGui::PopStyleVar();
+
+    if (chosen) {
+        currentPage = chosen->page;
+        jumpTo(*chosen);
+    }
+}
+
 void rice::beginColumns() noexcept
 {
     layout.host = ImGui::GetCurrentWindow();
@@ -364,6 +596,7 @@ void rice::beginGroup(const char* title, int column) noexcept
     ImGui::SetCursorScreenPos(ImVec2{ pos.x + groupPad, pos.y + ImGui::GetTextLineHeight() + 7.0f });
     layout.visible = ImGui::BeginChild(title, ImVec2{ layout.width - groupPad * 2.0f, height }, false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     layout.group = ImGui::GetCurrentWindow();
+    noteSetting("", ImGui::GetCursorScreenPos(), pos.x + layout.width - groupPad, height);
 }
 
 void rice::endGroup() noexcept
@@ -459,6 +692,15 @@ void rice::beside(float width) noexcept
     ImGui::SetCursorScreenPos(ImVec2{ layout.rowRight - width, layout.row.y });
     ImGui::SetNextItemWidth(width);
     layout.rowRight -= width + rowGap;
+}
+
+bool rice::button(const char* label, float height) noexcept
+{
+    if (inGroup()) {
+        beginRow();
+        noteSetting(label, layout.row, layout.rowRight, height > 0.0f ? height : ImGui::GetFrameHeight());
+    }
+    return ImGui::Button(label, ImVec2{ -1.0f, height });
 }
 
 bool rice::gear() noexcept

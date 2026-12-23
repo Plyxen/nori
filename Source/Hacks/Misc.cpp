@@ -2355,7 +2355,7 @@ void Misc::drawMainGUI() noexcept
     ImGui::Combo("##Fake ban color", &miscConfig.banColor, "White\0Red\0Purple\0Green\0Light green\0Turquoise\0Light red\0Gray\0Yellow\0Gray 2\0Light blue\0Gray/Purple\0Blue\0Pink\0Dark orange\0Orange\0");
     rice::row("Fake ban text");
     ImGui::InputText("##Fake ban text", &miscConfig.banText);
-    if (ImGui::Button("Setup fake ban", { -1.0f, 0.0f }))
+    if (rice::button("Setup fake ban"))
         fakeBan(true);
     rice::endGroup();
 
@@ -2394,7 +2394,7 @@ void Misc::drawMainGUI() noexcept
     rice::toggle("Disable model occlusion", &miscConfig.disableModelOcclusion);
     rice::row("Max angle delta");
     ImGui::SliderFloat("##Max angle delta", &miscConfig.maxAngleDelta, 0.0f, 255.0f, "%.2f");
-    if (ImGui::Button("Unhook", { -1.0f, 0.0f }))
+    if (rice::button("Unhook"))
         unhook = true;
     rice::endGroup();
 
