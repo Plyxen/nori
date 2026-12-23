@@ -872,7 +872,7 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
             ImGui::OpenPopup("");
 
         if (ImGui::BeginPopup("")) {
-            ImGui::SetNextItemWidth(95.0f);
+            ImGui::SetNextItemWidth(150.0f);
             ImGui::Combo("Type", &sharedConfig.box.type, "2D\0" "2D corners\0" "3D\0" "3D corners\0");
             ImGui::SetNextItemWidth(275.0f);
             ImGui::SliderFloat3("Scale", sharedConfig.box.scale.data(), 0.0f, 0.50f, "%.2f");
@@ -902,7 +902,7 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
                 ImGui::OpenPopup("");
 
             if (ImGui::BeginPopup("")) {
-                ImGui::SetNextItemWidth(95.0f);
+                ImGui::SetNextItemWidth(150.0f);
                 ImGui::Combo("Type", &playerConfig.headBox.type, "2D\0" "2D corners\0" "3D\0" "3D corners\0");
                 ImGui::SetNextItemWidth(275.0f);
                 ImGui::SliderFloat3("Scale", playerConfig.headBox.scale.data(), 0.0f, 0.50f, "%.2f");
@@ -920,7 +920,7 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
                 ImGui::OpenPopup("");
 
             if (ImGui::BeginPopup("")) {
-                ImGui::SetNextItemWidth(95.0f);
+                ImGui::SetNextItemWidth(150.0f);
                 ImGui::Combo("Type", &playerConfig.healthBar.type, "Gradient\0Solid\0Health-based\0");
                 if (playerConfig.healthBar.type == HealthBar::Solid) {
                     ImGui::SameLine();
@@ -946,11 +946,11 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
                 constexpr auto trailPicker = [](const char* name, Trail& trail) noexcept {
                     ImGui::PushID(name);
                     ImGuiCustom::colorPicker(name, trail);
-                    ImGui::SameLine(150.0f);
-                    ImGui::SetNextItemWidth(95.0f);
+                    ImGui::SameLine(170.0f);
+                    ImGui::SetNextItemWidth(150.0f);
                     ImGui::Combo("", &trail.type, "Line\0Circles\0Filled Circles\0");
                     ImGui::SameLine();
-                    ImGui::SetNextItemWidth(95.0f);
+                    ImGui::SetNextItemWidth(120.0f);
                     ImGui::InputFloat("Time", &trail.time, 0.1f, 0.5f, "%.1fs");
                     trail.time = std::clamp(trail.time, 1.0f, 60.0f);
                     ImGui::PopID();
@@ -965,7 +965,8 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
             ImGui::PopID();
         }
 
-        rice::row("Text Cull Distance");
+        rice::label("Text Cull Distance");
+        rice::beside(122.0f);
         ImGui::InputFloat("##Text Cull Distance", &sharedConfig.textCullDistance, 0.4f, 0.8f, "%.1fm");
         sharedConfig.textCullDistance = std::clamp(sharedConfig.textCullDistance, 0.0f, 999.9f);
     }
