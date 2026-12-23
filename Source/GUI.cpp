@@ -472,7 +472,7 @@ void GUI::drawChamsGroup(Config& config) noexcept
     ImGui::PopID();
 
     rice::label("Layer");
-    rice::beside(84.0f);
+    rice::beside(70.0f);
 
     if (material <= 1)
         ImGuiCustom::arrowButtonDisabled("##left", ImGuiDir_Left);
@@ -736,5 +736,5 @@ void GUI::renderGuiStyle2(const EngineInterfaces& engineInterfaces, const Client
     case 11: renderConfigWindow(interfaces, memory, config, true); break;
     }
 
-    rice::endShell(pages[shownPage].name, "v0.9.4");
+    rice::endShell(pages[shownPage].name, "v0.9.5");
 }

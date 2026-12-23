@@ -611,7 +611,7 @@ void Visuals::drawWorldGUI() noexcept
     ImGuiCustom::colorPicker("World color", visualsConfig.world);
     ImGuiCustom::colorPicker("Sky color", visualsConfig.sky);
     rice::toggle("Skybox", &skyboxChanger.enabled);
-    rice::beside(140.0f);
+    rice::beside(226.0f);
     ImGui::Combo("##Skybox", &skyboxChanger.skybox, SkyboxChanger::skyboxList.data(), SkyboxChanger::skyboxList.size());
     rice::row("Brightness");
     ImGui::SliderFloat("##Brightness", &visualsConfig.brightness, 0.0f, 1.0f, "%.2f");

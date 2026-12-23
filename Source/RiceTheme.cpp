@@ -125,7 +125,7 @@ namespace
 
     constexpr float hudPadX = 10.0f;
     constexpr float hudPadY = 5.0f;
-    constexpr const char* hudName = "osiris";
+    constexpr const char* hudName = "nori";
 }
 
 void rice::applyTheme() noexcept
@@ -173,8 +173,8 @@ void rice::applyTheme() noexcept
     colors[ImGuiCol_ScrollbarGrabHovered] = white(0.28f);
     colors[ImGuiCol_ScrollbarGrabActive] = white(0.45f);
     colors[ImGuiCol_CheckMark] = solid(0.92f);
-    colors[ImGuiCol_SliderGrab] = solid(0.64f);
-    colors[ImGuiCol_SliderGrabActive] = solid(0.98f);
+    colors[ImGuiCol_SliderGrab] = white(0.30f); // see-through, the value is drawn under it
+    colors[ImGuiCol_SliderGrabActive] = white(0.45f);
     colors[ImGuiCol_Button] = white(0.08f);
     colors[ImGuiCol_ButtonHovered] = white(0.16f);
     colors[ImGuiCol_ButtonActive] = white(0.30f);
@@ -267,9 +267,9 @@ void rice::beginShell(const Page* pages, int pageCount, int& currentPage, ImText
     drawList->AddLine(ImVec2{ pos.x + sidebarWidth, pos.y + titleHeight }, ImVec2{ pos.x + sidebarWidth, end.y - statusHeight }, line);
 
     const float titleY = pos.y + (titleHeight - lineHeight) * 0.5f;
-    addBoldText(drawList, ImVec2{ pos.x + 14.0f, titleY }, fgStrong, "osiris");
-    const std::string file = "~/.config/osiris/" + lower(pages[currentPage].name) + ".conf";
-    drawList->AddText(ImVec2{ pos.x + 14.0f + textWidth("osiris") + 12.0f, titleY }, fgFaint, file.c_str());
+    addBoldText(drawList, ImVec2{ pos.x + 14.0f, titleY }, fgStrong, "nori");
+    const std::string file = "~/.config/nori/" + lower(pages[currentPage].name) + ".conf";
+    drawList->AddText(ImVec2{ pos.x + 14.0f + textWidth("nori") + 12.0f, titleY }, fgFaint, file.c_str());
 
     ImGui::SetCursorPos(ImVec2{ 1.0f, titleHeight + 1.0f });
     ImGui::BeginChild("##sidebar", ImVec2{ sidebarWidth - 1.0f, paneHeight - 1.0f }, false);

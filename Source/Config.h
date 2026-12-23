@@ -48,8 +48,8 @@ public:
         bool aimlock{ false };
         bool silent{ false };
         bool friendlyFire{ false };
-        bool visibleOnly{ true };
-        bool scopedOnly{ true };
+        bool visibleOnly{ false };
+        bool scopedOnly{ false };
         bool ignoreFlash{ false };
         bool ignoreSmoke{ false };
         bool autoShot{ false };
@@ -61,7 +61,7 @@ public:
         float maxShotInaccuracy{ 1.0f };
         int minDamage{ 1 };
         bool killshot{ false };
-        bool betweenShots{ true };
+        bool betweenShots{ false };
         bool recoilControl{ false };
         float recoilControlScale{ 100.0f };
     };
@@ -73,7 +73,7 @@ public:
     struct Triggerbot {
         bool enabled = false;
         bool friendlyFire = false;
-        bool scopedOnly = true;
+        bool scopedOnly = false;
         bool ignoreFlash = false;
         bool ignoreSmoke = false;
         bool killshot = false;

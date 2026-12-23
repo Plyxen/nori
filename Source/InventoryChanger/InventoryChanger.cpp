@@ -793,7 +793,7 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
         }
 
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(550.0f);
+        ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("Add all in list").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x));
         const bool filterChanged = ImGui::InputTextWithHint("##search", "Search weapon skins, stickers, knives, gloves, music kits..", &filter);
         ImGui::SameLine();
         const bool addingAll = ImGui::Button("Add all in list");
