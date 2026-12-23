@@ -3256,13 +3256,28 @@ void ImFont::AddRemapChar(ImWchar dst, ImWchar src, bool overwrite_dst)
     IndexAdvanceX[dst] = (src < index_size) ? IndexAdvanceX.Data[src] : 1.0f;
 }
 
+// Nori: set when Chinese, Japanese or Korean text is drawn without a font for it, see GUI::loadEastAsianFonts()
+bool ImGui_EastAsianGlyphMissing = false;
+
+static void NoteMissingGlyph(ImWchar c)
+{
+    if ((c >= 0x1100 && c <= 0x11FF) || (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF))
+        ImGui_EastAsianGlyphMissing = true;
+}
+
 const ImFontGlyph* ImFont::FindGlyph(ImWchar c) const
 {
     if (c >= (size_t)IndexLookup.Size)
+    {
+        NoteMissingGlyph(c);
         return FallbackGlyph;
+    }
     const ImWchar i = IndexLookup.Data[c];
     if (i == (ImWchar)-1)
+    {
+        NoteMissingGlyph(c);
         return FallbackGlyph;
+    }
     return &Glyphs.Data[i];
 }
 

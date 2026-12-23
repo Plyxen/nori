@@ -43,7 +43,7 @@
 constexpr auto windowFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize
 | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 
-static ImFont* addFontFromVFONT(const std::string& path, float size, const ImWchar* glyphRanges, bool merge) noexcept
+static ImFont* addFontFromVFONT(const std::string& path, float size, const ImWchar* glyphRanges, ImFont* mergeInto = nullptr) noexcept
 {
     auto file = Helpers::loadBinaryFile(path);
     if (!Helpers::decodeVFONT(file))
@@ -53,7 +53,8 @@ static ImFont* addFontFromVFONT(const std::string& path, float size, const ImWch
     cfg.FontData = file.data();
     cfg.FontDataSize = file.size();
     cfg.FontDataOwnedByAtlas = false;
-    cfg.MergeMode = merge;
+    cfg.MergeMode = mergeInto != nullptr;
+    cfg.DstFont = mergeInto;
     cfg.GlyphRanges = glyphRanges;
     cfg.SizePixels = size;
 
@@ -81,12 +82,27 @@ GUI::GUI() noexcept
         fonts.normal15px = rice::addFonts(path, 15.0f, Helpers::getFontGlyphRanges());
     }
 #else
-    fonts.normal15px = addFontFromVFONT("csgo/panorama/fonts/notosans-regular.vfont", 15.0f, Helpers::getFontGlyphRanges(), false);
+    fonts.normal15px = addFontFromVFONT("csgo/panorama/fonts/notosans-regular.vfont", 15.0f, Helpers::getFontGlyphRanges());
 #endif
     if (!fonts.normal15px)
         io.Fonts->AddFontDefault(&cfg);
-    addFontFromVFONT("csgo/panorama/fonts/notosanskr-regular.vfont", 15.0f, io.Fonts->GetGlyphRangesKorean(), true);
-    addFontFromVFONT("csgo/panorama/fonts/notosanssc-regular.vfont", 17.0f, io.Fonts->GetGlyphRangesChineseFull(), true);
+}
+
+extern bool ImGui_EastAsianGlyphMissing;
+
+// These 34000 characters need about 50 MB, which the game can be short of (it can't use more than 4 GB),
+// so they are only loaded once a name or text with one of them shows up.
+bool GUI::loadEastAsianFonts() noexcept
+{
+    if (eastAsianFontsLoaded || !ImGui_EastAsianGlyphMissing)
+        return false;
+    eastAsianFontsLoaded = true;
+
+    ImFontAtlas* const atlas = ImGui::GetIO().Fonts;
+    ImFont* const font = fonts.normal15px ? fonts.normal15px : atlas->Fonts[0];
+    addFontFromVFONT("csgo/panorama/fonts/notosanskr-regular.vfont", 15.0f, atlas->GetGlyphRangesKorean(), font);
+    addFontFromVFONT("csgo/panorama/fonts/notosanssc-regular.vfont", 17.0f, atlas->GetGlyphRangesChineseFull(), font);
+    return true;
 }
 
 void GUI::render(Hooks& hooks, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, Config& config) noexcept
