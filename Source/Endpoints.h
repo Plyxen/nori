@@ -157,6 +157,7 @@ HRESULT __stdcall reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params)
     ImGui_ImplDX9_InvalidateDeviceObjects();
     globalContext->features->inventoryChanger.clearItemIconTextures();
     GameData::clearTextures();
+    gui->releaseTextures();
     return globalContext->hooks->originalReset(device, params);
 }
 

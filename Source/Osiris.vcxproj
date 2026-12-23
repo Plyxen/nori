@@ -155,6 +155,7 @@
     <ClCompile Include="Netvars.cpp" />
     <ClCompile Include="Osiris.cpp" />
     <ClCompile Include="GUI.cpp" />
+    <ClCompile Include="RiceTheme.cpp" />
     <ClCompile Include="Hacks\Misc.cpp" />
     <ClCompile Include="Hooks.cpp" />
     <ClCompile Include="pch-c.c">
@@ -452,6 +453,7 @@
     <ClInclude Include="RetSpoof\RetSpoofInvokerWindows.h" />
     <ClInclude Include="RetSpoof\StdcallFunctionInvoker.h" />
     <ClInclude Include="GUI.h" />
+    <ClInclude Include="RiceTheme.h" />
     <ClInclude Include="Hooks.h" />
     <ClInclude Include="Memory.h" />
     <ClInclude Include="RetSpoof\ThiscallFunctionInvoker.h" />

@@ -27,6 +27,7 @@ public:
     void menuBarItem() noexcept;
     void tabItem() noexcept;
     void drawGUI(bool contentOnly) noexcept;
+    void drawGroup(int column) noexcept;
 
     // Config
     json toJson() noexcept;

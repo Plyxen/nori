@@ -11,6 +11,8 @@ class EngineInterfaces;
 class Memory;
 struct ImDrawList;
 
+class Misc;
+
 class AntiAim {
 public:
     bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted) noexcept;
@@ -19,8 +21,8 @@ public:
     [[nodiscard]] bool isSpinbot() const noexcept { return spinbot; }
 
     void menuBarItem() noexcept;
-    void tabItem() noexcept;
-    void drawGUI(bool contentOnly) noexcept;
+    void tabItem(Misc& misc) noexcept;
+    void drawGUI(bool contentOnly, Misc& misc) noexcept;
     void drawVisuals(ImDrawList* drawList, const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept;
     [[nodiscard]] csgo::Vector getLastFakeAngles() const noexcept;
 

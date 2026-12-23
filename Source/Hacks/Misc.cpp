@@ -28,6 +28,7 @@
 #include "EnginePrediction.h"
 #include "Features.h"
 #include "Misc.h"
+#include "../RiceTheme.h"
 
 #include <CSGO/PODs/ConVar.h>
 #include <CSGO/Constants/ClassId.h>
@@ -165,8 +166,8 @@ struct MiscConfig {
         bool showPing = true;
         bool showTime = true;
         bool showBinds = true;
-        float opacity = 0.55f;
-        Color4 accent{ std::array<float, 4>{ 0.30f, 0.65f, 1.0f, 1.0f } };
+        float opacity = 0.80f;
+        Color4 accent{ std::array<float, 4>{ 0.84f, 0.84f, 0.84f, 1.0f } };
         ImVec2 pos{ 14.0f, 14.0f };
         ImVec2 bindsPos{ 14.0f, 52.0f };
     };
@@ -434,40 +435,27 @@ void Misc::watermark(const Config& config) noexcept
 
     const ImU32 accent = ImGui::ColorConvertFloat4ToU32(ImVec4{ hud.accent.color[0], hud.accent.color[1], hud.accent.color[2], 1.0f });
     const int panelAlpha = static_cast<int>(std::clamp(hud.opacity, 0.0f, 1.0f) * 255.0f);
-    const ImU32 accentFade = (accent & ~IM_COL32_A_MASK) | (60u << IM_COL32_A_SHIFT);
 
     static float frameRate{ 1.0f };
     frameRate = 0.9f * frameRate + 0.1f * memory.globalVars->absoluteFrameTime;
 
-    struct HudToken {
-        std::string text;
-        ImU32 color;
-        float spaceBefore;
+    std::vector<std::string> segments;
+    const auto addSegment = [&segments](std::string text) noexcept {
+        if (!text.empty())
+            segments.push_back(std::move(text));
     };
-
-    std::vector<HudToken> tokens;
-    tokens.push_back({ "OSIRIS", accent, 0.0f });
-
-    const auto addSegment = [&tokens](std::string text, ImU32 color) noexcept {
-        if (text.empty())
-            return;
-        tokens.push_back({ "|", IM_COL32(255, 255, 255, 60), 8.0f });
-        tokens.push_back({ std::move(text), color, 8.0f });
-    };
-
-    constexpr ImU32 textColor = IM_COL32(240, 244, 248, 240);
 
     if (hud.showName && localPlayer) {
         csgo::PlayerInfo playerInfo;
         if (engineInterfaces.getEngine().getPlayerInfo(localPlayer.get().getNetworkable().index(), playerInfo))
-            addSegment(playerInfo.name, textColor);
+            addSegment(playerInfo.name);
     }
 
     if (hud.showFps)
-        addSegment(std::to_string(frameRate > 0.0f ? static_cast<int>(1.0f / frameRate) : 0) + " FPS", textColor);
+        addSegment(std::to_string(frameRate > 0.0f ? static_cast<int>(1.0f / frameRate) : 0) + " fps");
 
     if (hud.showPing)
-        addSegment(std::to_string(GameData::getNetOutgoingLatency()) + " ms", textColor);
+        addSegment(std::to_string(GameData::getNetOutgoingLatency()) + " ms");
 
     if (hud.showTime) {
         const std::time_t now = std::time(nullptr);
@@ -475,22 +463,10 @@ void Misc::watermark(const Config& config) noexcept
         localtime_s(&tm, &now);
         char buffer[16];
         std::snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
-        addSegment(buffer, textColor);
+        addSegment(buffer);
     }
 
-    constexpr float padX = 10.0f;
-    constexpr float padY = 5.0f;
-    constexpr float dotDiameter = 8.0f;
-    constexpr float dotGap = 7.0f;
-    constexpr float rounding = 6.0f;
-    const float lineH = ImGui::GetTextLineHeight();
-
-    float contentW = dotDiameter + dotGap;
-    for (const auto& token : tokens)
-        contentW += token.spaceBefore + ImGui::CalcTextSize(token.text.c_str()).x;
-
-    const float panelW = contentW + padX * 2.0f;
-    const float panelH = lineH + padY * 2.0f;
+    const ImVec2 barSize = rice::statusBarSize(segments);
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_AlwaysAutoResize
         | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav;
@@ -501,36 +477,16 @@ void Misc::watermark(const Config& config) noexcept
     if (hud.pos.x != lastBarPos.x || hud.pos.y != lastBarPos.y)
         ImGui::SetNextWindowPos(hud.pos, ImGuiCond_Always);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ padX, padY });
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 0.0f, 0.0f });
     ImGui::Begin("##osiris_hud_bar", nullptr, flags);
     ImGui::PopStyleVar();
 
     const ImVec2 winPos = ImGui::GetWindowPos();
-    ImGui::Dummy(ImVec2{ contentW, lineH });
+    ImGui::Dummy(barSize);
     hud.pos = winPos;
     lastBarPos = winPos;
 
-    ImDrawList* const dl = ImGui::GetWindowDrawList();
-
-    // soft shadow, translucent body, accent stripe on the left, hairline border
-    dl->AddRectFilled(winPos + ImVec2{ 1.0f, 2.0f }, winPos + ImVec2{ panelW + 1.0f, panelH + 2.0f }, IM_COL32(0, 0, 0, panelAlpha / 2), rounding);
-    dl->AddRectFilled(winPos, winPos + ImVec2{ panelW, panelH }, IM_COL32(10, 12, 16, panelAlpha), rounding);
-    dl->AddRectFilled(winPos + ImVec2{ 1.0f, 1.0f }, winPos + ImVec2{ 4.0f, panelH - 1.0f }, accent, 2.0f, ImDrawFlags_RoundCornersLeft);
-    dl->AddRect(winPos, winPos + ImVec2{ panelW, panelH }, IM_COL32(255, 255, 255, 24), rounding);
-
-    // status dot with a faint halo
-    const ImVec2 dotCenter{ winPos.x + padX + dotDiameter * 0.5f, winPos.y + panelH * 0.5f };
-    dl->AddCircleFilled(dotCenter, dotDiameter * 0.5f + 3.0f, accentFade, 16);
-    dl->AddCircleFilled(dotCenter, dotDiameter * 0.5f, accent, 16);
-
-    float textX = winPos.x + padX + dotDiameter + dotGap;
-    const float textY = winPos.y + padY;
-    for (const auto& token : tokens) {
-        textX += token.spaceBefore;
-        dl->AddText(ImVec2{ textX + 1.0f, textY + 1.0f }, IM_COL32(0, 0, 0, 180), token.text.c_str());
-        dl->AddText(ImVec2{ textX, textY }, token.color, token.text.c_str());
-        textX += ImGui::CalcTextSize(token.text.c_str()).x;
-    }
+    rice::drawStatusBar(ImGui::GetWindowDrawList(), winPos, segments, accent, panelAlpha);
 
     ImGui::End();
 
@@ -538,11 +494,7 @@ void Misc::watermark(const Config& config) noexcept
     if (!hud.showBinds)
         return;
 
-    struct KeyRow {
-        std::string name;
-        std::string key;
-    };
-    std::vector<KeyRow> rows;
+    std::vector<rice::KeyRow> rows;
 
     const auto anyEnabled = [](const auto& entries) noexcept {
         return std::any_of(entries.begin(), entries.end(), [](const auto& entry) { return entry.enabled; });
@@ -581,52 +533,22 @@ void Misc::watermark(const Config& config) noexcept
     if (rows.empty())
         return;
 
-    float namesW = 0.0f;
-    float keysW = 0.0f;
-    for (const auto& row : rows) {
-        namesW = (std::max)(namesW, ImGui::CalcTextSize(row.name.c_str()).x);
-        keysW = (std::max)(keysW, ImGui::CalcTextSize(row.key.c_str()).x);
-    }
-
-    const float rowH = lineH + 4.0f;
-    const float chipW = keysW + 12.0f;
-    const float bindsContentW = dotDiameter + dotGap + namesW + 14.0f + chipW;
-    const float bindsContentH = rows.size() * rowH;
-    const float bindsW = bindsContentW + padX * 2.0f;
-    const float bindsH = bindsContentH + padY * 2.0f;
+    const ImVec2 bindsSize = rice::keybindsSize(rows);
 
     static ImVec2 lastBindsPos{ -1.0f, -1.0f };
     if (hud.bindsPos.x != lastBindsPos.x || hud.bindsPos.y != lastBindsPos.y)
         ImGui::SetNextWindowPos(hud.bindsPos, ImGuiCond_Always);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ padX, padY });
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 0.0f, 0.0f });
     ImGui::Begin("##osiris_hud_binds", nullptr, flags);
     ImGui::PopStyleVar();
 
     const ImVec2 pos = ImGui::GetWindowPos();
-    ImGui::Dummy(ImVec2{ bindsContentW, bindsContentH });
+    ImGui::Dummy(bindsSize);
     hud.bindsPos = pos;
     lastBindsPos = pos;
 
-    ImDrawList* const bl = ImGui::GetWindowDrawList();
-
-    bl->AddRectFilled(pos + ImVec2{ 1.0f, 2.0f }, pos + ImVec2{ bindsW + 1.0f, bindsH + 2.0f }, IM_COL32(0, 0, 0, panelAlpha / 2), rounding);
-    bl->AddRectFilled(pos, pos + ImVec2{ bindsW, bindsH }, IM_COL32(10, 12, 16, panelAlpha), rounding);
-    bl->AddRect(pos, pos + ImVec2{ bindsW, bindsH }, IM_COL32(255, 255, 255, 24), rounding);
-
-    float rowY = pos.y + padY;
-    const float nameX = pos.x + padX + dotDiameter + dotGap;
-    for (const auto& row : rows) {
-        bl->AddCircleFilled(ImVec2{ pos.x + padX + 4.0f, rowY + lineH * 0.5f }, 2.2f, accent, 12);
-        bl->AddText(ImVec2{ nameX + 1.0f, rowY + 1.0f }, IM_COL32(0, 0, 0, 180), row.name.c_str());
-        bl->AddText(ImVec2{ nameX, rowY }, textColor, row.name.c_str());
-
-        const float chipX = pos.x + bindsW - padX - chipW;
-        bl->AddRectFilled(ImVec2{ chipX, rowY - 1.5f }, ImVec2{ chipX + chipW, rowY + lineH + 1.5f }, accentFade, 3.0f);
-        bl->AddRect(ImVec2{ chipX, rowY - 1.5f }, ImVec2{ chipX + chipW, rowY + lineH + 1.5f }, accent, 3.0f);
-        bl->AddText(ImVec2{ chipX + 6.0f, rowY }, accent, row.key.c_str());
-        rowY += rowH;
-    }
+    rice::drawKeybinds(ImGui::GetWindowDrawList(), pos, rows, accent, panelAlpha);
 
     ImGui::End();
 }
@@ -717,7 +639,7 @@ void Misc::drawBombTimer() noexcept
         return;
 
     if (!gui->isOpen()) {
-        ImGui::SetNextWindowBgAlpha(0.3f);
+        ImGui::SetNextWindowBgAlpha(0.8f);
     }
 
     static float windowWidth = 200.0f;
@@ -734,7 +656,7 @@ void Misc::drawBombTimer() noexcept
     ImGui::textUnformattedCentered(ss.str().c_str());
 
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, Helpers::calculateColor(memory.globalVars->realtime, miscConfig.bombTimer.asColor3()));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4{ 0.2f, 0.2f, 0.2f, 1.0f });
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, rice::hover);
     ImGui::progressBarFullWidth((plantedC4.blowTime - memory.globalVars->currenttime) / plantedC4.timerLength, 5.0f);
 
     if (plantedC4.defuserHandle != -1) {
@@ -742,10 +664,10 @@ void Misc::drawBombTimer() noexcept
 
         if (plantedC4.defuserHandle == GameData::local().handle) {
             if (canDefuse) {
-                ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(0, 255, 0, 255));
+                ImGui::PushStyleColor(ImGuiCol_Text, rice::green);
                 ImGui::textUnformattedCentered("You can defuse!");
             } else {
-                ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 0, 0, 255));
+                ImGui::PushStyleColor(ImGuiCol_Text, rice::red);
                 ImGui::textUnformattedCentered("You can not defuse!");
             }
             ImGui::PopStyleColor();
@@ -753,7 +675,7 @@ void Misc::drawBombTimer() noexcept
             std::ostringstream ss; ss << defusingPlayer->name << " is defusing: " << std::fixed << std::showpoint << std::setprecision(3) << (std::max)(plantedC4.defuseCountDown - memory.globalVars->currenttime, 0.0f) << " s";
             ImGui::textUnformattedCentered(ss.str().c_str());
 
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, canDefuse ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255));
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, canDefuse ? rice::green : rice::red);
             ImGui::progressBarFullWidth((plantedC4.defuseCountDown - memory.globalVars->currenttime) / plantedC4.defuseLength, 5.0f);
             ImGui::PopStyleColor();
         }
@@ -1459,7 +1381,10 @@ void Misc::drawEventLog(ImDrawList* drawList) noexcept
             break;
 
         // right side, growing downward, newest at the bottom
-        drawList->AddText(ImVec2{ display.x - textSize.x - 16.0f, y }, IM_COL32(235, 235, 245, alpha), entry.text.c_str());
+        const ImVec2 textPos{ display.x - textSize.x - 16.0f, y };
+        drawList->AddRectFilled(ImVec2{ textPos.x - 8.0f, y - 2.0f }, ImVec2{ display.x - 8.0f, y + textSize.y + 2.0f }, rice::grey(18, alpha * 7 / 10));
+        drawList->AddLine(ImVec2{ display.x - 8.0f, y - 2.0f }, ImVec2{ display.x - 8.0f, y + textSize.y + 2.0f }, rice::grey(214, alpha), 2.0f);
+        drawList->AddText(textPos, rice::grey(214, alpha), entry.text.c_str());
         y += textSize.y + 4.0f;
     }
 }
@@ -2181,257 +2106,122 @@ void Misc::tabItem(Visuals& visuals, inventory_changer::InventoryChanger& invent
 
 void Misc::drawAccuracyGUI(Config& config, int weaponIndex) noexcept
 {
-    ImGui::Separator();
-    ImGui::TextDisabled("Accuracy");
-    ImGui::Checkbox("Auto stop", &miscConfig.autoStop);
+    rice::toggle("Auto stop", &miscConfig.autoStop);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Counter-strafes while shooting or while the aimbot is aiming.");
-    ImGui::Checkbox("Recoil control", &config.aimbot[weaponIndex].recoilControl);
+    rice::toggle("Recoil control", &config.aimbot[weaponIndex].recoilControl);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Per-weapon RCS (weapon -> class -> All). Uses this weapon's own scale.");
     if (config.aimbot[weaponIndex].recoilControl) {
-        ImGui::SetNextItemWidth(120.0f);
-        ImGui::SliderFloat("RCS scale", &config.aimbot[weaponIndex].recoilControlScale, 0.0f, 100.0f, "%.0f%%");
+        rice::row("RCS scale");
+        ImGui::SliderFloat("##RCS scale", &config.aimbot[weaponIndex].recoilControlScale, 0.0f, 100.0f, "%.0f%%");
     }
-    ImGui::Checkbox("Resolver", &miscConfig.resolver);
+    rice::toggle("Resolver", &miscConfig.resolver);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Brute-force enemy anti-aim resolver (0 / +desync / -desync), driven by shot results.");
 }
 
 void Misc::drawFakeLagGUI() noexcept
 {
-    ImGui::Separator();
-    ImGui::TextDisabled("Fake lag");
-    ImGui::Checkbox("Fake lag", &miscConfig.fakeLag);
+    rice::beginGroup("Fake lag", 1);
+    rice::toggle("Enabled", &miscConfig.fakeLag);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Chokes outgoing commands (packet choke) to add fake latency.");
     if (miscConfig.fakeLag) {
-        ImGui::SetNextItemWidth(120.0f);
-        ImGui::Combo("Fake lag mode", &miscConfig.fakeLagMode, "Static\0Adaptive\0Random\0");
-        ImGui::SetNextItemWidth(120.0f);
-        ImGui::SliderInt("Fake lag limit", &miscConfig.fakeLagLimit, 1, 14);
+        rice::row("Mode");
+        ImGui::Combo("##Mode", &miscConfig.fakeLagMode, "Static\0Adaptive\0Random\0");
+        rice::row("Limit");
+        ImGui::SliderInt("##Limit", &miscConfig.fakeLagLimit, 1, 14);
     }
+    rice::endGroup();
 }
 
 void Misc::drawKnifebotGUI() noexcept
 {
-    ImGui::Separator();
-    ImGui::TextDisabled("Knifebot");
-    ImGui::Checkbox("Knifebot", &miscConfig.knifebot);
+    rice::beginGroup("Knifebot", 1);
+    rice::toggle("Enabled", &miscConfig.knifebot);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Trigger: swings only when the crosshair is on an enemy in knife reach.\nAssist: aims at the nearest enemy in knife reach and swings (stabs when it would kill).");
     if (miscConfig.knifebot) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(90.0f);
+        rice::row("Mode");
         ImGui::Combo("##knifebotMode", &miscConfig.knifebotMode, "Trigger\0Assist\0");
     }
+    rice::endGroup();
 }
 
-void Misc::drawGUI(Visuals& visuals, inventory_changer::InventoryChanger& inventoryChanger, Glow& glow, bool contentOnly) noexcept
+void Misc::drawMainGUI() noexcept
 {
-    if (!contentOnly) {
-        if (!windowOpen)
-            return;
-        ImGui::SetNextWindowSize({ 580.0f, 0.0f });
-        ImGui::Begin("Misc", &windowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize
-            | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    }
-    ImGui::Columns(2, nullptr, false);
-    ImGui::SetColumnOffset(1, 230.0f);
-    ImGui::hotkey("Menu Key", miscConfig.menuKey);
-    ImGui::Checkbox("Anti AFK kick", &miscConfig.antiAfkKick);
-    ImGui::Separator();
-    ImGui::TextDisabled("Movement");
-    ImGui::Checkbox("Auto strafe", &miscConfig.autoStrafe);
+    rice::beginColumns();
+
+    rice::beginGroup("Movement", 0);
+    rice::toggle("Bunny hop", &miscConfig.bunnyHop);
+    rice::toggle("Auto strafe", &miscConfig.autoStrafe);
     if (miscConfig.autoStrafe) {
-        ImGui::SetNextItemWidth(120.0f);
-        ImGui::SliderFloat("Strafe angle", &miscConfig.autoStrafeAngle, 30.0f, 90.0f, "%.0f deg");
+        rice::row("Strafe angle");
+        ImGui::SliderFloat("##Strafe angle", &miscConfig.autoStrafeAngle, 30.0f, 90.0f, "%.0f deg");
     }
-    ImGui::Checkbox("Bunny hop", &miscConfig.bunnyHop);
-    ImGui::Checkbox("Fast duck", &miscConfig.fastDuck);
-    ImGui::Checkbox("Fake crouch", &miscConfig.fakeCrouch);
+    rice::toggle("Edge Jump", &miscConfig.edgejump);
+    ImGui::hotkeyBeside("Edge Jump Key", miscConfig.edgejumpkey);
+    rice::toggle("Slowwalk", &miscConfig.slowwalk);
+    ImGui::hotkeyBeside("Slowwalk Key", miscConfig.slowwalkKey);
+    rice::toggle("Fake crouch", &miscConfig.fakeCrouch);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Fake duck: while the key is held (or always when unbound) the cheat chokes packets and toggles ducking so the server sees you crouched while you keep standing speed.");
-    ImGui::SameLine();
-    ImGui::PushID("Fake crouch key");
-    ImGui::hotkey("", miscConfig.fakeCrouchKey);
-    ImGui::PopID();
-    ImGui::Checkbox("Moonwalk", &miscConfig.moonwalk);
-    ImGui::Checkbox("Edge Jump", &miscConfig.edgejump);
-    ImGui::SameLine();
-    ImGui::PushID("Edge Jump Key");
-    ImGui::hotkey("", miscConfig.edgejumpkey);
-    ImGui::PopID();
-    ImGui::Checkbox("Slowwalk", &miscConfig.slowwalk);
-    ImGui::SameLine();
-    ImGui::PushID("Slowwalk Key");
-    ImGui::hotkey("", miscConfig.slowwalkKey);
-    ImGui::PopID();
-    ImGuiCustom::colorPicker("Noscope crosshair", miscConfig.noscopeCrosshair);
-    ImGuiCustom::colorPicker("Recoil crosshair", miscConfig.recoilCrosshair);
-    ImGui::Checkbox("Auto pistol", &miscConfig.autoPistol);
-    ImGui::Checkbox("Auto reload", &miscConfig.autoReload);
-    ImGui::Checkbox("Auto accept", &miscConfig.autoAccept);
-    ImGui::Checkbox("Radar hack", &miscConfig.radarHack);
-    ImGui::Checkbox("Reveal ranks", &miscConfig.revealRanks);
-    ImGui::Checkbox("Reveal money", &miscConfig.revealMoney);
-    ImGui::Checkbox("Reveal suspect", &miscConfig.revealSuspect);
-    ImGui::Checkbox("Reveal votes", &miscConfig.revealVotes);
+    ImGui::hotkeyBeside("Fake crouch key", miscConfig.fakeCrouchKey);
+    rice::toggle("Fast duck", &miscConfig.fastDuck);
+    rice::toggle("Fast Stop", &miscConfig.fastStop);
+    rice::toggle("Moonwalk", &miscConfig.moonwalk);
+    rice::toggle("Fix movement", &miscConfig.fixMovement);
+    rice::endGroup();
 
-    ImGui::Checkbox("Spectator list", &miscConfig.spectatorList.enabled);
-    ImGui::SameLine();
+    rice::beginGroup("Weapons", 0);
+    rice::toggle("Auto pistol", &miscConfig.autoPistol);
+    rice::toggle("Auto reload", &miscConfig.autoReload);
+    rice::toggle("Quick reload", &miscConfig.quickReload);
+    rice::toggle("Prepare revolver", &miscConfig.prepareRevolver);
+    ImGui::hotkeyBeside("Prepare revolver Key", miscConfig.prepareRevolverKey);
+    rice::toggle("Fast plant", &miscConfig.fastPlant);
+    rice::toggle("Grenade Prediction", &miscConfig.nadePredict);
+    rice::toggle("Opposite Hand Knife", &miscConfig.oppositeHandKnife);
+    rice::endGroup();
 
-    ImGui::PushID("Spectator list");
-    if (ImGui::Button("..."))
-        ImGui::OpenPopup("");
-
-    if (ImGui::BeginPopup("")) {
-        ImGui::Checkbox("No Title Bar", &miscConfig.spectatorList.noTitleBar);
-        ImGui::EndPopup();
-    }
-    ImGui::PopID();
-
-    ImGui::Checkbox("HUD", &miscConfig.watermark.enabled);
-    ImGui::SameLine();
-    ImGui::PushID("HUD");
-    if (ImGui::Button("..."))
-        ImGui::OpenPopup("");
-
-    if (ImGui::BeginPopup("")) {
-        ImGui::Checkbox("Player name", &miscConfig.watermark.showName);
-        ImGui::SameLine();
-        ImGui::Checkbox("FPS", &miscConfig.watermark.showFps);
-        ImGui::SameLine();
-        ImGui::Checkbox("Ping", &miscConfig.watermark.showPing);
-        ImGui::Checkbox("Clock", &miscConfig.watermark.showTime);
-        ImGui::SameLine();
-        ImGui::Checkbox("Keybinds", &miscConfig.watermark.showBinds);
-        ImGui::Separator();
-        ImGuiCustom::colorPicker("Accent", miscConfig.watermark.accent);
-        ImGui::SliderFloat("Opacity", &miscConfig.watermark.opacity, 0.0f, 1.0f, "%.2f");
-        ImGui::TextDisabled("Drag the panels while the menu is open.");
-        ImGui::EndPopup();
-    }
-    ImGui::PopID();
-    ImGuiCustom::colorPicker("Offscreen Enemies", miscConfig.offscreenEnemies.asColor4(), &miscConfig.offscreenEnemies.enabled);
-    ImGui::SameLine();
-    ImGui::PushID("Offscreen Enemies");
-    if (ImGui::Button("..."))
-        ImGui::OpenPopup("");
-
-    if (ImGui::BeginPopup("")) {
-        ImGui::Checkbox("Health Bar", &miscConfig.offscreenEnemies.healthBar.enabled);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(95.0f);
-        ImGui::Combo("Type", &miscConfig.offscreenEnemies.healthBar.type, "Gradient\0Solid\0Health-based\0");
-        if (miscConfig.offscreenEnemies.healthBar.type == HealthBar::Solid) {
-            ImGui::SameLine();
-            ImGuiCustom::colorPicker("", miscConfig.offscreenEnemies.healthBar.asColor4());
-        }
-        ImGui::EndPopup();
-    }
-    ImGui::PopID();
-    ImGui::Checkbox("Fix animation LOD", &miscConfig.fixAnimationLOD);
-    ImGui::Checkbox("Fix movement", &miscConfig.fixMovement);
-    ImGui::Checkbox("Event log", &miscConfig.eventLog);
-    ImGui::Checkbox("Stream proof", &miscConfig.streamProof);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draws the overlay (ESP, HUD, event log, crosshairs, AA visuals) in a capture-excluded window: invisible in OBS / Discord screen share and still visible on your monitor. Also turns off chams & glow while enabled.");
-    ImGui::Checkbox("Disable model occlusion", &miscConfig.disableModelOcclusion);
-    ImGui::SliderFloat("Aspect Ratio", &miscConfig.aspectratio, 0.0f, 5.0f, "%.2f");
-    ImGui::NextColumn();
-    ImGui::Checkbox("Disable HUD blur", &miscConfig.disablePanoramablur);
-    ImGui::Checkbox("Animated clan tag", &miscConfig.animatedClanTag);
-    ImGui::Checkbox("Clock tag", &miscConfig.clocktag);
-    ImGui::Checkbox("Custom clantag", &miscConfig.customClanTag);
-    ImGui::SameLine();
-    ImGui::PushItemWidth(120.0f);
-    ImGui::PushID(0);
-
-    if (ImGui::InputText("", miscConfig.clanTag, sizeof(miscConfig.clanTag)))
+    rice::beginGroup("Clan tag", 0);
+    rice::toggle("Custom clantag", &miscConfig.customClanTag);
+    rice::row("Text");
+    if (ImGui::InputText("##Clan tag", miscConfig.clanTag, sizeof(miscConfig.clanTag)))
         updateClanTag(true);
-    ImGui::PopID();
-    ImGui::Checkbox("Kill message", &miscConfig.killMessage);
-    ImGui::SameLine();
-    ImGui::PushItemWidth(120.0f);
-    ImGui::PushID(1);
-    ImGui::InputText("", &miscConfig.killMessageString);
-    ImGui::PopID();
-    ImGui::Checkbox("Name stealer", &miscConfig.nameStealer);
-    ImGui::PushID(3);
-    ImGui::SetNextItemWidth(100.0f);
-    ImGui::Combo("", &miscConfig.banColor, "White\0Red\0Purple\0Green\0Light green\0Turquoise\0Light red\0Gray\0Yellow\0Gray 2\0Light blue\0Gray/Purple\0Blue\0Pink\0Dark orange\0Orange\0");
-    ImGui::PopID();
-    ImGui::SameLine();
-    ImGui::PushID(4);
-    ImGui::InputText("", &miscConfig.banText);
-    ImGui::PopID();
-    ImGui::SameLine();
-    if (ImGui::Button("Setup fake ban"))
+    rice::toggle("Animated clan tag", &miscConfig.animatedClanTag);
+    rice::toggle("Clock tag", &miscConfig.clocktag);
+    rice::endGroup();
+
+    rice::beginGroup("Information", 1);
+    rice::toggle("Radar hack", &miscConfig.radarHack);
+    rice::toggle("Reveal ranks", &miscConfig.revealRanks);
+    rice::toggle("Reveal money", &miscConfig.revealMoney);
+    rice::toggle("Reveal suspect", &miscConfig.revealSuspect);
+    rice::toggle("Reveal votes", &miscConfig.revealVotes);
+    rice::endGroup();
+
+    rice::beginGroup("Chat and name", 1);
+    rice::toggle("Kill message", &miscConfig.killMessage);
+    rice::row("Message");
+    ImGui::InputText("##Kill message", &miscConfig.killMessageString);
+    rice::toggle("Name stealer", &miscConfig.nameStealer);
+    rice::row("Fake ban color");
+    ImGui::Combo("##Fake ban color", &miscConfig.banColor, "White\0Red\0Purple\0Green\0Light green\0Turquoise\0Light red\0Gray\0Yellow\0Gray 2\0Light blue\0Gray/Purple\0Blue\0Pink\0Dark orange\0Orange\0");
+    rice::row("Fake ban text");
+    ImGui::InputText("##Fake ban text", &miscConfig.banText);
+    if (ImGui::Button("Setup fake ban", { -1.0f, 0.0f }))
         fakeBan(true);
-    ImGui::Checkbox("Fast plant", &miscConfig.fastPlant);
-    ImGui::Checkbox("Fast Stop", &miscConfig.fastStop);
-    ImGuiCustom::colorPicker("Bomb timer", miscConfig.bombTimer);
-    ImGui::Checkbox("Quick reload", &miscConfig.quickReload);
-    ImGui::Checkbox("Prepare revolver", &miscConfig.prepareRevolver);
-    ImGui::SameLine();
-    ImGui::PushID("Prepare revolver Key");
-    ImGui::hotkey("", miscConfig.prepareRevolverKey);
-    ImGui::PopID();
-    ImGui::Combo("Hit Sound", &miscConfig.hitSound, "None\0Metal\0Gamesense\0Bell\0Glass\0Custom\0");
-    if (miscConfig.hitSound == 5) {
-        ImGui::InputText("Hit Sound filename", &miscConfig.customHitSound);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("audio file must be put in csgo/sound/ directory");
-    }
-    ImGui::PushID(5);
-    ImGui::Combo("Kill Sound", &miscConfig.killSound, "None\0Metal\0Gamesense\0Bell\0Glass\0Custom\0");
-    if (miscConfig.killSound == 5) {
-        ImGui::InputText("Kill Sound filename", &miscConfig.customKillSound);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("audio file must be put in csgo/sound/ directory");
-    }
-    ImGui::PopID();
-    ImGui::Checkbox("Grenade Prediction", &miscConfig.nadePredict);
-    ImGui::Checkbox("Fix tablet signal", &miscConfig.fixTabletSignal);
-    ImGui::SetNextItemWidth(120.0f);
-    ImGui::SliderFloat("Max angle delta", &miscConfig.maxAngleDelta, 0.0f, 255.0f, "%.2f");
-    ImGui::Checkbox("Opposite Hand Knife", &miscConfig.oppositeHandKnife);
-    ImGui::Checkbox("Preserve Killfeed", &miscConfig.preserveKillfeed.enabled);
-    ImGui::SameLine();
+    rice::endGroup();
 
-    ImGui::PushID("Preserve Killfeed");
-    if (ImGui::Button("..."))
-        ImGui::OpenPopup("");
-
-    if (ImGui::BeginPopup("")) {
-        ImGui::Checkbox("Only Headshots", &miscConfig.preserveKillfeed.onlyHeadshots);
-        ImGui::EndPopup();
-    }
-    ImGui::PopID();
-
-    ImGui::Checkbox("Purchase List", &miscConfig.purchaseList.enabled);
-    ImGui::SameLine();
-
-    ImGui::PushID("Purchase List");
-    if (ImGui::Button("..."))
-        ImGui::OpenPopup("");
-
-    if (ImGui::BeginPopup("")) {
-        ImGui::SetNextItemWidth(75.0f);
-        ImGui::Combo("Mode", &miscConfig.purchaseList.mode, "Details\0Summary\0");
-        ImGui::Checkbox("Only During Freeze Time", &miscConfig.purchaseList.onlyDuringFreezeTime);
-        ImGui::Checkbox("Show Prices", &miscConfig.purchaseList.showPrices);
-        ImGui::Checkbox("No Title Bar", &miscConfig.purchaseList.noTitleBar);
-        ImGui::EndPopup();
-    }
-    ImGui::PopID();
-
-    ImGui::Checkbox("Reportbot", &miscConfig.reportbot.enabled);
-    ImGui::SameLine();
+    rice::beginGroup("Other", 1);
+    ImGui::hotkeyRow("Menu Key", miscConfig.menuKey);
+    rice::toggle("Anti AFK kick", &miscConfig.antiAfkKick);
+    rice::toggle("Auto accept", &miscConfig.autoAccept);
+    rice::toggle("Reportbot", &miscConfig.reportbot.enabled);
     ImGui::PushID("Reportbot");
-
-    if (ImGui::Button("..."))
+    if (rice::gear())
         ImGui::OpenPopup("");
 
     if (ImGui::BeginPopup("")) {
@@ -2452,11 +2242,150 @@ void Misc::drawGUI(Visuals& visuals, inventory_changer::InventoryChanger& invent
         ImGui::EndPopup();
     }
     ImGui::PopID();
-
-    if (ImGui::Button("Unhook"))
+    rice::toggle("Stream proof", &miscConfig.streamProof);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draws the overlay (ESP, HUD, event log, crosshairs, AA visuals) in a capture-excluded window: invisible in OBS / Discord screen share and still visible on your monitor. Also turns off chams & glow while enabled.");
+    rice::toggle("Fix animation LOD", &miscConfig.fixAnimationLOD);
+    rice::toggle("Fix tablet signal", &miscConfig.fixTabletSignal);
+    rice::toggle("Disable model occlusion", &miscConfig.disableModelOcclusion);
+    rice::row("Max angle delta");
+    ImGui::SliderFloat("##Max angle delta", &miscConfig.maxAngleDelta, 0.0f, 255.0f, "%.2f");
+    if (ImGui::Button("Unhook", { -1.0f, 0.0f }))
         unhook = true;
+    rice::endGroup();
 
-    ImGui::Columns(1);
+    rice::endColumns();
+}
+
+void Misc::drawInterfaceGUI() noexcept
+{
+    rice::beginColumns();
+
+    rice::beginGroup("Windows", 0);
+    rice::toggle("HUD", &miscConfig.watermark.enabled);
+    ImGui::PushID("HUD");
+    if (rice::gear())
+        ImGui::OpenPopup("");
+
+    if (ImGui::BeginPopup("")) {
+        ImGui::Checkbox("Player name", &miscConfig.watermark.showName);
+        ImGui::SameLine();
+        ImGui::Checkbox("FPS", &miscConfig.watermark.showFps);
+        ImGui::SameLine();
+        ImGui::Checkbox("Ping", &miscConfig.watermark.showPing);
+        ImGui::Checkbox("Clock", &miscConfig.watermark.showTime);
+        ImGui::SameLine();
+        ImGui::Checkbox("Keybinds", &miscConfig.watermark.showBinds);
+        ImGui::Separator();
+        ImGuiCustom::colorPicker("Accent", miscConfig.watermark.accent);
+        ImGui::SliderFloat("Opacity", &miscConfig.watermark.opacity, 0.0f, 1.0f, "%.2f");
+        ImGui::TextDisabled("Drag the panels while the menu is open.");
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    rice::toggle("Spectator list", &miscConfig.spectatorList.enabled);
+    ImGui::PushID("Spectator list");
+    if (rice::gear())
+        ImGui::OpenPopup("");
+
+    if (ImGui::BeginPopup("")) {
+        ImGui::Checkbox("No Title Bar", &miscConfig.spectatorList.noTitleBar);
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    rice::toggle("Purchase List", &miscConfig.purchaseList.enabled);
+    ImGui::PushID("Purchase List");
+    if (rice::gear())
+        ImGui::OpenPopup("");
+
+    if (ImGui::BeginPopup("")) {
+        ImGui::SetNextItemWidth(75.0f);
+        ImGui::Combo("Mode", &miscConfig.purchaseList.mode, "Details\0Summary\0");
+        ImGui::Checkbox("Only During Freeze Time", &miscConfig.purchaseList.onlyDuringFreezeTime);
+        ImGui::Checkbox("Show Prices", &miscConfig.purchaseList.showPrices);
+        ImGui::Checkbox("No Title Bar", &miscConfig.purchaseList.noTitleBar);
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    ImGuiCustom::colorPicker("Bomb timer", miscConfig.bombTimer);
+    rice::toggle("Event log", &miscConfig.eventLog);
+    rice::endGroup();
+
+    rice::beginGroup("Crosshair", 0);
+    ImGuiCustom::colorPicker("Noscope crosshair", miscConfig.noscopeCrosshair);
+    ImGuiCustom::colorPicker("Recoil crosshair", miscConfig.recoilCrosshair);
+    rice::endGroup();
+
+    rice::beginGroup("Game HUD", 1);
+    rice::toggle("Preserve Killfeed", &miscConfig.preserveKillfeed.enabled);
+    ImGui::PushID("Preserve Killfeed");
+    if (rice::gear())
+        ImGui::OpenPopup("");
+
+    if (ImGui::BeginPopup("")) {
+        ImGui::Checkbox("Only Headshots", &miscConfig.preserveKillfeed.onlyHeadshots);
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    rice::toggle("Disable HUD blur", &miscConfig.disablePanoramablur);
+    rice::row("Aspect Ratio");
+    ImGui::SliderFloat("##Aspect Ratio", &miscConfig.aspectratio, 0.0f, 5.0f, "%.2f");
+    rice::endGroup();
+
+    rice::beginGroup("Enemies", 1);
+    ImGuiCustom::colorPicker("Offscreen Enemies", miscConfig.offscreenEnemies.asColor4(), &miscConfig.offscreenEnemies.enabled);
+    ImGui::PushID("Offscreen Enemies");
+    if (rice::gear())
+        ImGui::OpenPopup("");
+
+    if (ImGui::BeginPopup("")) {
+        ImGui::Checkbox("Health Bar", &miscConfig.offscreenEnemies.healthBar.enabled);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(95.0f);
+        ImGui::Combo("Type", &miscConfig.offscreenEnemies.healthBar.type, "Gradient\0Solid\0Health-based\0");
+        if (miscConfig.offscreenEnemies.healthBar.type == HealthBar::Solid) {
+            ImGui::SameLine();
+            ImGuiCustom::colorPicker("", miscConfig.offscreenEnemies.healthBar.asColor4());
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    rice::endGroup();
+
+    rice::beginGroup("Sounds", 1);
+    rice::row("Hit Sound");
+    ImGui::Combo("##Hit Sound", &miscConfig.hitSound, "None\0Metal\0Gamesense\0Bell\0Glass\0Custom\0");
+    if (miscConfig.hitSound == 5) {
+        rice::row("Hit Sound filename");
+        ImGui::InputText("##Hit Sound filename", &miscConfig.customHitSound);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("audio file must be put in csgo/sound/ directory");
+    }
+    rice::row("Kill Sound");
+    ImGui::Combo("##Kill Sound", &miscConfig.killSound, "None\0Metal\0Gamesense\0Bell\0Glass\0Custom\0");
+    if (miscConfig.killSound == 5) {
+        rice::row("Kill Sound filename");
+        ImGui::InputText("##Kill Sound filename", &miscConfig.customKillSound);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("audio file must be put in csgo/sound/ directory");
+    }
+    rice::endGroup();
+
+    rice::endColumns();
+}
+
+void Misc::drawGUI(Visuals& visuals, inventory_changer::InventoryChanger& inventoryChanger, Glow& glow, bool contentOnly) noexcept
+{
+    if (!contentOnly) {
+        if (!windowOpen)
+            return;
+        ImGui::SetNextWindowSize({ 720.0f, 0.0f });
+        ImGui::Begin("Misc", &windowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize
+            | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    }
+    drawMainGUI();
+    drawInterfaceGUI();
+
     if (!contentOnly)
         ImGui::End();
 }

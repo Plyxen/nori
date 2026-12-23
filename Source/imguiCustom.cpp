@@ -5,11 +5,19 @@
 #include "imguiCustom.h"
 #include "ConfigStructs.h"
 #include "InputUtil.h"
+#include "RiceTheme.h"
 
 void ImGuiCustom::colorPicker(const char* name, float color[3], float* alpha, bool* rainbow, float* rainbowSpeed, bool* enable, float* thickness, float* rounding) noexcept
 {
     ImGui::PushID(name);
-    if (enable) {
+    const bool asRow = rice::inGroup();
+    if (asRow) {
+        if (enable)
+            rice::toggle(name, enable);
+        else
+            rice::label(name);
+        rice::beside(ImGui::GetFrameHeight());
+    } else if (enable) {
         ImGui::Checkbox("##check", enable);
         ImGui::SameLine(0.0f, 5.0f);
     }
@@ -30,8 +38,10 @@ void ImGuiCustom::colorPicker(const char* name, float color[3], float* alpha, bo
         }
         ImGui::EndDragDropTarget();
     }
-    ImGui::SameLine(0.0f, 5.0f);
-    ImGui::TextUnformatted(name);
+    if (!asRow) {
+        ImGui::SameLine(0.0f, 5.0f);
+        ImGui::TextUnformatted(name);
+    }
 
     if (openPopup)
         ImGui::OpenPopup("##popup");
@@ -50,10 +60,10 @@ void ImGuiCustom::colorPicker(const char* name, float color[3], float* alpha, bo
 
         if (rainbow || rainbowSpeed || thickness || rounding) {
             ImGui::SameLine();
-            if (ImGui::BeginChild("##child", { 150.0f, 0.0f })) {
+            if (ImGui::BeginChild("##child", { 220.0f, 0.0f })) {
                 if (rainbow)
                     ImGui::Checkbox("Rainbow", rainbow);
-                ImGui::PushItemWidth(85.0f);
+                ImGui::PushItemWidth(130.0f);
                 if (rainbowSpeed)
                     ImGui::InputFloat("Speed", rainbowSpeed, 0.01f, 0.15f, "%.2f");
 
@@ -160,13 +170,9 @@ void ImGui::textUnformattedCentered(const char* text) noexcept
     ImGui::TextUnformatted(text);
 }
 
-void ImGui::hotkey(const char* label, KeyBind& key, float samelineOffset, const ImVec2& size) noexcept
+static void hotkeyButton(ImGuiID id, KeyBind& key, const ImVec2& size) noexcept
 {
-    const auto id = GetID(label);
-    PushID(label);
-
-    TextUnformatted(label);
-    SameLine(samelineOffset);
+    using namespace ImGui;
 
     if (GetActiveID() == id) {
         PushStyleColor(ImGuiCol_Button, GetColorU32(ImGuiCol_ButtonActive));
@@ -179,6 +185,31 @@ void ImGui::hotkey(const char* label, KeyBind& key, float samelineOffset, const 
     } else if (Button(key.toString(), size)) {
         SetActiveID(id, GetCurrentWindow());
     }
+}
+
+void ImGui::hotkey(const char* label, KeyBind& key, float samelineOffset, const ImVec2& size) noexcept
+{
+    const auto id = GetID(label);
+    PushID(label);
+
+    TextUnformatted(label);
+    SameLine(samelineOffset);
+    hotkeyButton(id, key, size);
 
     PopID();
+}
+
+void ImGui::hotkeyBeside(const char* id, KeyBind& key) noexcept
+{
+    constexpr float width = 80.0f;
+    PushID(id);
+    rice::beside(width);
+    hotkeyButton(GetID("key"), key, ImVec2{ width, 0.0f });
+    PopID();
+}
+
+void ImGui::hotkeyRow(const char* label, KeyBind& key) noexcept
+{
+    rice::label(label);
+    hotkeyBeside(label, key);
 }

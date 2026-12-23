@@ -14,6 +14,7 @@
 #include "../Helpers.h"
 #include "../Memory.h"
 #include "../imguiCustom.h"
+#include "../RiceTheme.h"
 #include "Visuals.h"
 #include "Misc.h"
 
@@ -602,87 +603,22 @@ void Visuals::tabItem() noexcept
     }
 }
 
-void Visuals::drawGUI(bool contentOnly) noexcept
+void Visuals::drawWorldGUI() noexcept
 {
-    if (!contentOnly) {
-        if (!windowOpen)
-            return;
-        ImGui::SetNextWindowSize({ 680.0f, 0.0f });
-        ImGui::Begin("Visuals", &windowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize
-            | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    }
-    ImGui::Columns(2, nullptr, false);
-    ImGui::SetColumnOffset(1, 280.0f);
-    ImGui::Checkbox("Disable post-processing", &postProcessingDisabler.enabled);
-    ImGui::Checkbox("Inverse ragdoll gravity", &inverseRagdollGravity_);
-    ImGui::Checkbox("No fog", &noFog);
-    ImGui::Checkbox("No 3d sky", &no3dSky);
-    ImGui::Checkbox("No aim punch", &noAimPunch);
-    ImGui::Checkbox("No view punch", &noViewPunch);
-    ImGui::Checkbox("No hands", &noHands);
-    ImGui::Checkbox("No sleeves", &noSleeves);
-    ImGui::Checkbox("No weapons", &noWeapons);
-    ImGui::Checkbox("No smoke", &noSmoke);
-    ImGui::Checkbox("No blur", &noBlur);
-    ImGui::Checkbox("No scope overlay", &scopeOverlayRemover.enabled);
-    ImGui::Checkbox("No scope zoom", &noScopeZoom);
-    ImGui::Checkbox("No grass", &noGrass);
-    ImGui::Checkbox("No shadows", &noShadows);
-    ImGui::Checkbox("Wireframe smoke", &wireframeSmoke);
-    ImGui::NextColumn();
-    ImGui::Checkbox("Zoom", &zoom);
-    ImGui::SameLine();
-    ImGui::PushID("Zoom Key");
-    ImGui::hotkey("", visualsConfig.zoomKey);
-    ImGui::PopID();
-    ImGui::Checkbox("Thirdperson", &visualsConfig.thirdperson);
-    ImGui::SameLine();
-    ImGui::PushID("Thirdperson Key");
-    ImGui::hotkey("", visualsConfig.thirdpersonKey);
-    ImGui::PopID();
-    ImGui::Checkbox("Thirdperson AA", &visualsConfig.thirdpersonAA);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Shows your anti-aim angles on your model in thirdperson.");
-    ImGui::PushItemWidth(290.0f);
-    ImGui::PushID(0);
-    ImGui::SliderInt("", &visualsConfig.thirdpersonDistance, 0, 1000, "Thirdperson distance: %d");
-    ImGui::PopID();
-    ImGui::PushID(1);
-    ImGui::SliderInt("", &visualsConfig.viewmodelFov, -60, 60, "Viewmodel FOV: %d");
-    ImGui::PopID();
-    ImGui::PushID(2);
-    ImGui::SliderInt("", &visualsConfig.fov, -60, 60, "FOV: %d");
-    ImGui::PopID();
-    ImGui::PushID(3);
-    ImGui::SliderInt("", &visualsConfig.farZ, 0, 2000, "Far Z: %d");
-    ImGui::PopID();
-    ImGui::PushID(4);
-    ImGui::SliderInt("", &visualsConfig.flashReduction, 0, 100, "Flash reduction: %d%%");
-    ImGui::PopID();
-    ImGui::PushID(5);
-    ImGui::SliderFloat("", &visualsConfig.brightness, 0.0f, 1.0f, "Brightness: %.2f");
-    ImGui::PopID();
-    ImGui::PopItemWidth();
-    ImGui::PushID(6);
-    ImGui::Checkbox("", &skyboxChanger.enabled);
-    ImGui::PopID();
-    ImGui::SameLine();
-    ImGui::Combo("Skybox", &skyboxChanger.skybox, SkyboxChanger::skyboxList.data(), SkyboxChanger::skyboxList.size());
+    rice::beginColumns();
+
+    rice::beginGroup("World", 0);
     ImGuiCustom::colorPicker("World color", visualsConfig.world);
     ImGuiCustom::colorPicker("Sky color", visualsConfig.sky);
-    ImGui::Checkbox("Deagle spinner", &visualsConfig.deagleSpinner);
-    ImGui::Combo("Screen effect", &visualsConfig.screenEffect, "None\0Drone cam\0Drone cam with noise\0Underwater\0Healthboost\0Dangerzone\0");
-    ImGui::Combo("Hit effect", &visualsConfig.hitEffect, "None\0Drone cam\0Drone cam with noise\0Underwater\0Healthboost\0Dangerzone\0");
-    ImGui::SliderFloat("Hit effect time", &visualsConfig.hitEffectTime, 0.1f, 1.5f, "%.2fs");
-    ImGui::Combo("Hit marker", &visualsConfig.hitMarker, "None\0Default (Cross)\0");
-    ImGui::SliderFloat("Hit marker time", &visualsConfig.hitMarkerTime, 0.1f, 1.5f, "%.2fs");
-    ImGuiCustom::colorPicker("Bullet Tracers", bulletTracers.color.color.data(), &bulletTracers.color.color[3], nullptr, nullptr, &bulletTracers.enabled);
-    ImGuiCustom::colorPicker("Molotov Hull", visualsConfig.molotovHull);
-
-    ImGui::Checkbox("Color correction", &colorCorrection.enabled);
-    ImGui::SameLine();
-
-    if (bool ccPopup = ImGui::Button("Edit"))
+    rice::toggle("Skybox", &skyboxChanger.enabled);
+    rice::beside(140.0f);
+    ImGui::Combo("##Skybox", &skyboxChanger.skybox, SkyboxChanger::skyboxList.data(), SkyboxChanger::skyboxList.size());
+    rice::row("Brightness");
+    ImGui::SliderFloat("##Brightness", &visualsConfig.brightness, 0.0f, 1.0f, "%.2f");
+    rice::row("Far Z");
+    ImGui::SliderInt("##Far Z", &visualsConfig.farZ, 0, 2000, "%d");
+    rice::toggle("Color correction", &colorCorrection.enabled);
+    if (rice::gear())
         ImGui::OpenPopup("##popup");
 
     if (ImGui::BeginPopup("##popup")) {
@@ -695,7 +631,94 @@ void Visuals::drawGUI(bool contentOnly) noexcept
         ImGui::VSliderFloat("##7", { 40.0f, 160.0f }, &colorCorrection.yellow, 0.0f, 1.0f, "Yellow\n%.3f"); ImGui::SameLine();
         ImGui::EndPopup();
     }
-    ImGui::Columns(1);
+    rice::endGroup();
+
+    rice::beginGroup("Effects", 0);
+    ImGuiCustom::colorPicker("Bullet Tracers", bulletTracers.color.color.data(), &bulletTracers.color.color[3], nullptr, nullptr, &bulletTracers.enabled);
+    ImGuiCustom::colorPicker("Molotov Hull", visualsConfig.molotovHull);
+    rice::toggle("Wireframe smoke", &wireframeSmoke);
+    rice::toggle("Inverse ragdoll gravity", &inverseRagdollGravity_);
+    rice::endGroup();
+
+    rice::beginGroup("Removals", 1);
+    rice::toggle("No fog", &noFog);
+    rice::toggle("No smoke", &noSmoke);
+    rice::toggle("No grass", &noGrass);
+    rice::toggle("No shadows", &noShadows);
+    rice::toggle("No 3d sky", &no3dSky);
+    rice::toggle("No blur", &noBlur);
+    rice::toggle("Disable post-processing", &postProcessingDisabler.enabled);
+    rice::endGroup();
+
+    rice::endColumns();
+}
+
+void Visuals::drawViewGUI() noexcept
+{
+    rice::beginColumns();
+
+    rice::beginGroup("Camera", 0);
+    rice::row("FOV");
+    ImGui::SliderInt("##FOV", &visualsConfig.fov, -60, 60, "%d");
+    rice::toggle("Zoom", &zoom);
+    ImGui::hotkeyBeside("Zoom Key", visualsConfig.zoomKey);
+    rice::toggle("Thirdperson", &visualsConfig.thirdperson);
+    ImGui::hotkeyBeside("Thirdperson Key", visualsConfig.thirdpersonKey);
+    rice::row("Distance");
+    ImGui::SliderInt("##Distance", &visualsConfig.thirdpersonDistance, 0, 1000, "%d");
+    rice::toggle("Thirdperson AA", &visualsConfig.thirdpersonAA);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Shows your anti-aim angles on your model in thirdperson.");
+    rice::endGroup();
+
+    rice::beginGroup("Viewmodel", 0);
+    rice::row("Viewmodel FOV");
+    ImGui::SliderInt("##Viewmodel FOV", &visualsConfig.viewmodelFov, -60, 60, "%d");
+    rice::toggle("No hands", &noHands);
+    rice::toggle("No sleeves", &noSleeves);
+    rice::toggle("No weapons", &noWeapons);
+    rice::toggle("Deagle spinner", &visualsConfig.deagleSpinner);
+    rice::endGroup();
+
+    rice::beginGroup("Removals", 1);
+    rice::toggle("No aim punch", &noAimPunch);
+    rice::toggle("No view punch", &noViewPunch);
+    rice::toggle("No scope overlay", &scopeOverlayRemover.enabled);
+    rice::toggle("No scope zoom", &noScopeZoom);
+    rice::row("Flash reduction");
+    ImGui::SliderInt("##Flash reduction", &visualsConfig.flashReduction, 0, 100, "%d%%");
+    rice::endGroup();
+
+    rice::beginGroup("Hit feedback", 1);
+    rice::row("Hit marker");
+    ImGui::Combo("##Hit marker", &visualsConfig.hitMarker, "None\0Default (Cross)\0");
+    rice::row("Hit marker time");
+    ImGui::SliderFloat("##Hit marker time", &visualsConfig.hitMarkerTime, 0.1f, 1.5f, "%.2fs");
+    rice::row("Hit effect");
+    ImGui::Combo("##Hit effect", &visualsConfig.hitEffect, "None\0Drone cam\0Drone cam with noise\0Underwater\0Healthboost\0Dangerzone\0");
+    rice::row("Hit effect time");
+    ImGui::SliderFloat("##Hit effect time", &visualsConfig.hitEffectTime, 0.1f, 1.5f, "%.2fs");
+    rice::endGroup();
+
+    rice::beginGroup("Screen", 1);
+    rice::row("Screen effect");
+    ImGui::Combo("##Screen effect", &visualsConfig.screenEffect, "None\0Drone cam\0Drone cam with noise\0Underwater\0Healthboost\0Dangerzone\0");
+    rice::endGroup();
+
+    rice::endColumns();
+}
+
+void Visuals::drawGUI(bool contentOnly) noexcept
+{
+    if (!contentOnly) {
+        if (!windowOpen)
+            return;
+        ImGui::SetNextWindowSize({ 720.0f, 0.0f });
+        ImGui::Begin("Visuals", &windowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize
+            | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    }
+    drawWorldGUI();
+    drawViewGUI();
 
     if (!contentOnly)
         ImGui::End();

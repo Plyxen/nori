@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include <imgui/imgui.h>
+#include "../RiceTheme.h"
 
 #include "../ConfigStructs.h"
 #include <CSGO/Entity.h>
@@ -63,22 +64,31 @@ void Sound::drawGUI(bool contentOnly) noexcept
     if (!contentOnly) {
         if (!soundWindowOpen)
             return;
-        ImGui::SetNextWindowSize({ 0.0f, 0.0f });
+        ImGui::SetNextWindowSize({ 720.0f, 0.0f });
         ImGui::Begin("Sound", &soundWindowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     }
+    rice::beginColumns();
 
-    ImGui::PushID("Sound");
-    ImGui::SliderInt("Chicken volume", &chickenVolume, 0, 200, "%d%%");
-
+    rice::beginGroup("Players", 0);
     static int currentCategory{ 0 };
-    ImGui::PushItemWidth(110.0f);
-    ImGui::Combo("", &currentCategory, "Local player\0Allies\0Enemies\0");
-    ImGui::PopItemWidth();
-    ImGui::SliderInt("Master volume", &players[currentCategory].masterVolume, 0, 200, "%d%%");
-    ImGui::SliderInt("Headshot volume", &players[currentCategory].headshotVolume, 0, 200, "%d%%");
-    ImGui::SliderInt("Weapon volume", &players[currentCategory].weaponVolume, 0, 200, "%d%%");
-    ImGui::SliderInt("Footstep volume", &players[currentCategory].footstepVolume, 0, 200, "%d%%");
-    ImGui::PopID();
+    rice::row("Category");
+    ImGui::Combo("##Category", &currentCategory, "Local player\0Allies\0Enemies\0");
+    rice::row("Master volume");
+    ImGui::SliderInt("##Master volume", &players[currentCategory].masterVolume, 0, 200, "%d%%");
+    rice::row("Headshot volume");
+    ImGui::SliderInt("##Headshot volume", &players[currentCategory].headshotVolume, 0, 200, "%d%%");
+    rice::row("Weapon volume");
+    ImGui::SliderInt("##Weapon volume", &players[currentCategory].weaponVolume, 0, 200, "%d%%");
+    rice::row("Footstep volume");
+    ImGui::SliderInt("##Footstep volume", &players[currentCategory].footstepVolume, 0, 200, "%d%%");
+    rice::endGroup();
+
+    rice::beginGroup("Other", 1);
+    rice::row("Chicken volume");
+    ImGui::SliderInt("##Chicken volume", &chickenVolume, 0, 200, "%d%%");
+    rice::endGroup();
+
+    rice::endColumns();
 
     if (!contentOnly)
         ImGui::End();

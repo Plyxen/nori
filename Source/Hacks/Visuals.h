@@ -73,6 +73,8 @@ public:
     void menuBarItem() noexcept;
     void tabItem() noexcept;
     void drawGUI(bool contentOnly) noexcept;
+    void drawWorldGUI() noexcept;
+    void drawViewGUI() noexcept;
 
     // Config
     json toJson() noexcept;

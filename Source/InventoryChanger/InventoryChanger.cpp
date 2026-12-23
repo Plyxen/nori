@@ -19,6 +19,7 @@
 #include <range/v3/view/zip.hpp>
 
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
 #define STBI_NO_FAILURE_STRINGS
 #define STBI_NO_STDIO
 #define STB_IMAGE_IMPLEMENTATION
@@ -815,7 +816,7 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
             });
         }
 
-        if (ImGui::BeginChild("##scrollarea", ImVec2{ 0.0f, contentOnly ? 400.0f : 0.0f })) {
+        if (ImGui::BeginChild("##scrollarea", ImVec2{ 0.0f, 0.0f })) {
             static std::vector<int> toAddCount(gameItemList.totalItemCount(), 1);
 
             if (static bool sorted = false; !sorted) {
@@ -840,7 +841,7 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
         }
         ImGui::EndChild();
     } else {
-        if (ImGui::BeginChild("##scrollarea2", ImVec2{ 0.0f, contentOnly ? 400.0f : 0.0f })) {
+        if (ImGui::BeginChild("##scrollarea2", ImVec2{ 0.0f, 0.0f })) {
             const auto& inventory = backend.getInventory();
             std::size_t i = 0;
             for (auto it = inventory.rbegin(); it != inventory.rend();) {

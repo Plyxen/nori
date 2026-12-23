@@ -112,6 +112,8 @@ public:
     void menuBarItem() noexcept;
     void tabItem(Visuals& visuals, inventory_changer::InventoryChanger& inventoryChanger, Glow& glow) noexcept;
     void drawGUI(Visuals& visuals, inventory_changer::InventoryChanger& inventoryChanger, Glow& glow, bool contentOnly) noexcept;
+    void drawMainGUI() noexcept;
+    void drawInterfaceGUI() noexcept;
 
     // Config
     json toJson() noexcept;

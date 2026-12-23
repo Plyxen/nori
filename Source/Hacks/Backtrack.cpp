@@ -1,3 +1,4 @@
+#include "../RiceTheme.h"
 #include <algorithm>
 #include <array>
 
@@ -181,20 +182,31 @@ void Backtrack::tabItem() noexcept
     }
 }
 
+void Backtrack::drawGroup() noexcept
+{
+    rice::beginGroup("Backtrack", 1);
+    rice::toggle("Enabled", &enabled);
+    rice::row("Time limit");
+    ImGui::SliderInt("##Time limit", &timeLimit, 1, 200, "%d ms");
+    rice::toggle("Ignore smoke", &ignoreSmoke);
+    rice::toggle("Recoil based fov", &recoilBasedFov);
+    rice::endGroup();
+}
+
 void Backtrack::drawGUI(bool contentOnly) noexcept
 {
     if (!contentOnly) {
         if (!backtrackWindowOpen)
             return;
-        ImGui::SetNextWindowSize({ 0.0f, 0.0f });
+        ImGui::SetNextWindowSize({ 720.0f, 0.0f });
         ImGui::Begin("Backtrack", &backtrackWindowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     }
-    ImGui::Checkbox("Enabled", &enabled);
-    ImGui::Checkbox("Ignore smoke", &ignoreSmoke);
-    ImGui::Checkbox("Recoil based fov", &recoilBasedFov);
-    ImGui::PushItemWidth(220.0f);
-    ImGui::SliderInt("Time limit", &timeLimit, 1, 200, "%d ms");
-    ImGui::PopItemWidth();
+    rice::beginColumns();
+
+    drawGroup();
+
+    rice::endColumns();
+
     if (!contentOnly)
         ImGui::End();
 }

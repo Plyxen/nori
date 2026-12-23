@@ -49,6 +49,7 @@ target_sources(OsirisOBJ PRIVATE
   GameData.cpp
   GlobalContext.cpp
   GUI.cpp
+  RiceTheme.cpp
   Helpers.cpp
   Hooks.cpp
   imguiCustom.cpp

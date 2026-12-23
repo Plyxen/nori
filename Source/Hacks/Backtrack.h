@@ -43,6 +43,7 @@ public:
     void menuBarItem() noexcept;
     void tabItem() noexcept;
     void drawGUI(bool contentOnly) noexcept;
+    void drawGroup() noexcept;
   
     template <typename Configurator>
     void configure(Configurator& configurator)

@@ -5,9 +5,11 @@
 #include "Config.h"
 #include "Memory.h"
 #include "InventoryChanger/InventoryChanger.h"
+#include "Texture.h"
 
 class Visuals;
 struct ImFont;
+struct ImGuiContext;
 class ClientInterfaces;
 class Hooks;
 class Misc;
@@ -17,6 +19,7 @@ public:
     GUI() noexcept;
     void render(Hooks& hooks, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, Config& config) noexcept;
     void handleToggle(Misc& misc, const OtherInterfaces& interfaces) noexcept;
+    void releaseTextures() noexcept; // before the game resets its device
     [[nodiscard]] bool isOpen() const noexcept { return open; }
 private:
     bool open = false;
@@ -42,6 +45,14 @@ private:
     struct {
         ImFont* normal15px = nullptr;
     } fonts;
+
+    void drawChamsGroup(Config& config) noexcept;
+    void drawStyleGroup(Config& config, int column) noexcept;
+    ImTextureID getWallpaper() noexcept;
+
+    Texture wallpaper;
+    bool wallpaperTried = false;
+    ImGuiContext* gameContext = nullptr;
 
     float timeToNextConfigRefresh = 0.1f;
 };

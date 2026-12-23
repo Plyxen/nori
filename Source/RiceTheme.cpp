@@ -1,0 +1,527 @@
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <system_error>
+
+#include "RiceTheme.h"
+#include "imgui/imgui_internal.h"
+
+namespace
+{
+    ImVec4 white(float alpha) noexcept { return ImVec4{ 1.0f, 1.0f, 1.0f, alpha }; }
+    ImVec4 solid(float value, float alpha = 1.0f) noexcept { return ImVec4{ value, value, value, alpha }; }
+
+    std::string lower(const char* text)
+    {
+        std::string result{ text };
+        std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return result;
+    }
+
+    float textWidth(const std::string& text) noexcept { return ImGui::CalcTextSize(text.c_str()).x; }
+
+    // the font has one weight, so headings are drawn twice
+    void addBoldText(ImDrawList* drawList, const ImVec2& pos, ImU32 color, const char* text) noexcept
+    {
+        drawList->AddText(pos, color, text);
+        drawList->AddText(ImVec2{ pos.x + 1.0f, pos.y }, color, text);
+    }
+
+    // a ridge of small firs falling from left to right
+    void addRidge(ImDrawList* drawList, const ImVec2& min, const ImVec2& max, float start, float end, float treeHeight, ImU32 color) noexcept
+    {
+        const float width = max.x - min.x;
+        const float height = max.y - min.y;
+        const float step = treeHeight * 0.42f;
+        const auto groundAt = [&](float x) noexcept {
+            const float t = x / width;
+            return min.y + height * (start + (end - start) * t) + std::sin(t * 9.0f) * height * 0.012f;
+        };
+
+        for (float x = 0.0f; x < width; x += step) {
+            const float next = (std::min)(x + step, width);
+            const ImVec2 quad[]{ { min.x + x, groundAt(x) }, { min.x + next, groundAt(next) }, { min.x + next, max.y }, { min.x + x, max.y } };
+            drawList->AddRectFilled(ImVec2{ quad[0].x, (std::max)(quad[0].y, quad[1].y) }, quad[2], color);
+
+            const float noise = std::fabs(std::sin(x * 12.9898f + treeHeight) * 43758.547f);
+            const float tall = treeHeight * (0.5f + (noise - std::floor(noise)) * 0.7f);
+            const float center = min.x + x + step * 0.5f;
+            const float base = (std::max)(quad[0].y, quad[1].y);
+            drawList->AddTriangleFilled(ImVec2{ center, base - tall }, ImVec2{ center + step * 0.75f, base }, ImVec2{ center - step * 0.75f, base }, color);
+        }
+    }
+
+    void addBackdrop(ImDrawList* drawList, const ImVec2& min, const ImVec2& max) noexcept
+    {
+        const float middle = min.y + (max.y - min.y) * 0.62f;
+        drawList->PushClipRect(min, max, true);
+        drawList->AddRectFilledMultiColor(min, ImVec2{ max.x, middle }, rice::grey(28, 248), rice::grey(46, 248), rice::grey(33, 248), rice::grey(22, 248));
+        drawList->AddRectFilledMultiColor(ImVec2{ min.x, middle }, max, rice::grey(22, 248), rice::grey(33, 248), rice::grey(15, 248), rice::grey(13, 248));
+        addRidge(drawList, min, max, 0.60f, 0.86f, 34.0f, rice::grey(23));
+        addRidge(drawList, min, max, 0.76f, 0.95f, 46.0f, rice::grey(16));
+        drawList->PopClipRect();
+    }
+
+    // the picture fills the window like a desktop wallpaper, shaded the way the themes shade it
+    void addWallpaper(ImDrawList* drawList, const ImVec2& min, const ImVec2& max, ImTextureID texture, const ImVec2& textureSize) noexcept
+    {
+        const float windowAspect = (max.x - min.x) / (max.y - min.y);
+        const float textureAspect = textureSize.x / textureSize.y;
+        ImVec2 uv0{ 0.0f, 0.0f };
+        ImVec2 uv1{ 1.0f, 1.0f };
+        if (windowAspect > textureAspect) {
+            const float cut = (1.0f - textureAspect / windowAspect) * 0.5f;
+            uv0.y = cut;
+            uv1.y = 1.0f - cut;
+        } else {
+            const float cut = (1.0f - windowAspect / textureAspect) * 0.5f;
+            uv0.x = cut;
+            uv1.x = 1.0f - cut;
+        }
+        drawList->AddImage(texture, min, max, uv0, uv1);
+        drawList->AddRectFilled(min, max, IM_COL32(0, 0, 0, 128));
+        drawList->AddRectFilledMultiColor(min, ImVec2{ (min.x + max.x) * 0.5f, max.y }, IM_COL32(0, 0, 0, 110), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 110));
+    }
+
+    void addPanel(ImDrawList* drawList, const ImVec2& pos, const ImVec2& size, int alpha) noexcept
+    {
+        const ImVec2 end{ pos.x + size.x, pos.y + size.y };
+        drawList->AddRectFilled(pos, end, rice::grey(18, alpha), rice::corners);
+        drawList->AddRect(pos, end, rice::border, rice::corners);
+    }
+
+    constexpr float titleHeight = 34.0f;
+    constexpr float statusHeight = 26.0f;
+    constexpr float sidebarWidth = 170.0f;
+    constexpr float columnGap = 14.0f;
+    constexpr float groupGap = 12.0f;
+    constexpr float groupPad = 12.0f;
+    constexpr float switchWidth = 28.0f;
+    constexpr float rowGap = 6.0f;
+
+    struct {
+        ImVec2 start;
+        float width = 0.0f;
+        float y[2]{ };
+        int column = 0;
+        const char* title = nullptr;
+        ImGuiWindow* host = nullptr;
+        ImGuiWindow* group = nullptr;
+        bool visible = false;
+        ImVec2 row;
+        float rowRight = 0.0f;
+    } layout;
+
+    void beginRow() noexcept
+    {
+        layout.row = ImGui::GetCursorScreenPos();
+        layout.rowRight = layout.row.x + ImGui::GetContentRegionAvail().x;
+    }
+
+    void addRowLabel(const char* text) noexcept
+    {
+        ImGui::RenderText(ImVec2{ layout.row.x, layout.row.y + ImGui::GetStyle().FramePadding.y }, text);
+    }
+
+    constexpr float hudPadX = 10.0f;
+    constexpr float hudPadY = 5.0f;
+    constexpr const char* hudName = "osiris";
+}
+
+void rice::applyTheme() noexcept
+{
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+
+    style.WindowRounding = corners;
+    style.ChildRounding = 0.0f;
+    style.FrameRounding = 2.0f;
+    style.PopupRounding = corners;
+    style.ScrollbarRounding = 0.0f;
+    style.GrabRounding = 1.0f;
+    style.TabRounding = 2.0f;
+    style.WindowBorderSize = 1.0f;
+    style.ChildBorderSize = 1.0f;
+    style.FrameBorderSize = 1.0f;
+    style.PopupBorderSize = 1.0f;
+    style.WindowPadding = ImVec2{ 10.0f, 10.0f };
+    style.FramePadding = ImVec2{ 8.0f, 4.0f };
+    style.ItemSpacing = ImVec2{ 8.0f, 6.0f };
+    style.ItemInnerSpacing = ImVec2{ 6.0f, 5.0f };
+    style.CellPadding = ImVec2{ 6.0f, 4.0f };
+    style.IndentSpacing = 16.0f;
+    style.ScrollbarSize = 8.0f;
+    style.GrabMinSize = 9.0f;
+
+    auto& colors = style.Colors;
+    colors[ImGuiCol_Text] = solid(0.84f);
+    colors[ImGuiCol_TextDisabled] = solid(0.50f);
+    colors[ImGuiCol_WindowBg] = solid(0.07f, 0.96f);
+    colors[ImGuiCol_ChildBg] = white(0.0f);
+    colors[ImGuiCol_PopupBg] = solid(0.08f, 0.97f);
+    colors[ImGuiCol_Border] = white(0.14f);
+    colors[ImGuiCol_BorderShadow] = white(0.0f);
+    colors[ImGuiCol_FrameBg] = white(0.04f);
+    colors[ImGuiCol_FrameBgHovered] = white(0.08f);
+    colors[ImGuiCol_FrameBgActive] = white(0.14f);
+    colors[ImGuiCol_TitleBg] = solid(0.08f, 0.96f);
+    colors[ImGuiCol_TitleBgActive] = solid(0.12f, 0.96f);
+    colors[ImGuiCol_TitleBgCollapsed] = solid(0.08f, 0.96f);
+    colors[ImGuiCol_MenuBarBg] = solid(0.08f, 0.96f);
+    colors[ImGuiCol_ScrollbarBg] = white(0.0f);
+    colors[ImGuiCol_ScrollbarGrab] = white(0.14f);
+    colors[ImGuiCol_ScrollbarGrabHovered] = white(0.28f);
+    colors[ImGuiCol_ScrollbarGrabActive] = white(0.45f);
+    colors[ImGuiCol_CheckMark] = solid(0.92f);
+    colors[ImGuiCol_SliderGrab] = solid(0.64f);
+    colors[ImGuiCol_SliderGrabActive] = solid(0.98f);
+    colors[ImGuiCol_Button] = white(0.08f);
+    colors[ImGuiCol_ButtonHovered] = white(0.16f);
+    colors[ImGuiCol_ButtonActive] = white(0.30f);
+    colors[ImGuiCol_Header] = white(0.14f);
+    colors[ImGuiCol_HeaderHovered] = white(0.10f);
+    colors[ImGuiCol_HeaderActive] = white(0.24f);
+    colors[ImGuiCol_Separator] = white(0.12f);
+    colors[ImGuiCol_SeparatorHovered] = white(0.35f);
+    colors[ImGuiCol_SeparatorActive] = white(0.60f);
+    colors[ImGuiCol_ResizeGrip] = white(0.0f);
+    colors[ImGuiCol_ResizeGripHovered] = white(0.25f);
+    colors[ImGuiCol_ResizeGripActive] = white(0.45f);
+    colors[ImGuiCol_Tab] = white(0.04f);
+    colors[ImGuiCol_TabHovered] = white(0.16f);
+    colors[ImGuiCol_TabActive] = white(0.24f);
+    colors[ImGuiCol_TabUnfocused] = white(0.04f);
+    colors[ImGuiCol_TabUnfocusedActive] = white(0.14f);
+    colors[ImGuiCol_PlotLines] = solid(0.84f);
+    colors[ImGuiCol_PlotLinesHovered] = solid(0.98f);
+    colors[ImGuiCol_PlotHistogram] = solid(0.84f);
+    colors[ImGuiCol_PlotHistogramHovered] = solid(0.98f);
+    colors[ImGuiCol_TableHeaderBg] = solid(0.11f);
+    colors[ImGuiCol_TableBorderStrong] = white(0.14f);
+    colors[ImGuiCol_TableBorderLight] = white(0.08f);
+    colors[ImGuiCol_TableRowBgAlt] = white(0.03f);
+    colors[ImGuiCol_TextSelectedBg] = white(0.25f);
+    colors[ImGuiCol_DragDropTarget] = solid(0.92f);
+    colors[ImGuiCol_NavHighlight] = white(0.60f);
+    colors[ImGuiCol_NavWindowingHighlight] = white(0.70f);
+    colors[ImGuiCol_NavWindowingDimBg] = ImVec4{ 0.0f, 0.0f, 0.0f, 0.40f };
+    colors[ImGuiCol_ModalWindowDimBg] = ImVec4{ 0.0f, 0.0f, 0.0f, 0.55f };
+}
+
+ImFont* rice::addFonts(const std::filesystem::path& fontsDir, float size, const ImWchar* glyphRanges) noexcept
+{
+    ImFontAtlas* const atlas = ImGui::GetIO().Fonts;
+    ImFontConfig cfg;
+    cfg.SizePixels = size;
+
+    const auto add = [&](const char* fileName, const ImWchar* ranges) -> ImFont* {
+        const auto file = fontsDir / fileName;
+        std::error_code error;
+        if (!std::filesystem::exists(file, error))
+            return nullptr;
+        return atlas->AddFontFromFileTTF(file.string().c_str(), size, &cfg, ranges);
+    };
+
+    ImFont* font = nullptr;
+    for (const char* name : { "Iosevka-Regular.ttf", "consola.ttf", "CascadiaMono.ttf" }) {
+        if ((font = add(name, glyphRanges)))
+            break;
+    }
+
+    // Tahoma fills in the scripts the monospace fonts don't have, so player names still read
+    cfg.MergeMode = font != nullptr;
+    ImFont* const fallback = add("tahoma.ttf", glyphRanges);
+    if (!font)
+        font = fallback;
+    if (!font)
+        return nullptr;
+
+    cfg.MergeMode = true;
+    static constexpr ImWchar star[]{ 0x2605, 0x2605, 0 };
+    add("seguisym.ttf", star);
+    return font;
+}
+
+void rice::beginShell(const Page* pages, int pageCount, int& currentPage, ImTextureID wallpaper, const ImVec2& wallpaperSize) noexcept
+{
+    ImGui::SetNextWindowSize(ImVec2{ 980.0f, 660.0f }, ImGuiCond_FirstUseEver);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 0.0f, 0.0f });
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2{ 820.0f, 420.0f });
+    ImGui::Begin("Osiris", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+    ImGui::PopStyleVar();
+
+    const ImVec2 pos = ImGui::GetWindowPos();
+    const ImVec2 size = ImGui::GetWindowSize();
+    const ImVec2 end{ pos.x + size.x, pos.y + size.y };
+    const float lineHeight = ImGui::GetTextLineHeight();
+    const float paneHeight = size.y - titleHeight - statusHeight;
+    ImDrawList* const drawList = ImGui::GetWindowDrawList();
+
+    if (wallpaper)
+        addWallpaper(drawList, pos, end, wallpaper, wallpaperSize);
+    else
+        addBackdrop(drawList, pos, end);
+    drawList->AddRect(pos, end, border);
+    drawList->AddLine(ImVec2{ pos.x, pos.y + titleHeight }, ImVec2{ end.x, pos.y + titleHeight }, line);
+    drawList->AddLine(ImVec2{ pos.x, end.y - statusHeight }, ImVec2{ end.x, end.y - statusHeight }, line);
+    drawList->AddLine(ImVec2{ pos.x + sidebarWidth, pos.y + titleHeight }, ImVec2{ pos.x + sidebarWidth, end.y - statusHeight }, line);
+
+    const float titleY = pos.y + (titleHeight - lineHeight) * 0.5f;
+    addBoldText(drawList, ImVec2{ pos.x + 14.0f, titleY }, fgStrong, "osiris");
+    const std::string file = "~/.config/osiris/" + lower(pages[currentPage].name) + ".conf";
+    drawList->AddText(ImVec2{ pos.x + 14.0f + textWidth("osiris") + 12.0f, titleY }, fgFaint, file.c_str());
+
+    ImGui::SetCursorPos(ImVec2{ 1.0f, titleHeight + 1.0f });
+    ImGui::BeginChild("##sidebar", ImVec2{ sidebarWidth - 1.0f, paneHeight - 1.0f }, false);
+    {
+        ImDrawList* const sidebar = ImGui::GetWindowDrawList();
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{ 0.0f, 0.0f });
+        for (int i = 0; i < pageCount; ++i) {
+            if (pages[i].section) {
+                ImGui::Dummy(ImVec2{ 0.0f, 34.0f });
+                const ImVec2 below = ImGui::GetCursorScreenPos();
+                const float y = below.y - lineHeight - 5.0f;
+                sidebar->AddLine(ImVec2{ below.x + 12.0f, y + lineHeight * 0.5f }, ImVec2{ below.x + 22.0f, y + lineHeight * 0.5f }, fgFaint);
+                sidebar->AddText(ImVec2{ below.x + 29.0f, y }, fgFaint, pages[i].section);
+            }
+
+            const ImVec2 row = ImGui::GetCursorScreenPos();
+            const ImVec2 rowSize{ ImGui::GetContentRegionAvail().x, 27.0f };
+            const ImVec2 rowEnd{ row.x + rowSize.x, row.y + rowSize.y };
+
+            if (ImGui::InvisibleButton(pages[i].name, rowSize))
+                currentPage = i;
+            const bool selected = currentPage == i;
+            const bool hovered = ImGui::IsItemHovered();
+            if (selected)
+                sidebar->AddRectFilled(row, rowEnd, bar);
+            else if (hovered)
+                sidebar->AddRectFilled(row, rowEnd, hover);
+
+            const float textY = row.y + (rowSize.y - lineHeight) * 0.5f;
+            const std::string number = std::to_string(i + 1);
+            const float numberX = row.x + 13.0f + textWidth("00") - textWidth(number);
+            sidebar->AddText(ImVec2{ numberX, textY }, selected ? grey(80) : fgFaint, number.c_str());
+            sidebar->AddText(ImVec2{ row.x + 13.0f + textWidth("00") + 10.0f, textY }, selected ? ink : hovered ? fgStrong : fgDim, lower(pages[i].name).c_str());
+        }
+        ImGui::PopStyleVar();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(); // window padding
+
+    ImGui::SetCursorPos(ImVec2{ sidebarWidth + 1.0f, titleHeight + 1.0f });
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 20.0f, 14.0f });
+    ImGui::BeginChild("##content", ImVec2{ size.x - sidebarWidth - 2.0f, paneHeight - 1.0f }, false, ImGuiWindowFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+
+    const ImVec2 heading = ImGui::GetCursorScreenPos();
+    ImDrawList* const content = ImGui::GetWindowDrawList();
+    content->AddText(heading, fgFaint, "#");
+    addBoldText(content, ImVec2{ heading.x + textWidth("# "), heading.y }, fgStrong, lower(pages[currentPage].name).c_str());
+    ImGui::Dummy(ImVec2{ 0.0f, lineHeight + 6.0f });
+}
+
+void rice::endShell(const char* pageName, const char* version) noexcept
+{
+    ImGui::EndChild();
+
+    const ImVec2 pos = ImGui::GetWindowPos();
+    const ImVec2 size = ImGui::GetWindowSize();
+    const float top = pos.y + size.y - statusHeight + 1.0f;
+    const float textY = top + (statusHeight - 1.0f - ImGui::GetTextLineHeight()) * 0.5f;
+    ImDrawList* const drawList = ImGui::GetWindowDrawList();
+
+    // the light block at the left end of the status line, like a vim mode
+    const float blockWidth = textWidth("OSIRIS") + 24.0f;
+    drawList->AddRectFilled(ImVec2{ pos.x + 1.0f, top }, ImVec2{ pos.x + blockWidth, pos.y + size.y - 1.0f }, bar);
+    drawList->AddText(ImVec2{ pos.x + 12.0f, textY }, ink, "OSIRIS");
+
+    const std::string left = lower(pageName) + "   " + version;
+    drawList->AddText(ImVec2{ pos.x + blockWidth + 12.0f, textY }, fgDim, left.c_str());
+
+    const std::string right = std::to_string(static_cast<int>(ImGui::GetIO().Framerate + 0.5f)) + " fps";
+    drawList->AddText(ImVec2{ pos.x + size.x - textWidth(right) - 18.0f, textY }, fgDim, right.c_str());
+
+    ImGui::End();
+}
+
+void rice::beginColumns() noexcept
+{
+    layout.host = ImGui::GetCurrentWindow();
+    layout.start = ImGui::GetCursorScreenPos();
+    layout.width = std::floor((ImGui::GetContentRegionAvail().x - columnGap) * 0.5f);
+    layout.y[0] = layout.y[1] = layout.start.y;
+}
+
+void rice::beginGroup(const char* title, int column) noexcept
+{
+    layout.column = column;
+    layout.title = title;
+
+    // content height of the previous frame
+    const float height = layout.host->StateStorage.GetFloat(ImGui::GetID(title), 100.0f);
+    const ImVec2 pos{ layout.start.x + column * (layout.width + columnGap), layout.y[column] };
+    ImGui::SetCursorScreenPos(ImVec2{ pos.x + groupPad, pos.y + ImGui::GetTextLineHeight() + 7.0f });
+    layout.visible = ImGui::BeginChild(title, ImVec2{ layout.width - groupPad * 2.0f, height }, false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    layout.group = ImGui::GetCurrentWindow();
+}
+
+void rice::endGroup() noexcept
+{
+    const ImGuiWindow* const window = layout.group;
+    const float contentHeight = (std::max)(window->DC.CursorPos.y - window->DC.CursorStartPos.y - ImGui::GetStyle().ItemSpacing.y, 4.0f);
+    const float shownHeight = window->Size.y;
+    ImGui::EndChild();
+    layout.group = nullptr;
+
+    // a group that is scrolled out of view skips its widgets and can't be measured
+    if (layout.visible)
+        layout.host->StateStorage.SetFloat(ImGui::GetID(layout.title), contentHeight);
+
+    const float lineHeight = ImGui::GetTextLineHeight();
+    float& y = layout.y[layout.column];
+    const float left = layout.start.x + layout.column * (layout.width + columnGap);
+    const float right = left + layout.width;
+    const float top = y + std::floor(lineHeight * 0.5f);
+    const float bottom = y + lineHeight + 7.0f + shownHeight + 10.0f;
+
+    // the title sits in the top line of the frame, like the shelves in steam-rice
+    ImDrawList* const drawList = layout.host->DrawList;
+    drawList->AddRectFilled(ImVec2{ left, top }, ImVec2{ right, bottom }, IM_COL32(0, 0, 0, 70));
+    const float titleX = left + 14.0f;
+    const float titleEnd = titleX + textWidth(layout.title) + 1.0f;
+    drawList->AddLine(ImVec2{ left, top }, ImVec2{ titleX - 6.0f, top }, border);
+    drawList->AddLine(ImVec2{ titleEnd + 6.0f, top }, ImVec2{ right, top }, border);
+    drawList->AddLine(ImVec2{ left, top }, ImVec2{ left, bottom }, border);
+    drawList->AddLine(ImVec2{ right, top }, ImVec2{ right, bottom }, border);
+    drawList->AddLine(ImVec2{ left, bottom }, ImVec2{ right, bottom }, border);
+    addBoldText(drawList, ImVec2{ titleX, y }, fgStrong, layout.title);
+
+    y = bottom + groupGap;
+}
+
+void rice::endColumns() noexcept
+{
+    ImGui::SetCursorScreenPos(layout.start);
+    ImGui::Dummy(ImVec2{ layout.width * 2.0f + columnGap, (std::max)(layout.y[0], layout.y[1]) - layout.start.y });
+    layout.host = nullptr;
+}
+
+bool rice::inGroup() noexcept
+{
+    return layout.group && ImGui::GetCurrentWindow() == layout.group;
+}
+
+bool rice::toggle(const char* label, bool* value) noexcept
+{
+    if (!inGroup())
+        return ImGui::Checkbox(label, value);
+
+    beginRow();
+    const float height = ImGui::GetFrameHeight();
+    const bool pressed = ImGui::InvisibleButton(label, ImVec2{ (std::max)(layout.rowRight - layout.row.x, 1.0f), height }, ImGuiButtonFlags_AllowItemOverlap);
+    ImGui::SetItemAllowOverlap(); // hotkeys and colours can sit on the same row
+    const bool hovered = ImGui::IsItemHovered();
+    if (pressed)
+        *value = !*value;
+
+    addRowLabel(label);
+
+    constexpr float switchHeight = 14.0f;
+    ImDrawList* const drawList = ImGui::GetWindowDrawList();
+    const ImVec2 min{ layout.rowRight - switchWidth, layout.row.y + std::floor((height - switchHeight) * 0.5f) };
+    const ImVec2 max{ layout.rowRight, min.y + switchHeight };
+    drawList->AddRectFilled(min, max, *value ? bar : grey(255, hovered ? 26 : 10), 2.0f);
+    drawList->AddRect(min, max, *value ? bar : grey(255, hovered ? 110 : 60), 2.0f);
+    const float knobX = *value ? max.x - 13.0f : min.x + 3.0f;
+    drawList->AddRectFilled(ImVec2{ knobX, min.y + 3.0f }, ImVec2{ knobX + 10.0f, max.y - 3.0f }, *value ? ink : fgFaint, 1.0f);
+
+    layout.rowRight = min.x - rowGap;
+    return pressed;
+}
+
+void rice::label(const char* text) noexcept
+{
+    beginRow();
+    ImGui::Dummy(ImVec2{ 1.0f, ImGui::GetFrameHeight() });
+    addRowLabel(text);
+}
+
+void rice::row(const char* text) noexcept
+{
+    label(text);
+    beside(std::floor((layout.rowRight - layout.row.x) * 0.5f));
+}
+
+void rice::beside(float width) noexcept
+{
+    ImGui::SameLine();
+    ImGui::SetCursorScreenPos(ImVec2{ layout.rowRight - width, layout.row.y });
+    ImGui::SetNextItemWidth(width);
+    layout.rowRight -= width + rowGap;
+}
+
+bool rice::gear() noexcept
+{
+    constexpr float width = 38.0f;
+    beside(width);
+    return ImGui::Button("...", ImVec2{ width, 0.0f });
+}
+
+ImVec2 rice::statusBarSize(const std::vector<std::string>& segments) noexcept
+{
+    float width = textWidth(hudName) + hudPadX * 2.0f;
+    for (const auto& segment : segments)
+        width += textWidth(segment) + hudPadX * 2.0f;
+    return ImVec2{ width, ImGui::GetTextLineHeight() + hudPadY * 2.0f };
+}
+
+void rice::drawStatusBar(ImDrawList* drawList, const ImVec2& pos, const std::vector<std::string>& segments, ImU32 accent, int alpha) noexcept
+{
+    const ImVec2 size = statusBarSize(segments);
+    addPanel(drawList, pos, size, alpha);
+
+    float x = pos.x + textWidth(hudName) + hudPadX * 2.0f;
+    drawList->AddRectFilled(pos, ImVec2{ x, pos.y + size.y }, accent, corners, ImDrawFlags_RoundCornersLeft);
+    drawList->AddText(ImVec2{ pos.x + hudPadX, pos.y + hudPadY }, ink, hudName);
+
+    for (std::size_t i = 0; i < segments.size(); ++i) {
+        if (i > 0)
+            drawList->AddLine(ImVec2{ x, pos.y + 1.0f }, ImVec2{ x, pos.y + size.y - 1.0f }, line);
+        drawList->AddText(ImVec2{ x + hudPadX, pos.y + hudPadY }, fg, segments[i].c_str());
+        x += textWidth(segments[i]) + hudPadX * 2.0f;
+    }
+}
+
+ImVec2 rice::keybindsSize(const std::vector<KeyRow>& rows) noexcept
+{
+    float nameWidth = textWidth("# keybinds");
+    float keyWidth = 0.0f;
+    for (const auto& row : rows) {
+        nameWidth = (std::max)(nameWidth, textWidth(row.name));
+        keyWidth = (std::max)(keyWidth, textWidth("[" + row.key + "]"));
+    }
+    const float rowHeight = ImGui::GetTextLineHeight() + 4.0f;
+    return ImVec2{ nameWidth + 24.0f + keyWidth + hudPadX * 2.0f, (rows.size() + 1) * rowHeight + 7.0f + hudPadY * 2.0f };
+}
+
+void rice::drawKeybinds(ImDrawList* drawList, const ImVec2& pos, const std::vector<KeyRow>& rows, ImU32 accent, int alpha) noexcept
+{
+    const ImVec2 size = keybindsSize(rows);
+    const float rowHeight = ImGui::GetTextLineHeight() + 4.0f;
+    addPanel(drawList, pos, size, alpha);
+
+    float y = pos.y + hudPadY;
+    drawList->AddText(ImVec2{ pos.x + hudPadX, y }, fgFaint, "#");
+    addBoldText(drawList, ImVec2{ pos.x + hudPadX + textWidth("# "), y }, fgStrong, "keybinds");
+    y += rowHeight + 1.0f;
+    drawList->AddLine(ImVec2{ pos.x + 1.0f, y }, ImVec2{ pos.x + size.x - 1.0f, y }, line);
+    y += 6.0f;
+
+    for (const auto& row : rows) {
+        const std::string key = "[" + row.key + "]";
+        drawList->AddText(ImVec2{ pos.x + hudPadX, y }, fg, row.name.c_str());
+        drawList->AddText(ImVec2{ pos.x + size.x - hudPadX - textWidth(key), y }, accent, key.c_str());
+        y += rowHeight;
+    }
+}

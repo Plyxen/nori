@@ -22,6 +22,7 @@
 #include "../Memory.h"
 
 #include "../imguiCustom.h"
+#include "../RiceTheme.h"
 
 static constexpr auto operator-(float sub, const std::array<float, 3>& a) noexcept
 {
@@ -586,13 +587,11 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
     if (!contentOnly) {
         if (!windowOpen)
             return;
-        ImGui::SetNextWindowSize({ 0.0f, 0.0f });
+        ImGui::SetNextWindowSize({ 720.0f, 0.0f });
         ImGui::Begin("ESP", &windowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     }
 
-    ImGui::hotkey("Toggle Key", config.streamProofESP.toggleKey, 80.0f);
-    ImGui::hotkey("Hold Key", config.streamProofESP.holdKey, 80.0f);
-    ImGui::Separator();
+    rice::beginColumns();
 
     static std::size_t currentCategory;
     static auto currentItem = "All";
@@ -615,7 +614,8 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
         }
     };
 
-    if (ImGui::BeginListBox("##list", { 170.0f, 300.0f })) {
+    rice::beginGroup("Entities", 0);
+    if (ImGui::BeginListBox("##list", { -1.0f, 400.0f })) {
         constexpr std::array categories{ "Enemies", "Allies", "Weapons", "Projectiles", "Loot Crates", "Other Entities" };
 
         for (std::size_t i = 0; i < categories.size(); ++i) {
@@ -834,16 +834,20 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
         }
         ImGui::EndListBox();
     }
+    rice::endGroup();
 
-    ImGui::SameLine();
+    rice::beginGroup("Keys", 1);
+    ImGui::hotkeyRow("Toggle Key", config.streamProofESP.toggleKey);
+    ImGui::hotkeyRow("Hold Key", config.streamProofESP.holdKey);
+    rice::endGroup();
 
-    if (ImGui::BeginChild("##child", { 400.0f, 0.0f })) {
+    rice::beginGroup("Settings", 1);
+    {
         auto& sharedConfig = getConfigShared(currentCategory, currentItem);
 
-        ImGui::Checkbox("Enabled", &sharedConfig.enabled);
-        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 260.0f);
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::BeginCombo("Font", config.getSystemFonts()[sharedConfig.font.index].c_str())) {
+        rice::toggle("Enabled", &sharedConfig.enabled);
+        rice::row("Font");
+        if (ImGui::BeginCombo("##Font", config.getSystemFonts()[sharedConfig.font.index].c_str())) {
             for (size_t i = 0; i < config.getSystemFonts().size(); i++) {
                 bool isSelected = config.getSystemFonts()[i] == sharedConfig.font.name;
                 if (ImGui::Selectable(config.getSystemFonts()[i].c_str(), isSelected, 0, { 250.0f, 0.0f })) {
@@ -857,20 +861,14 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
             ImGui::EndCombo();
         }
 
-        ImGui::Separator();
-
-        constexpr auto spacing = 250.0f;
         ImGuiCustom::colorPicker("Snapline", sharedConfig.snapline);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(90.0f);
+        rice::beside(96.0f);
         ImGui::Combo("##1", &sharedConfig.snapline.type, "Bottom\0Top\0Crosshair\0");
-        ImGui::SameLine(spacing);
         ImGuiCustom::colorPicker("Box", sharedConfig.box);
-        ImGui::SameLine();
 
         ImGui::PushID("Box");
 
-        if (ImGui::Button("..."))
+        if (rice::gear())
             ImGui::OpenPopup("");
 
         if (ImGui::BeginPopup("")) {
@@ -885,7 +883,6 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
         ImGui::PopID();
 
         ImGuiCustom::colorPicker("Name", sharedConfig.name);
-        ImGui::SameLine(spacing);
 
         if (currentCategory < 2) {
             auto& playerConfig = getConfigPlayer(currentCategory, currentItem);
@@ -893,18 +890,15 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
             ImGuiCustom::colorPicker("Weapon", playerConfig.weapon);
             ImGuiCustom::colorPicker("Distance", playerConfig.distance);
             ImGuiCustom::colorPicker("Flash Duration", playerConfig.flashDuration);
-            ImGui::SameLine(spacing);
             ImGuiCustom::colorPicker("Skeleton", playerConfig.skeleton);
-            ImGui::Checkbox("Audible Only", &playerConfig.audibleOnly);
-            ImGui::SameLine(spacing);
-            ImGui::Checkbox("Spotted Only", &playerConfig.spottedOnly);
+            rice::toggle("Audible Only", &playerConfig.audibleOnly);
+            rice::toggle("Spotted Only", &playerConfig.spottedOnly);
 
             ImGuiCustom::colorPicker("Head Box", playerConfig.headBox);
-            ImGui::SameLine();
 
             ImGui::PushID("Head Box");
 
-            if (ImGui::Button("..."))
+            if (rice::gear())
                 ImGui::OpenPopup("");
 
             if (ImGui::BeginPopup("")) {
@@ -918,13 +912,11 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
 
             ImGui::PopID();
 
-            ImGui::SameLine(spacing);
-            ImGui::Checkbox("Health Bar", &playerConfig.healthBar.enabled);
-            ImGui::SameLine();
+            rice::toggle("Health Bar", &playerConfig.healthBar.enabled);
 
             ImGui::PushID("Health Bar");
 
-            if (ImGui::Button("..."))
+            if (rice::gear())
                 ImGui::OpenPopup("");
 
             if (ImGui::BeginPopup("")) {
@@ -944,11 +936,10 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
         } else if (currentCategory == 3) {
             auto& trails = config.streamProofESP.projectiles[currentItem].trails;
 
-            ImGui::Checkbox("Trails", &trails.enabled);
-            ImGui::SameLine(spacing + 77.0f);
+            rice::toggle("Trails", &trails.enabled);
             ImGui::PushID("Trails");
 
-            if (ImGui::Button("..."))
+            if (rice::gear())
                 ImGui::OpenPopup("");
 
             if (ImGui::BeginPopup("")) {
@@ -974,12 +965,14 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
             ImGui::PopID();
         }
 
-        ImGui::SetNextItemWidth(95.0f);
-        ImGui::InputFloat("Text Cull Distance", &sharedConfig.textCullDistance, 0.4f, 0.8f, "%.1fm");
+        rice::row("Text Cull Distance");
+        ImGui::InputFloat("##Text Cull Distance", &sharedConfig.textCullDistance, 0.4f, 0.8f, "%.1fm");
         sharedConfig.textCullDistance = std::clamp(sharedConfig.textCullDistance, 0.0f, 999.9f);
     }
 
-    ImGui::EndChild();
+    rice::endGroup();
+
+    rice::endColumns();
 
     if (!contentOnly)
         ImGui::End();

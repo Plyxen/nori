@@ -26,6 +26,7 @@
 #include <CSGO/UtlVector.h>
 #include <CSGO/Vector.h>
 #include "../imguiCustom.h"
+#include "../RiceTheme.h"
 
 #include <Interfaces/ClientInterfaces.h>
 
@@ -198,30 +199,22 @@ void Glow::tabItem() noexcept
     }
 }
 
-void Glow::drawGUI(bool contentOnly) noexcept
+void Glow::drawGroup(int column) noexcept
 {
-    if (!contentOnly) {
-        if (!glowWindowOpen)
-            return;
-        ImGui::SetNextWindowSize({ 450.0f, 0.0f });
-        ImGui::Begin("Glow", &glowWindowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    }
-
-    ImGui::hotkey("Toggle Key", glowToggleKey, 80.0f);
-    ImGui::hotkey("Hold Key", glowHoldKey, 80.0f);
-    ImGui::Separator();
-
+    rice::beginGroup("Glow", column);
+    ImGui::hotkeyRow("Toggle Key", glowToggleKey);
+    ImGui::hotkeyRow("Hold Key", glowHoldKey);
     static int currentCategory{ 0 };
-    ImGui::PushItemWidth(110.0f);
     ImGui::PushID(0);
     constexpr std::array categories{ "Allies", "Enemies", "Planting", "Defusing", "Local Player", "Weapons", "C4", "Planted C4", "Chickens", "Defuse Kits", "Projectiles", "Hostages", "Ragdolls" };
+    rice::row("Target");
     ImGui::Combo("", &currentCategory, categories.data(), categories.size());
     ImGui::PopID();
     GlowItem* currentItem;
     if (currentCategory <= 3) {
-        ImGui::SameLine();
         static int currentType{ 0 };
         ImGui::PushID(1);
+        rice::row("Visibility");
         ImGui::Combo("", &currentType, "All\0Visible\0Occluded\0");
         ImGui::PopID();
         auto& cfg = playerGlowConfig[categories[currentCategory]];
@@ -234,20 +227,28 @@ void Glow::drawGUI(bool contentOnly) noexcept
         currentItem = &glowConfig[categories[currentCategory]];
     }
 
-    ImGui::SameLine();
-    ImGui::Checkbox("Enabled", &currentItem->enabled);
-    ImGui::Separator();
-    ImGui::Columns(2, nullptr, false);
-    ImGui::SetColumnOffset(1, 150.0f);
-    ImGui::Checkbox("Health based", &currentItem->healthBased);
-
+    rice::toggle("Enabled", &currentItem->enabled);
+    rice::row("Style");
+    ImGui::Combo("##Style", &currentItem->style, "Default\0Rim3d\0Edge\0Edge Pulse\0");
     ImGuiCustom::colorPicker("Color", *currentItem);
+    rice::toggle("Health based", &currentItem->healthBased);
+    rice::endGroup();
+}
 
-    ImGui::NextColumn();
-    ImGui::SetNextItemWidth(100.0f);
-    ImGui::Combo("Style", &currentItem->style, "Default\0Rim3d\0Edge\0Edge Pulse\0");
+void Glow::drawGUI(bool contentOnly) noexcept
+{
+    if (!contentOnly) {
+        if (!glowWindowOpen)
+            return;
+        ImGui::SetNextWindowSize({ 720.0f, 0.0f });
+        ImGui::Begin("Glow", &glowWindowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    }
+    rice::beginColumns();
 
-    ImGui::Columns(1);
+    drawGroup(0);
+
+    rice::endColumns();
+
     if (!contentOnly)
         ImGui::End();
 }

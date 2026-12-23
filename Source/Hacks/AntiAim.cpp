@@ -12,6 +12,8 @@
 #include <CSGO/LocalPlayer.h>
 #include <CSGO/UserCmd.h>
 #include <imgui/imgui.h>
+#include "../RiceTheme.h"
+#include "Misc.h"
 #include <Interfaces/ClientInterfaces.h>
 #include <Interfaces/EngineInterfaces.h>
 
@@ -124,28 +126,28 @@ void AntiAim::drawVisuals(ImDrawList* drawList, const ClientInterfaces& clientIn
     const bool haveFake = Helpers::worldToScreen(head + dirFromYaw(visualFakeYaw, 42.0f), fakeScreen);
     const bool haveReal = Helpers::worldToScreen(head + dirFromYaw(visualRealYaw, 60.0f), realScreen);
 
-    const ImU32 purple = IM_COL32(168, 128, 255, 235);
-    const ImU32 purpleGlow = IM_COL32(120, 80, 255, 60);
-    const ImU32 white = IM_COL32(235, 235, 245, 190);
+    const ImU32 fakeColor = IM_COL32(245, 245, 245, 235);
+    const ImU32 fakeGlow = IM_COL32(255, 255, 255, 45);
+    const ImU32 realColor = IM_COL32(140, 140, 140, 200);
 
     // small anchor dot at the head instead of lines floating mid-air
     drawList->AddCircleFilled(headScreen, 2.5f, IM_COL32(255, 255, 255, 220), 12);
     if (haveReal) {
-        drawList->AddLine(headScreen, realScreen, white, 1.5f);
-        drawList->AddCircleFilled(realScreen, 2.5f, white, 10);
+        drawList->AddLine(headScreen, realScreen, realColor, 1.5f);
+        drawList->AddCircleFilled(realScreen, 2.5f, realColor, 10);
     }
     if (haveFake) {
-        drawList->AddLine(headScreen, fakeScreen, purpleGlow, 5.0f); // soft glow under the fake yaw arrow
-        drawList->AddLine(headScreen, fakeScreen, purple, 2.2f);
-        drawList->AddCircleFilled(fakeScreen, 3.5f, purple, 12);
+        drawList->AddLine(headScreen, fakeScreen, fakeGlow, 5.0f); // soft glow under the fake yaw arrow
+        drawList->AddLine(headScreen, fakeScreen, fakeColor, 2.2f);
+        drawList->AddCircleFilled(fakeScreen, 3.5f, fakeColor, 12);
     }
 
     float diff = std::fmod(visualFakeYaw - visualRealYaw + 540.0f, 360.0f) - 180.0f;
     char buffer[64];
     std::snprintf(buffer, sizeof(buffer), "AA %+.0f", diff);
     const ImVec2 textSize = ImGui::CalcTextSize(buffer);
-    drawList->AddText(ImVec2{ fakeScreen.x - textSize.x * 0.5f, fakeScreen.y + 6.0f }, purple, buffer);
-    drawList->AddText(ImVec2{ headScreen.x - textSize.x * 0.5f, headScreen.y - textSize.y - 6.0f }, IM_COL32(210, 200, 235, 220), "REAL");
+    drawList->AddText(ImVec2{ fakeScreen.x - textSize.x * 0.5f, fakeScreen.y + 6.0f }, fakeColor, buffer);
+    drawList->AddText(ImVec2{ headScreen.x - textSize.x * 0.5f, headScreen.y - textSize.y - 6.0f }, IM_COL32(163, 163, 163, 220), "REAL");
 }
 
 void AntiAim::menuBarItem() noexcept
@@ -157,44 +159,56 @@ void AntiAim::menuBarItem() noexcept
     }
 }
 
-void AntiAim::tabItem() noexcept
+void AntiAim::tabItem(Misc& misc) noexcept
 {
     if (ImGui::BeginTabItem("Anti-aim")) {
-        drawGUI(true);
+        drawGUI(true, misc);
         ImGui::EndTabItem();
     }
 }
 
-void AntiAim::drawGUI(bool contentOnly) noexcept
+void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
 {
     if (!contentOnly) {
         if (!aaWindowOpen)
             return;
-        ImGui::SetNextWindowSize({ 0.0f, 0.0f });
+        ImGui::SetNextWindowSize({ 720.0f, 0.0f });
         ImGui::Begin("Anti-aim", &aaWindowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     }
+    rice::beginColumns();
 
-    ImGui::Checkbox("Enabled", &enabled);
+    rice::beginGroup("Anti-aim", 0);
+    rice::toggle("Enabled", &enabled);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Fake view angles so enemies see the wrong aim direction.\nShots are never faked: the real angles are kept while firing.");
+    rice::row("Pitch");
+    ImGui::Combo("##Pitch", &pitch, "Off\0Down\0Up\0Jitter\0");
+    rice::row("Yaw");
+    ImGui::Combo("##Yaw", &yaw, "Backward\0Sideways\0Jitter\0Spin\0At target\0Static\0");
+    rice::row("Yaw offset");
+    ImGui::SliderFloat("##Yaw offset", &yawOffset, -180.0f, 180.0f, "%.0f deg");
+    ImGui::TextDisabled("Angles stay real while you hold fire.");
+    rice::endGroup();
 
-    ImGui::Checkbox("Spinbot", &spinbot);
+    rice::beginGroup("Spin", 0);
+    rice::toggle("Spinbot", &spinbot);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Forces Pitch = Down and Yaw = Spin.");
-
-    ImGui::Checkbox("Show direction", &showDirection);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draws your fake aim direction (purple) and real view direction (grey) around your player.");
-
-    ImGui::PushItemWidth(230.0f);
-    ImGui::Combo("Pitch", &pitch, "Off\0Down\0Up\0Jitter\0");
-    ImGui::Combo("Yaw", &yaw, "Backward\0Sideways\0Jitter\0Spin\0At target\0Static\0");
-    ImGui::SliderFloat("Yaw offset", &yawOffset, -180.0f, 180.0f, "%.0f deg");
-    ImGui::SliderFloat("Spin speed", &spinSpeed, -90.0f, 90.0f, "%.0f deg/tick");
-    ImGui::PopItemWidth();
-
+    rice::row("Spin speed");
+    ImGui::SliderFloat("##Spin speed", &spinSpeed, -90.0f, 90.0f, "%.0f deg/tick");
     ImGui::TextDisabled("Spinbot overrides pitch/yaw.");
-    ImGui::TextDisabled("Angles stay real while you hold fire.");
+    rice::endGroup();
+
+    misc.drawFakeLagGUI();
+
+    rice::beginGroup("Indicators", 1);
+    rice::toggle("Show direction", &showDirection);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draws your fake aim direction (white) and real view direction (grey) around your player.");
+    rice::endGroup();
+
+    rice::endColumns();
+
     if (!contentOnly)
         ImGui::End();
 }

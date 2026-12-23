@@ -1,0 +1,66 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "imgui/imgui.h"
+
+// The look of discord-rice / steam-rice: greyscale, tiled panes split by 1px lines, monospace,
+// a solid light bar for the selection. Drawing only, no feature logic in here.
+namespace rice
+{
+    constexpr ImU32 grey(int value, int alpha = 255) noexcept { return IM_COL32(value, value, value, alpha); }
+
+    constexpr ImU32 ink = grey(20);       // text on light bars
+    constexpr ImU32 fgStrong = grey(235); // headings
+    constexpr ImU32 fg = grey(214);       // text
+    constexpr ImU32 fgDim = grey(163);
+    constexpr ImU32 fgFaint = grey(128);
+    constexpr ImU32 bar = grey(214);      // selected row
+    constexpr ImU32 line = grey(255, 31); // between panes
+    constexpr ImU32 border = grey(255, 51);
+    constexpr ImU32 hover = grey(255, 15);
+    constexpr ImU32 red = IM_COL32(222, 127, 137, 255);
+    constexpr ImU32 green = IM_COL32(114, 187, 142, 255);
+    constexpr float corners = 3.0f;
+
+    void applyTheme() noexcept;
+
+    // Iosevka if it is installed, otherwise Consolas or Cascadia Mono. Returns nullptr if none could be loaded.
+    ImFont* addFonts(const std::filesystem::path& fontsDir, float size, const ImWchar* glyphRanges) noexcept;
+
+    // main window: title bar, sidebar with sections, content pane, status line.
+    // A page with a section name starts that section. Without a wallpaper a drawn forest is used.
+    struct Page {
+        const char* section;
+        const char* name;
+    };
+    void beginShell(const Page* pages, int pageCount, int& currentPage, ImTextureID wallpaper, const ImVec2& wallpaperSize) noexcept;
+    void endShell(const char* pageName, const char* version) noexcept;
+
+    // Two columns of titled group boxes, each as tall as its content.
+    void beginColumns() noexcept;
+    void beginGroup(const char* title, int column) noexcept;
+    void endGroup() noexcept;
+    void endColumns() noexcept;
+    [[nodiscard]] bool inGroup() noexcept;
+
+    // Rows inside a group: label on the left, control on the right.
+    bool toggle(const char* label, bool* value) noexcept; // a plain checkbox outside of groups, e.g. in popups
+    void label(const char* text) noexcept;                // only the label; add controls with beside()
+    void row(const char* text) noexcept;                  // label, then the next widget fills the right half
+    void beside(float width) noexcept;                    // the next widget goes on the same row, left of what is there
+    bool gear() noexcept;                                 // "..." button on the same row
+
+    // HUD pieces. They draw into the current window at `pos`; the size functions tell how big to make it.
+    ImVec2 statusBarSize(const std::vector<std::string>& segments) noexcept;
+    void drawStatusBar(ImDrawList* drawList, const ImVec2& pos, const std::vector<std::string>& segments, ImU32 accent, int alpha) noexcept;
+
+    struct KeyRow {
+        std::string name;
+        std::string key;
+    };
+    ImVec2 keybindsSize(const std::vector<KeyRow>& rows) noexcept;
+    void drawKeybinds(ImDrawList* drawList, const ImVec2& pos, const std::vector<KeyRow>& rows, ImU32 accent, int alpha) noexcept;
+}

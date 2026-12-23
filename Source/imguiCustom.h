@@ -28,4 +28,6 @@ namespace ImGui
     void progressBarFullWidth(float fraction, float height) noexcept;
     void textUnformattedCentered(const char* text) noexcept;
     void hotkey(const char* label, KeyBind& key, float samelineOffset = 0.0f, const ImVec2& size = { 100.0f, 0.0f }) noexcept;
+    void hotkeyBeside(const char* id, KeyBind& key) noexcept; // on the current rice row
+    void hotkeyRow(const char* label, KeyBind& key) noexcept;
 }
