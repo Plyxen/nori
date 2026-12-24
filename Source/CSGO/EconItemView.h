@@ -5,17 +5,31 @@
 #include <Platform/Macros/PlatformSpecific.h>
 #include <RetSpoof/FunctionInvoker.h>
 #include "Helpers/EconItemViewFunctions.h"
+#include "UtlVector.h"
 #include "VirtualMethod.h"
 
 namespace csgo
 {
 
-template <typename T> struct UtlVector;
+struct EconItemAttribute {
+    void* vmt;
+    std::uint16_t definitionIndex;
+    float value;
+    float initialValue;
+    int refundableCurrency;
+    bool setBonus;
+};
+static_assert(sizeof(EconItemAttribute) == WIN32_LINUX(24, 32));
 
 struct EconItemViewPOD {
     std::uintptr_t getAttributeList() const noexcept
     {
         return std::uintptr_t(this) + WIN32_LINUX(0x244, 0x2F8);
+    }
+
+    UtlVector<EconItemAttribute>& attributes() const noexcept
+    {
+        return *reinterpret_cast<UtlVector<EconItemAttribute>*>(getAttributeList() + sizeof(void*));
     }
 
     UtlVector<void*>& customMaterials() const noexcept

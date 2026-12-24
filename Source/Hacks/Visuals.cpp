@@ -264,7 +264,10 @@ void Visuals::updateFog(bool unhooking) noexcept
 
     const std::tuple wanted{ enabled, rgb, visualsConfig.fogDistance, visualsConfig.fogDensity };
     static std::remove_const_t<decltype(wanted)> applied{};
-    if (enabled == std::get<0>(applied) && (!enabled || wanted == applied))
+    static int calls = 0;
+    // the game resets these variables when sv_cheats goes off, so write them again from time to time
+    const bool refresh = enabled && ++calls % 32 == 0;
+    if (!refresh && enabled == std::get<0>(applied) && (!enabled || wanted == applied))
         return;
     applied = wanted;
 

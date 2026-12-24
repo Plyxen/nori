@@ -155,8 +155,8 @@ Config::Config(Features& features, const Memory& memory) noexcept : path{ buildC
     load(u8"default.json", false);
     logSettings();
 
-    // a config of that name from an older version is in the way
-    if (std::error_code ec; std::filesystem::exists(skinsPath, ec) && !std::filesystem::is_directory(skinsPath, ec))
+    // a config of that name from an older version is or was in the way
+    if (std::error_code ec; std::filesystem::is_directory(path / "Skin files", ec) || (std::filesystem::exists(skinsPath, ec) && !std::filesystem::is_directory(skinsPath, ec)))
         skinsPath = path / "Skin files";
 
     if (std::error_code ec; !configs.empty() && !std::filesystem::exists(skinsPath, ec)) {
@@ -679,7 +679,7 @@ void Config::save(size_t id) noexcept
 
     createConfigDir();
 
-    if (const auto before = readFile(path / configs[id]); !keepOldSkins(configs[id], before))
+    if (const auto before = readFile(path / configs[id]); !keepOldSkins(configs[id], before, true))
         j["Inventory Changer"] = before["Inventory Changer"]; // this would be the only copy
     writeFile(path / configs[id], j);
 
@@ -845,7 +845,8 @@ bool Config::removeSkins(const std::u8string& name) noexcept
 
 // Up to v0.9.24 the skins were part of a config. They get a file with the name of the config.
 // Returns false if they are in no file, then the config has to keep them.
-bool Config::keepOldSkins(const std::u8string& name, const json& config) const noexcept
+// useOtherName: if that file has other skins, use "name (old)" so that they can still be loaded from the menu.
+bool Config::keepOldSkins(const std::u8string& name, const json& config, bool useOtherName) const noexcept
 {
     if (!config.is_object())
         return true;
@@ -855,10 +856,19 @@ bool Config::keepOldSkins(const std::u8string& name, const json& config) const n
         return true;
 
     std::error_code ec;
-    if (std::filesystem::exists(skinsPath / name, ec))
-        return sameSkins(readFile(skinsPath / name), *old);
     std::filesystem::create_directories(skinsPath, ec);
-    return writeFile(skinsPath / name, *old);
+
+    auto file = skinsPath / name;
+    for (int i = 1; std::filesystem::exists(file, ec); ++i) {
+        if (sameSkins(readFile(file), *old))
+            return true;
+        if (!useOtherName || i == 100)
+            return false;
+        file = skinsPath / std::filesystem::path{ name }.stem();
+        file += i == 1 ? std::string{ " (old)" } : " (old " + std::to_string(i) + ')';
+        file += std::filesystem::path{ name }.extension();
+    }
+    return writeFile(file, *old);
 }
 
 void Config::useThemeColors() noexcept

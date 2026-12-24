@@ -478,6 +478,8 @@
     },
     "Fog": {
       "Enabled": true
-    }
+    },
+    "Fog distance": 6000,
+    "Fog density": 0.6
   }
 }
