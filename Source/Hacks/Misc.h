@@ -177,6 +177,7 @@ private:
     void watchSettings(int entityIndex, resolver::Player& player) noexcept;
     void watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept;
     void learnFromShot(int player, const resolver::Sides& fits, float fireTime) noexcept;
+    void countSigns(const shot_tracker::Shot& shot, const resolver::Sides& fits) noexcept;
     player_profiles::Profile* profileOf(int entityIndex) noexcept;
     void onVoteStart(const void* data, int size) noexcept;
     void onVotePass() noexcept;

@@ -35,6 +35,7 @@
 
 #include "EnginePrediction.h"
 #include "GrenadeMath.h"
+#include "PlayerProfilesFile.h"
 #include "ResolverLogic.h"
 #include "ShotTracker.h"
 #include "Features.h"
@@ -2005,6 +2006,16 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     if (const auto resolved = resolvedPlayer(shot.target)) {
         std::snprintf(buffer, sizeof(buffer), " | sides right %.0f%%, none %.0f%%, left %.0f%%, switches %.0f%%", resolved->probability[0] * 100.0f, resolved->probability[1] * 100.0f, resolved->probability[2] * 100.0f, resolved->switching * 100.0f);
         shot.details += buffer;
+        // what could be seen of them before this shot, to find out later what each sign is worth
+        const auto signs = resolved->signs();
+        const auto sideName = [](int side) { return side > 0 ? "left" : side < 0 ? "right" : "-"; };
+        std::snprintf(buffer, sizeof(buffer), " | signs: lower body %s, wall %s, view jump %+.0f, shot %d at them, %d results from before",
+            sideName(signs.lowerBody), sideName(signs.hidden), signs.viewJump, resolved->shotsFired() + 1, resolved->resultsFromBefore());
+        shot.details += buffer;
+        if (!shot.record) { // at an old position the body was where it was back then
+            shot.signs = signs;
+            shot.resolverSide = resolved->side;
+        }
         // the bullet has to get to them and their answer to us; their ping isn't known, so take it to be like ours
         float latency = 0.0f;
         if (netChannel) {
@@ -2024,8 +2035,11 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
 
     char buffer[256];
     const auto reason = shot_tracker::missReason(shot);
-    if (reason != shot_tracker::MissReason::AimNotOnTarget && reason != shot_tracker::MissReason::Blocked && resolvedPlayer(shot.target))
-        learnFromShot(shot.target, shot.resolverFits(0), shot.fireTime);
+    if (reason != shot_tracker::MissReason::AimNotOnTarget && reason != shot_tracker::MissReason::Blocked && resolvedPlayer(shot.target)) {
+        const auto fits = shot.resolverFits(0);
+        learnFromShot(shot.target, fits, shot.fireTime);
+        countSigns(shot, fits);
+    }
     if (const auto profile = profileOf(shot.target))
         ++profile->shots;
 
@@ -2087,7 +2101,9 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
             }
             details += shot->details;
             if (shot->target == victim && resolvedPlayer(victim)) {
-                learnFromShot(victim, shot->resolverFits(hitgroup), shot->fireTime);
+                const auto fits = shot->resolverFits(hitgroup);
+                learnFromShot(victim, fits, shot->fireTime);
+                countSigns(*shot, fits);
                 if (shot->hitUnexpectedPart(hitgroup == 1))
                     details += " | the body was turned differently";
             }
@@ -2155,50 +2171,11 @@ static void readProfiles() noexcept
         return;
     }
 
-    const auto number = [](const json& j, const char* key, auto& value) {
-        if (const auto it = j.find(key); it != j.end() && it->is_number())
-            value = it->template get<std::remove_reference_t<decltype(value)>>();
-    };
-    const auto text = [](const json& j, const char* key, std::string& value) {
-        if (const auto it = j.find(key); it != j.end() && it->is_string())
-            value = it->template get<std::string>();
-    };
     for (const auto& [key, j] : file.items()) {
         const auto id = std::strtoull(key.c_str(), nullptr, 10);
         if (!id || !j.is_object())
             continue;
-        player_profiles::Profile profile;
-        text(j, "Name", profile.name);
-        text(j, "Cheat", profile.cheat);
-        number(j, "Last seen", profile.lastSeen);
-        number(j, "Matches", profile.matches);
-        if (const auto it = j.find("Anti-aim"); it != j.end() && it->is_boolean())
-            profile.antiAim = it->get<bool>();
-        number(j, "Shots", profile.shots);
-        number(j, "Hits", profile.hits);
-        number(j, "Heads", profile.heads);
-        number(j, "Kills", profile.kills);
-        number(j, "Deaths", profile.deaths);
-        if (const auto setups = j.find("Setups"); setups != j.end() && setups->is_array()) {
-            for (const auto& s : *setups) {
-                if (!s.is_object())
-                    continue;
-                player_profiles::Setup setup;
-                number(s, "Pitch", setup.look.pitch);
-                number(s, "Jitter", setup.look.jitter);
-                number(s, "Held ticks", setup.look.held);
-                number(s, "Breaks lower body", setup.look.bodyBreak);
-                number(s, "Right", setup.habits.sides[0]);
-                number(s, "None", setup.habits.sides[1]);
-                number(s, "Left", setup.habits.sides[2]);
-                number(s, "Switches", setup.habits.switching);
-                number(s, "Results", setup.habits.results);
-                number(s, "Uses", setup.uses);
-                number(s, "Last seen", setup.lastSeen);
-                profile.setups.push_back(setup);
-            }
-        }
-        profilesFromFile[id] = player_profiles::checked(std::move(profile));
+        profilesFromFile[id] = player_profiles::fromJson(j);
     }
 }
 
@@ -2246,21 +2223,8 @@ static void writeProfiles(const player_profiles::Profiles& profiles) noexcept
 {
     const auto path = profilesPath();
     json file = json::object();
-    for (const auto& [id, profile] : profiles) {
-        json setups = json::array();
-        for (const auto& setup : profile.setups) {
-            setups.push_back({
-                { "Pitch", setup.look.pitch }, { "Jitter", setup.look.jitter }, { "Held ticks", setup.look.held }, { "Breaks lower body", setup.look.bodyBreak },
-                { "Right", setup.habits.sides[0] }, { "None", setup.habits.sides[1] }, { "Left", setup.habits.sides[2] }, { "Switches", setup.habits.switching },
-                { "Results", setup.habits.results }, { "Uses", setup.uses }, { "Last seen", setup.lastSeen }
-            });
-        }
-        file[std::to_string(id)] = {
-            { "Name", profile.name }, { "Cheat", profile.cheat }, { "Last seen", profile.lastSeen }, { "Matches", profile.matches },
-            { "Anti-aim", profile.antiAim }, { "Shots", profile.shots }, { "Hits", profile.hits }, { "Heads", profile.heads },
-            { "Kills", profile.kills }, { "Deaths", profile.deaths }, { "Setups", std::move(setups) }
-        };
-    }
+    for (const auto& [id, profile] : profiles)
+        file[std::to_string(id)] = player_profiles::toJson(profile);
 
     // first next to it, so a crash can't leave half a file
     auto temporary = path;
@@ -2329,6 +2293,15 @@ void Misc::logChangedSettings(int player) noexcept
     const auto& watcher = profileWatchers[player];
     logEvent((profile->name + " changed their anti-aim: " + player_profiles::describe(watcher.look) + ", "
         + player_profiles::nameOf(player_profiles::habitOf(watcher.habits(*profile)))).c_str(), "");
+}
+
+// Counts in their profile whether the signs we saw before the shot were right. Changes nothing about how we shoot.
+void Misc::countSigns(const shot_tracker::Shot& shot, const resolver::Sides& fits) noexcept
+{
+    if (!shot.signs)
+        return;
+    if (const auto profile = profileOf(shot.target); profile && player_profiles::count(profile->signs, *shot.signs, shot.resolverSide, fits))
+        profilesChanged = true;
 }
 
 void Misc::learnFromShot(int player, const resolver::Sides& fits, float fireTime) noexcept
