@@ -789,13 +789,15 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         cmd->viewangles -= aimPunch;
     }
 
-    // Somebody with anti-aim turns around for a moment to shoot, and we see it a bit late. Until it is over their body
-    // isn't where it looks. With a slow weapon they can't use that time either.
+    // Somebody with anti-aim turns around for a moment to shoot, and we see it a bit late. Until that is over on the
+    // screen their body isn't where it looks. With a slow weapon they can't use that time either.
     const auto turningBack = [&]() noexcept {
         if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f)
             return false;
-        const auto shot = lastShotOf(csgo::Entity::from(retSpoofGadgets->client, best.entity), now);
-        return shot.ago < 0.1f && shot.cycletime > 0.5f;
+        const auto resolved = misc.resolvedPlayer(best.index);
+        if (!resolved || !resolved->turningBack(backtrack.drawnTime()))
+            return false;
+        return lastShotOf(csgo::Entity::from(retSpoofGadgets->client, best.entity), now).cycletime > 0.5f;
     };
 
     // Would the head be a kill and big enough at this distance? If yes, wait a moment for it before shooting at the body.

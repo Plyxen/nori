@@ -34,6 +34,7 @@ struct Input {
     float speed = 0.0f;
     int hiddenSide = 0;      // side on which the head is harder to see for us, 0 if there is no difference
     float time = 0.0f;       // our clock, the same one as for the shots
+    float lastShotTime = 0.0f; // of the weapon in their hands, by the server's clock
     float maxDesync = 58.0f;
 };
 
@@ -119,7 +120,18 @@ struct Player {
             updates = 0;
             watched = { };
             shooting = false;
+            lastShotTime = input.lastShotTime;
+            shotUpdate = turnedBackAt = -1.0f;
             return;
+        }
+
+        // the update that brought a shot of theirs, and the first one after it
+        if (input.lastShotTime > lastShotTime) {
+            lastShotTime = input.lastShotTime;
+            shotUpdate = simulationTime;
+            turnedBackAt = -1.0f;
+        } else if (shotUpdate >= 0.0f && turnedBackAt < 0.0f) {
+            turnedBackAt = simulationTime;
         }
 
         // Somebody who sends every tick moves along with the server's clock. If they moved further than the clock since
@@ -255,6 +267,20 @@ struct Player {
         return std::remainder(shownEyeYaw + std::clamp(angleDelta(sent, shownEyeYaw), -maxDesync, maxDesync), 360.0f);
     }
 
+    // Somebody with anti-aim turns around for one update to shoot. The game blends what it draws from one update to
+    // the next, so from the update before the shot until the one after it is on the screen, the view, the pitch and
+    // with them the body are drawn somewhere in between, where the server never had them.
+    // drawnTime: the simulation time that is on the screen, that is the time of the frame minus the interpolation.
+    // A fixed time after the shot doesn't do: it is fewer ticks on a slower server, and our own clock is ahead of the
+    // screen by the ping.
+    [[nodiscard]] bool turningBack(float drawnTime) const noexcept
+    {
+        constexpr float longest = 0.25f; // they hold commands back for long, or the clocks don't fit
+        if (shotUpdate < 0.0f || drawnTime > shotUpdate + longest || drawnTime < shotUpdate - 1.0f)
+            return false;
+        return turnedBackAt < 0.0f || drawnTime < turnedBackAt;
+    }
+
     // The side we drew the body on for the last moments, nothing if we changed our mind in that time
     [[nodiscard]] std::optional<int> steadySide(float time) const noexcept
     {
@@ -285,6 +311,9 @@ private:
     float lookedAwayAt = -1.0f;
     float lookedAwayYaw = 0.0f;
     bool shooting = false; // in the last update
+    float lastShotTime = 0.0f;
+    float shotUpdate = -1.0f;   // simulation time of the update that brought their last shot
+    float turnedBackAt = -1.0f; // ... of the first update after it
     int toldSide = 0; // by the lower body
     float toldAt = -100.0f;
 
