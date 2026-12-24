@@ -281,6 +281,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     if (aimbotHasTarget)
         features->misc.autoStop(cmd, currentViewAngles.y, true);
 
+    features->misc.autoPeek(cmd, currentViewAngles.y);
     features->misc.updateShotDebug(cmd, aimAdjusted);
 
     if (!aimAdjusted)

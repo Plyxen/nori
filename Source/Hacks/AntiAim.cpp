@@ -59,6 +59,40 @@ static bool headExposed(const csgo::EngineTrace& engineTrace, const csgo::Entity
     return trace.fraction >= 0.97f || trace.entity == localPlayer.get().getPOD();
 }
 
+// Somebody who missed tries the other side next, and somebody who hit stays on this one. Either way it is better
+// to be on the other side for the next bullet.
+void AntiAim::watchShots(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept
+{
+    const auto player = localPlayer.get();
+    const auto body = player.getAbsOrigin() + csgo::Vector{ 0.0f, 0.0f, 45.0f };
+
+    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients() && i < static_cast<int>(seenWeapons.size()); ++i) {
+        const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
+        if (entity.getPOD() == nullptr || entity.getPOD() == player.getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, player)) {
+            seenWeapons[i] = { };
+            continue;
+        }
+
+        const auto weapon = csgo::Entity::from(retSpoofGadgets->client, entity.getActiveWeapon());
+        if (weapon.getPOD() == nullptr || !weapon.isGun()) {
+            seenWeapons[i] = { };
+            continue;
+        }
+
+        const SeenWeapon before = seenWeapons[i];
+        seenWeapons[i] = { weapon.getPOD(), weapon.lastShotTime() };
+        if (before.weapon != weapon.getPOD() || seenWeapons[i].lastShotTime <= before.lastShotTime)
+            continue;
+
+        // did the bullet come close?
+        const auto toBody = body - entity.getEyePosition();
+        const auto direction = csgo::Vector::fromAngle(entity.eyeAngles());
+        const float along = toBody.dotProduct(direction);
+        if (along > 0.0f && (toBody - direction * along).length() < 60.0f)
+            sideSwitched = !sideSwitched;
+    }
+}
+
 int AntiAim::chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw) noexcept
 {
     int side = 1;
@@ -80,7 +114,7 @@ int AntiAim::chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPO
         side = autoSide;
         break;
     }
-    return inverted ? -side : side;
+    return inverted != (switchWhenShotAt && sideSwitched) ? -side : side;
 }
 
 // The angles have to be the real ones on a tick where something may leave the player's hands
@@ -140,6 +174,9 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         lowerBodyJustMoved = false;
         return false;
     }
+
+    if (desync && switchWhenShotAt)
+        watchShots(clientInterfaces, engineInterfaces, memory);
 
     if (startOfPacket) // others only see the angles of the last command in a packet
         jitterToggle = !jitterToggle;
@@ -388,6 +425,9 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
         rice::toggle("Break lower body yaw", &breakLowerBodyYaw);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("While you stand still, turns the lower body to the other side, so the enemy's game shows you the wrong way round.");
+        rice::toggle("Switch side when shot at", &switchWhenShotAt);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Changes the side after every bullet that comes close to you.");
     }
     ImGui::hotkeyRow("Invert side", invertKey);
     rice::endGroup();

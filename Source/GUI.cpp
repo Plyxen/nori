@@ -314,7 +314,16 @@ void GUI::renderAimbotWindow(Config& config, bool contentOnly) noexcept
     config.aimbot[currentWeapon].minDamage = std::clamp(config.aimbot[currentWeapon].minDamage, 0, 250);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Also shoots when it would kill, if the enemy has less health than this.");
+    rice::row("Override");
+    ImGui::InputInt("##Damage override", &config.aimbot[currentWeapon].damageOverride);
+    config.aimbot[currentWeapon].damageOverride = std::clamp(config.aimbot[currentWeapon].damageOverride, 0, 250);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Used instead of the min damage while the key is held. 0 turns it off for this weapon.");
+    ImGui::hotkeyRow("Override key", config.damageOverrideKey);
     rice::toggle("Killshot", &config.aimbot[currentWeapon].killshot);
+    ImGui::hotkeyRow("Body aim key", config.bodyAimKey);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("While it is held, the aimbot leaves out the head and the neck.");
     rice::endGroup();
 
     rice::beginGroup("Accuracy", 1);

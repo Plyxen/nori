@@ -362,8 +362,15 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const auto viewPunch = cfg.silent ? aimPunch : csgo::Vector{ };
 
     auto& backtrack = config.getFeatures().backtrack;
-    const auto hitboxes = wantedHitboxes(cfg.bone);
-    const bool bestDamage = cfg.bone == 1;
+    const bool bodyOnly = config.bodyAimKey.isDown();
+    const bool overrideDamage = cfg.damageOverride > 0 && config.damageOverrideKey.isDown();
+    auto hitboxes = wantedHitboxes(cfg.bone);
+    if (bodyOnly) {
+        std::erase_if(hitboxes, [](Hitbox hitbox) { return hitbox == Hitbox::Head || hitbox == Hitbox::Neck; });
+        if (hitboxes.empty())
+            hitboxes = { Hitbox::UpperChest, Hitbox::Thorax, Hitbox::LowerChest, Hitbox::Belly, Hitbox::Pelvis };
+    }
+    const bool bestDamage = cfg.bone == 1 || bodyOnly;
     const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
     Target best;
 
@@ -377,7 +384,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             hitgroupDamage[i] = scaleDamage(100.0f, i, entity, activeWeapon, *weaponData);
 
         const float health = static_cast<float>(entity.health());
-        const float neededDamage = cfg.killshot ? health : (std::min)(static_cast<float>(cfg.minDamage), health);
+        const float neededDamage = cfg.killshot && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
         bool found = false;
 
         for (const auto hitbox : hitboxes) {

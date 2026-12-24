@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 #include <CSGO/Vector.h>
 #include "../InputUtil.h"
 #include "ServerBody.h"
@@ -47,6 +49,7 @@ public:
         configurator("Desync side", desyncSide).def(SIDE_LEFT);
         configurator("Desync amount", desyncAmount).def(100.0f);
         configurator("Break lower body yaw", breakLowerBodyYaw).def(false);
+        configurator("Switch side when shot at", switchWhenShotAt).def(false);
         configurator("Invert key", invertKey);
         configurator("Left key", leftKey);
         configurator("Right key", rightKey);
@@ -85,6 +88,7 @@ private:
     };
 
     [[nodiscard]] csgo::EntityPOD* findTarget(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, const csgo::Vector& viewAngles) const noexcept;
+    void watchShots(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept;
     [[nodiscard]] int chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw) noexcept;
 
     bool enabled = false;
@@ -102,6 +106,7 @@ private:
     int desyncSide = SIDE_LEFT;
     float desyncAmount = 100.0f;
     bool breakLowerBodyYaw = false;
+    bool switchWhenShotAt = false;
     KeyBind invertKey;
     KeyBind leftKey;
     KeyBind rightKey;
@@ -110,6 +115,13 @@ private:
     ServerBody serverBody;
     int manualYaw = MANUAL_NONE;
     bool inverted = false;
+
+    struct SeenWeapon {
+        const void* weapon = nullptr;
+        float lastShotTime = 0.0f;
+    };
+    std::array<SeenWeapon, 65> seenWeapons{ };
+    bool sideSwitched = false;
     int autoSide = 1;
     bool commandWasSent = true;
     bool lowerBodyJustMoved = false;

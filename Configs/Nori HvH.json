@@ -19,6 +19,7 @@
       "Hit chance": 50,
       "Multipoint": 60,
       "Min damage": 20,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -49,6 +50,7 @@
       "Hit chance": 60,
       "Multipoint": 60,
       "Min damage": 40,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -71,6 +73,7 @@
       "Hit chance": 60,
       "Multipoint": 60,
       "Min damage": 50,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -111,6 +114,7 @@
       "Hit chance": 65,
       "Multipoint": 60,
       "Min damage": 60,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -135,6 +139,7 @@
       "Hit chance": 65,
       "Multipoint": 60,
       "Min damage": 80,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -157,6 +162,7 @@
       "Hit chance": 55,
       "Multipoint": 60,
       "Min damage": 30,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -179,6 +185,7 @@
       "Hit chance": 55,
       "Multipoint": 60,
       "Min damage": 30,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -201,6 +208,7 @@
       "Hit chance": 50,
       "Multipoint": 60,
       "Min damage": 15,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -223,6 +231,7 @@
       "Hit chance": 40,
       "Multipoint": 60,
       "Min damage": 25,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -245,6 +254,7 @@
       "Hit chance": 45,
       "Multipoint": 60,
       "Min damage": 15,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -267,6 +277,7 @@
       "Hit chance": 50,
       "Multipoint": 60,
       "Min damage": 20,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     },
@@ -289,6 +300,7 @@
       "Hit chance": 70,
       "Multipoint": 60,
       "Min damage": 100,
+      "Damage override": 5,
       "Max aim inaccuracy": 1.0,
       "Max shot inaccuracy": 1.0
     }
@@ -306,7 +318,8 @@
     "At targets": true,
     "Desync": true,
     "Desync side": 0,
-    "Break lower body yaw": true
+    "Break lower body yaw": true,
+    "Switch side when shot at": true
   },
   "Misc": {
     "Bunny hop": true,
@@ -344,6 +357,7 @@
     },
     "Resolver": true,
     "Auto stop": true,
+    "Auto peek": true,
     "Knifebot": true,
     "Knifebot mode": 1,
     "Prepare revolver": true

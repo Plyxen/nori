@@ -218,6 +218,7 @@ static void from_json(const json& j, Config::Aimbot& a)
     read(j, "Max aim inaccuracy", a.maxAimInaccuracy);
     read(j, "Max shot inaccuracy", a.maxShotInaccuracy);
     read(j, "Min damage", a.minDamage);
+    read(j, "Damage override", a.damageOverride);
     read(j, "Killshot", a.killshot);
     read(j, "Hit chance", a.hitChance);
     read(j, "Multipoint", a.multipoint);
@@ -338,6 +339,8 @@ void Config::load(const OtherInterfaces& interfaces, const Memory& memory, const
     read(j, "Aimbot On key", aimbotOnKey);
     read(j, "Aimbot Key", aimbotKey);
     read(j, "Aimbot Key mode", aimbotKeyMode);
+    read(j, "Damage override key", damageOverrideKey);
+    read(j, "Body aim key", bodyAimKey);
 
     read(j, "Triggerbot", triggerbot);
     read(j, "Triggerbot Key", triggerbotHoldKey);
@@ -471,6 +474,7 @@ static void to_json(json& j, const Config::Aimbot& o, const Config::Aimbot& dumm
     WRITE("Max aim inaccuracy", maxAimInaccuracy);
     WRITE("Max shot inaccuracy", maxShotInaccuracy);
     WRITE("Min damage", minDamage);
+    WRITE("Damage override", damageOverride);
     WRITE("Killshot", killshot);
     WRITE("Hit chance", hitChance);
     WRITE("Multipoint", multipoint);
@@ -553,6 +557,8 @@ static json gameplaySettings(const Config& config) noexcept
     j["Aimbot On key"] = aimbotOnKey;
     to_json(j["Aimbot Key"], aimbotKey, {});
     j["Aimbot Key mode"] = aimbotKeyMode;
+    to_json(j["Damage override key"], config.damageOverrideKey, {});
+    to_json(j["Body aim key"], config.bodyAimKey, {});
 
     j["Triggerbot"] = triggerbot;
     to_json(j["Triggerbot Key"], triggerbotHoldKey, {});
@@ -659,6 +665,8 @@ void Config::resetAimbot() noexcept
     aimbotOnKey = false;
     aimbotKey = { };
     aimbotKeyMode = 0;
+    damageOverrideKey = { };
+    bodyAimKey = { };
 }
 
 void Config::resetTriggerbot() noexcept

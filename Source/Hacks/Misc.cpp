@@ -163,6 +163,8 @@ struct MiscConfig {
     char clanTag[16];
     KeyBind edgejumpkey;
     KeyBind slowwalkKey;
+    bool autoPeek{ false };
+    KeyBind autoPeekKey;
     ColorToggleThickness noscopeCrosshair;
     ColorToggleThickness recoilCrosshair;
 
@@ -315,6 +317,71 @@ void Misc::edgejump(csgo::UserCmd* cmd) noexcept
 
     if ((EnginePrediction::getFlags() & 1) && !localPlayer.get().isOnGround())
         cmd->buttons |= csgo::UserCmd::IN_JUMP;
+}
+
+namespace {
+    struct AutoPeek {
+        bool active = false;    // the key is held
+        bool returning = false; // a shot was fired, on the way back
+        csgo::Vector start{ };
+    } autoPeekState;
+}
+
+void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw) noexcept
+{
+    if (!miscConfig.autoPeek || !miscConfig.autoPeekKey.isSet() || !miscConfig.autoPeekKey.isDown() || !localPlayer || !localPlayer.get().isAlive()) {
+        autoPeekState = { };
+        return;
+    }
+
+    const auto player = localPlayer.get();
+    if (!autoPeekState.active) {
+        if (!player.isOnGround())
+            return;
+        autoPeekState = { true, false, player.getAbsOrigin() };
+    }
+
+    const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
+    const float now = memory.globalVars->serverTime();
+    const bool canFire = weapon.getPOD() != nullptr && weapon.isGun() && weapon.clip() && weapon.nextPrimaryAttack() <= now && player.nextAttack() <= now;
+    const bool wantsToMove = cmd->buttons & (csgo::UserCmd::IN_FORWARD | csgo::UserCmd::IN_BACK | csgo::UserCmd::IN_MOVELEFT | csgo::UserCmd::IN_MOVERIGHT);
+
+    if (autoPeekState.returning || !wantsToMove) {
+        const auto way = autoPeekState.start - player.getAbsOrigin();
+        const float distance = way.length2D();
+        if (distance >= 4.0f) {
+            // slow down for the last part, so it doesn't run past the place
+            const float speed = (std::min)(450.0f, distance * 12.0f);
+            const float angle = Helpers::deg2rad(viewYaw) - std::atan2(way.y, way.x);
+            cmd->forwardmove = std::cos(angle) * speed;
+            cmd->sidemove = std::sin(angle) * speed;
+            cmd->buttons &= ~(csgo::UserCmd::IN_JUMP | csgo::UserCmd::IN_SPEED);
+        } else if (autoPeekState.returning) {
+            // no use to walk out again before the weapon is ready
+            cmd->forwardmove = 0.0f;
+            cmd->sidemove = 0.0f;
+            autoPeekState.returning = !canFire;
+        }
+    }
+
+    if (!autoPeekState.returning && canFire && (cmd->buttons & csgo::UserCmd::IN_ATTACK))
+        autoPeekState.returning = true;
+}
+
+void Misc::drawAutoPeek(ImDrawList* drawList) noexcept
+{
+    if (!autoPeekState.active || !localPlayer || !localPlayer.get().isAlive() || !engineInterfaces.getEngine().isInGame())
+        return;
+
+    constexpr int pointCount = 24;
+    std::array<ImVec2, pointCount> points;
+    for (int i = 0; i < pointCount; ++i) {
+        const auto offset = csgo::Vector::fromAngle({ 0.0f, 360.0f * i / pointCount, 0.0f }) * 14.0f;
+        if (!Helpers::worldToScreen(autoPeekState.start + offset, points[i]))
+            return;
+    }
+    drawList->AddConvexPolyFilled(points.data(), pointCount, autoPeekState.returning ? IM_COL32(255, 255, 255, 110) : IM_COL32(255, 255, 255, 45));
+    drawList->AddPolyline(points.data(), pointCount, IM_COL32(255, 255, 255, 200), ImDrawFlags_Closed, 1.5f);
 }
 
 void Misc::slowwalk(csgo::UserCmd* cmd) noexcept
@@ -596,6 +663,15 @@ void Misc::watermark(const Config& config) noexcept
 
     if (miscConfig.slowwalk)
         rows.push_back({ "Slow Walk", miscConfig.slowwalkKey.isSet() ? miscConfig.slowwalkKey.toString() : "ON" });
+
+    if (miscConfig.autoPeek && miscConfig.autoPeekKey.isSet())
+        rows.push_back({ "Auto Peek", miscConfig.autoPeekKey.toString() });
+
+    if (config.damageOverrideKey.isSet() && std::any_of(config.aimbot.begin(), config.aimbot.end(), [](const auto& entry) { return entry.enabled && entry.damageOverride > 0; }))
+        rows.push_back({ "Damage override", config.damageOverrideKey.isDown() ? "ON" : config.damageOverrideKey.toString() });
+
+    if (config.bodyAimKey.isSet())
+        rows.push_back({ "Body aim", config.bodyAimKey.isDown() ? "ON" : config.bodyAimKey.toString() });
 
     if (rows.empty())
         return;
@@ -2442,6 +2518,10 @@ void Misc::drawMainGUI() noexcept
     ImGui::hotkeyBeside("Edge Jump Key", miscConfig.edgejumpkey);
     rice::toggle("Slowwalk", &miscConfig.slowwalk);
     ImGui::hotkeyBeside("Slowwalk Key", miscConfig.slowwalkKey);
+    rice::toggle("Auto peek", &miscConfig.autoPeek);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Hold the key where you are safe, then walk out. After you shoot, or when you let go of the movement keys, you run back to that place.\nYou stay there until the weapon can fire again.");
+    ImGui::hotkeyBeside("Auto peek key", miscConfig.autoPeekKey);
     rice::toggle("Fake crouch", &miscConfig.fakeCrouch);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Fake duck: while the key is held (or always when unbound) you bob between standing and crouching, but others only see you crouched. Works on the ground and replaces fake lag while active.");
@@ -2753,6 +2833,8 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Edge Jump Key", m.edgejumpkey);
     read(j, "Slowwalk", m.slowwalk);
     read(j, "Slowwalk key", m.slowwalkKey);
+    read(j, "Auto peek", m.autoPeek);
+    read(j, "Auto peek key", m.autoPeekKey);
     read<value_t::object>(j, "Noscope crosshair", m.noscopeCrosshair);
     read<value_t::object>(j, "Recoil crosshair", m.recoilCrosshair);
     read(j, "Auto pistol", m.autoPistol);
@@ -2912,6 +2994,8 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Edge Jump Key", edgejumpkey);
     WRITE("Slowwalk", slowwalk);
     WRITE("Slowwalk key", slowwalkKey);
+    WRITE("Auto peek", autoPeek);
+    WRITE("Auto peek key", autoPeekKey);
     WRITE("Noscope crosshair", noscopeCrosshair);
     WRITE("Recoil crosshair", recoilCrosshair);
     WRITE("Auto pistol", autoPistol);
