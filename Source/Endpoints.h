@@ -5,6 +5,7 @@
 #if IS_WIN32() || IS_WIN64()
 #include "imgui/imgui_impl_dx9.h"
 #include "imgui/imgui_impl_win32.h"
+#include "MinHook/MinHook.h"
 
 #include "Hooks/WindowProcedureHook.h"
 #include "Platform/Windows/UnloadModule.h"
@@ -619,7 +620,10 @@ DWORD WINAPI unload(LPVOID) noexcept
 {
     globalContext->windowProcedureHook->uninstall();
 
-    Sleep(100);
+    Sleep(200); // for the other threads to leave our code
+
+    if constexpr (std::is_same_v<HookType, MinHook>)
+        MH_Uninitialize();
 
     globalContext->getOtherInterfaces().getInputSystem().enableInput(true);
     globalContext->gameEventListener->remove();

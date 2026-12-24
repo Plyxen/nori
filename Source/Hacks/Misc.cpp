@@ -1809,6 +1809,7 @@ void Misc::forgetSlots() noexcept
     profilesHere = { };
     profileUserIds = { };
     profileWatchers = { };
+    cheat_revealer::players = { };
     shotTracker.clear();
 }
 
@@ -2244,6 +2245,9 @@ static void writeProfiles(const player_profiles::Profiles& profiles) noexcept
 
     // first next to it, so a crash can't leave half a file
     auto temporary = path;
+#if IS_WIN32()
+    temporary += '.' + std::to_string(GetCurrentProcessId()); // another copy of the game may save at the same time
+#endif
     temporary += ".tmp";
     std::ofstream out{ temporary };
     out << file.dump(1, ' ', false, json::error_handler_t::replace); // names can have broken characters
