@@ -16,7 +16,8 @@ constexpr bool jsonValueTypeMatchesType(json::value_t valueType) noexcept
     } else if constexpr (std::is_same_v<T, int> || std::is_enum_v<T>) {
         return valueType == json::value_t::number_integer || valueType == json::value_t::number_unsigned;
     } else if constexpr (std::is_same_v<T, float>) {
-        return valueType == json::value_t::number_float;
+        // a whole number too: 3 written by hand means 3.0
+        return valueType == json::value_t::number_float || valueType == json::value_t::number_integer || valueType == json::value_t::number_unsigned;
     } else {
         static_assert(!std::is_same_v<T, T>, "Unsupported type!");
     }

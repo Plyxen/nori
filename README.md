@@ -15,7 +15,7 @@ It is meant for legacy community servers without VAC. Loading it on a server wit
 ## Install
 
 1. Download [`NoriLoader.exe`](Loader/NoriLoader.exe) from the `Loader` folder.
-2. Start it. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases), downloads it as `Nori.dll` if it is new, waits for the game and loads it.
+2. Start it. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases), downloads it as `Nori.dll` if it is new, waits until the game has reached the main menu and loads it. It can be started before or after the game. `NoriLoader.exe --check` only shows what it sees.
 3. In the game, `INSERT` opens the menu.
 
 To load another version, unhook Nori in the menu or close the game first.
@@ -24,7 +24,7 @@ To load another version, unhook Nori in the menu or close the game first.
 
 Configs are saved in `Documents\Nori`. Make, load and save them on the **Configs** page of the menu. One named `default.json` is loaded at startup.
 
-Ready-made ones are in the [`Configs`](Configs) folder and attached to every release. Put them into `Documents\Nori` and load one in the menu:
+Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attached to the releases as `Nori_HvH.json`, `Nori_Rage.json` and `Nori_Legit.json`. Put them into `Documents\Nori` and load one in the menu:
 
 | Config | For | What it uses |
 |---|---|---|
@@ -37,6 +37,7 @@ Ready-made ones are in the [`Configs`](Configs) folder and attached to every rel
 1. Load `Nori HvH`.
 2. Set the keys, a config can't choose them for you:
    - **Main > Movement > Auto peek**: hold it where you are safe and walk out. After a shot you run back.
+   - **Main > Movement > Backtrack peek**: for corners where both of you wait, like palace against stairs on Mirage. Stand just behind the edge and hold the key. When the enemy has looked out and goes back, you step out up to 24 units, shoot at where they were up to 0.2 seconds ago and go back. It only takes shots that should kill, so nearly always the head. Stand far enough behind the edge that your arm doesn't stick out.
    - **Aimbot > Damage > Override**: a lower min damage while you hold the key.
    - The body aim key in the same group: no head and neck while you hold it.
 3. The config is tuned for the scout (SSG 08). It waits a moment for the head instead of shooting at the body, because a body shot leaves the enemy alive. If you want faster but weaker shots, set **Wait for kill** to 0.
@@ -51,13 +52,14 @@ Ready-made ones are in the [`Configs`](Configs) folder and attached to every rel
 - **Auto stop** brakes for a shot, and **Early stop** does so shortly before an enemy comes into view.
 
 **Resolver** (Aimbot > Accuracy)
-- Works out which side an enemy keeps their body on, from what the game shows and from every hit and miss. Also finds out who switches sides when shot at.
+- Works out which side an enemy keeps their body on, from what the game shows and from every hit and miss. Also finds out who switches sides when shot at. For somebody new it starts with what most players in your profiles do.
 - **Player profiles** (Interface > Windows) remember this for each player, with up to 8 anti-aim setups. If somebody changes their config, it goes on with what it knows about the new setup.
 
 **Anti-aim**
 - **Desync** turns the body away from where you seem to look. Shots, grenades and using things always keep the real angles.
 - **Break lower body yaw** hides the side from resolvers that look at the lower body.
 - **Switch side when shot at** changes the side after every bullet that comes close.
+- **At targets** turns you to the enemy closest to your crosshair and stays with them if another one is about as close.
 - Side **Auto** keeps the head behind cover if only one side is covered.
 
 **Interface > Windows**
@@ -82,15 +84,15 @@ Please send `shotlog.txt` from the folder of the DLL (or `Documents\nori_shotlog
 
 ## Build
 
-Open `Osiris.sln` with Visual Studio 2022 (Release, x86, toolset v143), or:
+Open `Osiris.sln` with Visual Studio 2022 (Release, x86). The project file names toolset v142: if that one isn't installed, let Visual Studio retarget the project to v143, or build from the command line, where the toolset is given:
 
 ```
-MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0919 -m
+MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0920 -m
 ```
 
 The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /out:NoriLoader.exe NoriLoader.cs`
 
-For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.19` and attach the DLL (`Nori_v0919.dll`) and the configs. The loader takes the newest release by itself.
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.20` and attach the DLL (`Nori_v0920.dll`) and the configs. The loader takes the newest release by itself.
 
 ## Credits
 

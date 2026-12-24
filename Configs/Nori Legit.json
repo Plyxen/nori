@@ -1,10 +1,12 @@
 {
+  "Version": 1,
   "Aimbot": [
     {
       "Enabled": true,
       "Silent": false,
       "Auto shot": false,
       "Visible only": true,
+      "Scoped only": true,
       "Ignore flash": false,
       "Ignore smoke": false,
       "Fov": 3.0,

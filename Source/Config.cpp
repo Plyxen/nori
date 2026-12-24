@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <iomanip>
 #include <iterator>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 
@@ -275,7 +276,8 @@ static void from_json(const json& j, Config::Style& s)
 
         for (int i = 0; i < ImGuiCol_COUNT; i++) {
             if (const char* name = ImGui::GetStyleColorName(i); colors.contains(name)) {
-                std::array<float, 4> temp;
+                // what is not read keeps its value
+                std::array<float, 4> temp{ style.Colors[i].x, style.Colors[i].y, style.Colors[i].z, style.Colors[i].w };
                 read(colors, name, temp);
                 style.Colors[i].x = temp[0];
                 style.Colors[i].y = temp[1];
@@ -285,6 +287,9 @@ static void from_json(const json& j, Config::Style& s)
         }
     }
 }
+
+// what a config is called while it is being written
+constexpr std::u8string_view unfinishedSave{ u8".saving" };
 
 // Settings equal to their default are not saved. These defaults were true in the files saved
 // before "Version" was added, so a missing value in such a file means true.
@@ -621,14 +626,44 @@ void Config::save(const OtherInterfaces& interfaces, const Memory& memory, size_
     removeEmptyObjects(j);
 
     createConfigDir();
-    if (std::ofstream out{ path / configs[id] }; out.good())
-        out << std::setw(2) << j;
+
+    // Text typed by the user may not be valid UTF-8. Writing it directly ended the game, after the file had been emptied.
+    const auto text = j.dump(2, ' ', false, json::error_handler_t::replace);
+
+    // Written beside the config and then moved over it: when the write fails, the old config is still there.
+    const auto target = path / configs[id];
+    auto beside = target;
+    beside += unfinishedSave;
+
+    bool written = false;
+    if (std::ofstream out{ beside }; out.good()) {
+        out << text;
+        out.flush();
+        written = out.good();
+    }
+
+    std::error_code ec;
+    if (written)
+        std::filesystem::rename(beside, target, ec);
+    if (!written || ec)
+        std::filesystem::remove(beside, ec);
+
     loadedConfig = configs[id];
+}
+
+// A name Windows can't use for a file, or one that leads out of the config folder
+[[nodiscard]] static bool usableName(std::u8string_view name) noexcept
+{
+    if (name.empty() || name.back() == u8' ' || name.back() == u8'.' || name.ends_with(unfinishedSave))
+        return false;
+
+    constexpr std::u8string_view notAllowed{ u8"<>:\"/\\|?*" };
+    return std::ranges::none_of(name, [notAllowed](char8_t c) { return c < 0x20 || notAllowed.find(c) != notAllowed.npos; });
 }
 
 void Config::add(const OtherInterfaces& interfaces, const Memory& memory, const char8_t* name) noexcept
 {
-    if (*name && std::ranges::find(configs, name) == configs.cend()) {
+    if (usableName(name) && std::ranges::find(configs, name) == configs.cend()) {
         configs.emplace_back(name);
         save(interfaces, memory, configs.size() - 1);
     }
@@ -643,7 +678,7 @@ void Config::remove(size_t id) noexcept
 
 bool Config::rename(size_t item, std::u8string_view newName) noexcept
 {
-    if (newName.empty())
+    if (!usableName(newName))
         return false;
 
     const auto from = path / configs[item];
@@ -705,6 +740,9 @@ void Config::listConfigs() noexcept
                    std::filesystem::directory_iterator{ },
                    std::back_inserter(configs),
                    [](const auto& entry) { return entry.path().filename().u8string(); });
+
+    // left behind if the game was closed in the middle of a save
+    std::erase_if(configs, [](const std::u8string& name) { return name.ends_with(unfinishedSave); });
 }
 
 void Config::createConfigDir() const noexcept

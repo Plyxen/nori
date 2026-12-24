@@ -29,12 +29,14 @@ static csgo::Vector yawDirection(float yaw) noexcept
     return csgo::Vector::fromAngle({ 0.0f, yaw, 0.0f });
 }
 
-// the enemy closest to the crosshair
-csgo::EntityPOD* AntiAim::findTarget(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, const csgo::Vector& viewAngles) const noexcept
+// the enemy closest to the crosshair. With two of them about as close, it stays with the same one, as every change
+// turns our whole body.
+csgo::EntityPOD* AntiAim::findTarget(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, const csgo::Vector& viewAngles) noexcept
 {
     const auto eyePosition = localPlayer.get().getEyePosition();
     float bestFov = std::numeric_limits<float>::max();
     csgo::EntityPOD* target = nullptr;
+    int index = 0;
 
     for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); ++i) {
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
@@ -42,11 +44,14 @@ csgo::EntityPOD* AntiAim::findTarget(const ClientInterfaces& clientInterfaces, c
             continue;
 
         const auto angle = Aimbot::calculateRelativeAngle(eyePosition, entity.getAbsOrigin(), { 0.0f, viewAngles.y, 0.0f });
-        if (const float fov = std::abs(angle.y); fov < bestFov) {
+        constexpr float stay = 5.0f; // degrees
+        if (const float fov = std::abs(angle.y) - (i == lastTarget ? stay : 0.0f); fov < bestFov) {
             bestFov = fov;
             target = entity.getPOD();
+            index = i;
         }
     }
+    lastTarget = index;
     return target;
 }
 

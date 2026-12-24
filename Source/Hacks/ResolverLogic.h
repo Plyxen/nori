@@ -205,6 +205,13 @@ struct Player {
         resultsBefore = habits.results;
     }
 
+    // Somebody we never met: start with what most of the others do
+    void expectLikeOthers(const Habits& others) noexcept
+    {
+        expect(others);
+        resultsBefore = 0; // that wasn't about them
+    }
+
     // They use other settings now: what we learned about the old ones doesn't count any more
     void startOver(const Habits& habits) noexcept
     {

@@ -30,29 +30,30 @@ bool Entity::setupBones(matrix3x4* out, int maxBones, int boneMask, float curren
 bool Entity::setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float currentTime, float feetYaw) const noexcept
 {
 #if IS_WIN32()
-    constexpr int feetDirection = 2, bodyYaw = 11;
+    constexpr int leanDirection = 2, bodyYaw = 11;
 
     auto& angles = const_cast<Vector&>(getAbsAngle());
     auto& poses = poseParameters();
     const float previousYaw = angles.y;
-    const auto previousPoses = std::pair{ poses[feetDirection], poses[bodyYaw] };
+    const auto previousPoses = std::pair{ poses[leanDirection], poses[bodyYaw] };
     const auto forgetBones = [this] {
         mostRecentBoneCounter() = 0;
         lastBoneSetupTime() = -(std::numeric_limits<float>::max)();
     };
 
-    // the upper body is turned back to the view, up to 58 of 60 degrees at the largest offset
-    const float limit = (std::max)(getMaxDesyncAngle(), 1.0f);
-    const float turnBack = std::clamp(std::remainder(eyeAngles().y - feetYaw, 360.0f) / limit, -1.0f, 1.0f);
+    // The upper body is turned back to the view, up to 60 degrees. Compared with the game's own values, also of moving players.
+    const float turnBack = std::clamp(std::remainder(eyeAngles().y - feetYaw, 360.0f), -60.0f, 60.0f);
     angles.y = feetYaw;
-    poses[feetDirection] = 0.5f + std::remainder(feetYaw, 360.0f) / 360.0f;
-    poses[bodyYaw] = 0.5f + 58.0f / 120.0f * turnBack;
+    // they lean the way they accelerate, whichever way the feet point
+    const float lean = poses[leanDirection] + std::remainder(feetYaw - previousYaw, 360.0f) / 360.0f;
+    poses[leanDirection] = lean - std::floor(lean);
+    poses[bodyYaw] = 0.5f + turnBack / 120.0f;
 
     forgetBones();
     const bool success = setupBones(out, maxBones, boneMask, currentTime);
 
     angles.y = previousYaw;
-    std::tie(poses[feetDirection], poses[bodyYaw]) = previousPoses;
+    std::tie(poses[leanDirection], poses[bodyYaw]) = previousPoses;
     forgetBones();
     return success;
 #else

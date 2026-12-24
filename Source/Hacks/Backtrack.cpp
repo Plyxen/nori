@@ -1,6 +1,7 @@
 #include "../RiceTheme.h"
 #include <algorithm>
 #include <array>
+#include <optional>
 
 #include "Aimbot.h"
 #include "Backtrack.h"
@@ -29,6 +30,7 @@ static auto timeToTicks(const Memory& memory, float time) noexcept
 
 Backtrack::Backtrack(const csgo::Cvar& cvar) : cvars{
         .updateRate = csgo::ConVar::from(retSpoofGadgets->client, cvar.findVar(csgo::cl_updaterate)),
+        .minUpdateRate = csgo::ConVar::from(retSpoofGadgets->client, cvar.findVar(csgo::sv_minupdaterate)),
         .maxUpdateRate = csgo::ConVar::from(retSpoofGadgets->client, cvar.findVar(csgo::sv_maxupdaterate)),
         .interp = csgo::ConVar::from(retSpoofGadgets->client, cvar.findVar(csgo::cl_interp)),
         .interpRatio = csgo::ConVar::from(retSpoofGadgets->client, cvar.findVar(csgo::cl_interp_ratio)),
@@ -46,6 +48,8 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
         if (!enabled || !localPlayer || !localPlayer.get().isAlive()) {
             for (auto& record : records)
                 record.clear();
+            for (auto& updates : notDrawnYet)
+                updates.clear();
             return;
         }
 
@@ -53,20 +57,32 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
             const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
             if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, localPlayer.get())) {
                 records[i].clear();
+                notDrawnYet[i].clear();
                 continue;
             }
 
-            if (!records[i].empty() && (records[i].front().simulationTime == entity.simulationTime()))
+            auto& updates = notDrawnYet[i];
+            if (updates.empty() ? records[i].empty() || records[i].front().simulationTime != entity.simulationTime() : updates.back().simulationTime != entity.simulationTime())
+                updates.push_back({ entity.origin(), entity.simulationTime() });
+
+            // The body moves on until it is drawn as it was in the update. Before that the head can be somewhere else.
+            const float drawnTime = memory.globalVars->currenttime - getLerp();
+            std::optional<Update> drawn;
+            while (!updates.empty() && (updates.front().simulationTime <= drawnTime || updates.size() > 32)) {
+                drawn = updates.front();
+                updates.pop_front();
+            }
+            if (!drawn)
                 continue;
 
             Record record{ };
-            record.origin = entity.origin();
-            record.simulationTime = entity.simulationTime();
+            record.origin = drawn->origin;
+            record.simulationTime = drawn->simulationTime;
 
             if (!entity.setupBones(record.matrix, 256, 0x7FF00, memory.globalVars->currenttime))
                 continue;
 
-            // The bones are drawn a moment behind, but the server puts the player where they were at simulationTime
+            // the frame is a little later than the update
             const auto behind = record.origin - entity.getAbsOrigin();
             for (auto& bone : record.matrix)
                 bone.move(behind);
@@ -85,7 +101,11 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
 float Backtrack::getLerp() noexcept
 {
     auto ratio = std::clamp(cvars.interpRatio.getFloat(), cvars.minInterpRatio.getFloat(), cvars.maxInterpRatio.getFloat());
-    return (std::max)(cvars.interp.getFloat(), (ratio / ((cvars.maxUpdateRate.getPOD() != nullptr) ? cvars.maxUpdateRate.getFloat() : cvars.updateRate.getFloat())));
+    // the server keeps the rate we ask for within its limits
+    float rate = cvars.updateRate.getFloat();
+    if (cvars.minUpdateRate.getPOD() != nullptr && cvars.maxUpdateRate.getPOD() != nullptr)
+        rate = (std::max)(cvars.minUpdateRate.getFloat(), (std::min)(rate, cvars.maxUpdateRate.getFloat()));
+    return (std::max)(cvars.interp.getFloat(), ratio / (std::max)(rate, 1.0f));
 }
 
 void Backtrack::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::UserCmd* cmd) noexcept

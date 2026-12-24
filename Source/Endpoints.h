@@ -5,6 +5,7 @@
 #if IS_WIN32() || IS_WIN64()
 #include "imgui/imgui_impl_dx9.h"
 #include "imgui/imgui_impl_win32.h"
+#include "MinHook/MinHook.h"
 
 #include "Hooks/WindowProcedureHook.h"
 #include "Platform/Windows/UnloadModule.h"
@@ -286,7 +287,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     else if (aimbotHasTarget)
         features->misc.autoStop(cmd, currentViewAngles.y, true);
 
-    features->misc.autoPeek(cmd, currentViewAngles.y);
+    features->misc.autoPeek(cmd, currentViewAngles.y, features->aimbot.backtrackSpot(), aimbotHasTarget);
     features->misc.updateShotDebug(cmd, aimAdjusted);
 
     if (!aimAdjusted)
@@ -619,7 +620,10 @@ DWORD WINAPI unload(LPVOID) noexcept
 {
     globalContext->windowProcedureHook->uninstall();
 
-    Sleep(100);
+    Sleep(200); // for the other threads to leave our code
+
+    if constexpr (std::is_same_v<HookType, MinHook>)
+        MH_Uninitialize();
 
     globalContext->getOtherInterfaces().getInputSystem().enableInput(true);
     globalContext->gameEventListener->remove();

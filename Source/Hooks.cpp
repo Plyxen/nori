@@ -150,10 +150,9 @@ void Hooks::uninstall(Misc& misc, Glow& glow, Visuals& visuals, inventory_change
     misc.saveProfiles(true);
 
 #if IS_WIN32()
-    if constexpr (std::is_same_v<HookType, MinHook>) {
+    // The main thread may still be in one of them and about to call the original, so unload() frees them later
+    if constexpr (std::is_same_v<HookType, MinHook>)
         MH_DisableHook(MH_ALL_HOOKS);
-        MH_Uninitialize();
-    }
 #endif
 
     engineHooks.forceUninstall();

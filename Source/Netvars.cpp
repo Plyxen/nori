@@ -80,7 +80,7 @@ void Netvars::restore() noexcept
     if (proxyHooks.viewModelSequence.addressOfOriginalProxy != nullptr)
         *proxyHooks.viewModelSequence.addressOfOriginalProxy = proxyHooks.viewModelSequence.originalProxy;
 
-    offsets.clear();
+    // the offsets stay: other threads may still read a netvar on their way out of a hook
 }
 
 std::uint32_t Netvars::get(std::uint32_t hash) noexcept

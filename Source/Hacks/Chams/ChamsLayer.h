@@ -39,6 +39,9 @@ struct ChamsLayer {
             }
         })
             .save([this] { return toString(material); });
+        // old configs hold a number, and one out of range would be looked up past the end of the materials
+        if (static_cast<std::size_t>(material) >= ChamsMaterials::numberOfMaterials)
+            material = ChamsMaterial::Normal;
         configurator("Color", color);
     }
 };
