@@ -34,7 +34,8 @@ struct Input {
     float speed = 0.0f;
     int hiddenSide = 0;      // side on which the head is harder to see for us, 0 if there is no difference
     float time = 0.0f;       // our clock, the same one as for the shots
-    float lastShotTime = 0.0f; // of the weapon in their hands, by the server's clock
+    float lastShotTime = 0.0f; // of the weapon in their hands, by the clock of their simulation time. 0 without a gun
+    float cycleTime = 0.0f;    // of that weapon: the time between two shots
     float maxDesync = 58.0f;
 };
 
@@ -125,11 +126,14 @@ struct Player {
             return;
         }
 
-        // the update that brought a shot of theirs, and the first one after it
-        if (input.lastShotTime > lastShotTime) {
-            lastShotTime = input.lastShotTime;
+        // The update that brought a shot of theirs, and the first one after it. The time belongs to the weapon in their
+        // hands: with another weapon it can go down, or up to a shot from before this update, which is none of now.
+        const bool shot = input.lastShotTime > lastShotTime && input.lastShotTime > simulationTime - elapsed - input.tickInterval * 1.5f;
+        lastShotTime = (std::max)(lastShotTime, input.lastShotTime);
+        if (shot) {
             shotUpdate = simulationTime;
             turnedBackAt = -1.0f;
+            slowShot = input.cycleTime > 0.5f;
         } else if (shotUpdate >= 0.0f && turnedBackAt < 0.0f) {
             turnedBackAt = simulationTime;
         }
@@ -274,22 +278,13 @@ struct Player {
     // has blended back already.
     // targetTime: the time the server will go back to, that is the tick count of our command minus the interpolation.
     // A fixed time after their shot is not enough: it is fewer ticks on a slower server, and our own clock is ahead
-    // of that time by the ping.
+    // of that time by the ping. Only after a shot of a slow weapon: with a fast one they shoot again while we wait.
     [[nodiscard]] bool turningBack(float targetTime) const noexcept
     {
         constexpr float longest = 0.25f; // they hold commands back for long, or the clocks don't fit
-        if (shotUpdate < 0.0f || targetTime > shotUpdate + longest || targetTime < shotUpdate - 1.0f)
+        if (shotUpdate < 0.0f || !slowShot || targetTime > shotUpdate + longest || targetTime < shotUpdate - 1.0f)
             return false;
         return turnedBackAt < 0.0f || targetTime < turnedBackAt - 0.001f;
-    }
-
-    // For the shot log: how long after their first update since their shot the server goes back to. Negative: it
-    // still has them as they shot, or as they were before. Nothing if we saw no shot of theirs.
-    [[nodiscard]] std::optional<float> afterTurnBack(float targetTime) const noexcept
-    {
-        if (shotUpdate < 0.0f)
-            return std::nullopt;
-        return turnedBackAt < 0.0f ? -1.0f : targetTime - turnedBackAt;
     }
 
     // The side we drew the body on for the last moments, nothing if we changed our mind in that time
@@ -325,6 +320,7 @@ private:
     float lastShotTime = 0.0f;
     float shotUpdate = -1.0f;   // simulation time of the update that brought their last shot
     float turnedBackAt = -1.0f; // ... of the first update after it
+    bool slowShot = false;      // that shot was from a weapon with a long time between two shots
     int toldSide = 0; // by the lower body
     float toldAt = -100.0f;
 
