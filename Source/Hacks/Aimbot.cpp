@@ -789,15 +789,24 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         cmd->viewangles -= aimPunch;
     }
 
-    // Somebody with anti-aim turns around for a moment to shoot, and we see it a bit late. Until it is over their body
-    // isn't where it looks. With a slow weapon they can't use that time either. We see them a few ticks late and they
-    // need a few packets to turn back, so this takes longer on 64 tick than on 128.
-    const float turnBackTime = 0.04f + 8.0f * memory.globalVars->intervalPerTick;
+    // Somebody who holds commands back stands on their newest update on our screen until the next one arrives, while the
+    // server would already move them towards that one. So we name exactly that update, then it has them as we see them,
+    // also as they shot. The server doesn't go back to an update that is too old: then the next one is due any moment.
+    const float newestUpdate = csgo::Entity::from(retSpoofGadgets->client, best.entity).simulationTime();
+    const float standingFor = best.pose.simulationTime < 0.0f && backtrack.packetsInTime() ? backtrack.drawnTime() - newestUpdate : -1.0f;
+    const bool standsOnUpdate = standingFor >= 0.0f;
+    const bool updateTooOld = standsOnUpdate && !backtrack.valid(engineInterfaces.getEngine(), memory, newestUpdate - almostTooOld);
+    const bool waitForNext = updateTooOld && standingFor < 0.3f && backtrack.valid(engineInterfaces.getEngine(), memory, backtrack.drawnTime());
+
+    // Somebody with anti-aim turns around for a moment to shoot. Until the server has them turned back at the time it
+    // goes back to for our bullet, their body isn't where it looks. With a slow weapon they can't use that time either.
+    // Two ticks more, because the pose we aim at is up to a frame older than that time and still has a part of the turn.
+    const float turnBackReserve = 2.0f * memory.globalVars->intervalPerTick;
     const auto turningBack = [&]() noexcept {
-        if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f)
+        if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f || standingFor >= memory.globalVars->intervalPerTick)
             return false;
-        const auto shot = lastShotOf(csgo::Entity::from(retSpoofGadgets->client, best.entity), now);
-        return shot.ago < turnBackTime && shot.cycletime > 0.5f;
+        const auto resolved = misc.resolvedPlayer(best.index);
+        return resolved && resolved->turningBack(backtrack.targetTime(memory) - turnBackReserve);
     };
 
     // Would the head be a kill and big enough at this distance? If yes, wait a moment for it before shooting at the body.
@@ -846,7 +855,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         }
         if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance)) {
             holdingBack = cfg.waitForKill > 0 && bestDamage && !bodyOnly && !overrideDamage && headMayShowUp();
-            if (!holdingBack && !turningBack())
+            if (!holdingBack && !turningBack() && !waitForNext)
                 cmd->buttons |= csgo::UserCmd::IN_ATTACK;
         }
     }
@@ -865,7 +874,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     if (best.pose.simulationTime >= 0.0f)
         cmd->tickCount = backtrack.commandTick(memory, best.pose.simulationTime);
     else if (cmd->buttons & csgo::UserCmd::IN_ATTACK)
-        cmd->tickCount = backtrack.drawnTick(memory);
+        cmd->tickCount = standsOnUpdate && !updateTooOld ? backtrack.commandTick(memory, newestUpdate) : backtrack.drawnTick(memory);
 
     Misc::AimInfo info;
     info.target = best.index;
