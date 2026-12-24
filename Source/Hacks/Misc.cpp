@@ -1349,6 +1349,7 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
             input.simulationTime = entity.simulationTime();
             input.tickInterval = memory.globalVars->intervalPerTick;
             input.eyeYaw = eyeYaw;
+            input.eyePitch = entity.eyeAngles().x;
             input.lowerBodyYaw = entity.lby();
             input.speed = entity.velocity().length2D();
             input.hiddenSide = player.active ? hiddenSide(engineInterfaces.engineTrace(), entity, eyeYaw) : 0;
@@ -1361,7 +1362,7 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
             }
         }
 
-        if (player.active)
+        if (!player.leaveAlone())
             animState->goalFeetYaw = std::remainder(eyeYaw + player.side * entity.getMaxDesyncAngle(), 360.0f);
     }
 #endif
@@ -1376,16 +1377,21 @@ float Misc::resolverOffset(int entityIndex) noexcept
     return entity.getPOD() != nullptr ? resolverPlayers[entityIndex].side * entity.getMaxDesyncAngle() : 0.0f;
 }
 
-void Misc::resolverOnMiss(int entityIndex) noexcept
+[[nodiscard]] static int sideOf(float resolverOffset) noexcept
 {
-    if (entityIndex >= 1 && entityIndex <= 64)
-        resolverPlayers[entityIndex].missed();
+    return resolverOffset > 0.0f ? 1 : resolverOffset < 0.0f ? -1 : 0;
 }
 
-void Misc::resolverOnHit(int entityIndex) noexcept
+void Misc::resolverOnMiss(int entityIndex, float offset) noexcept
 {
     if (entityIndex >= 1 && entityIndex <= 64)
-        resolverPlayers[entityIndex].hit();
+        resolverPlayers[entityIndex].missed(sideOf(offset));
+}
+
+void Misc::resolverOnHit(int entityIndex, float offset) noexcept
+{
+    if (entityIndex >= 1 && entityIndex <= 64)
+        resolverPlayers[entityIndex].hit(sideOf(offset));
 }
 
 void Misc::resetResolver() noexcept
@@ -1567,7 +1573,7 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
     case shot_tracker::MissReason::Resolver:
         if (miscConfig.resolver && shot.target >= 1 && shot.target <= 64 && resolverPlayers[shot.target].active) {
             std::snprintf(buffer, sizeof(buffer), "Missed %s -> resolver (offset %+.0f deg, %.1fu beside the aim point) - switching", name.c_str(), shot.resolverOffset, shot.missDistance);
-            resolverOnMiss(shot.target);
+            resolverOnMiss(shot.target, shot.resolverOffset);
         } else {
             std::snprintf(buffer, sizeof(buffer), "Missed %s -> they were somewhere else (%.1fu beside the aim point)", name.c_str(), shot.missDistance);
         }
@@ -1606,9 +1612,17 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
     // grenades, fire and knives do damage on their own while a shot is on its way
     const bool bullet = weapon != "hegrenade" && weapon != "inferno" && weapon != "molotov" && weapon != "flashbang" && weapon != "smokegrenade" && weapon != "decoy" && weapon.find("knife") == std::string_view::npos && weapon != "bayonet";
     if (bullet) {
-        if (const auto shot = shotTracker.hurt(memory.globalVars->realtime))
+        if (const auto shot = shotTracker.hurt(memory.globalVars->realtime)) {
             details += shot->details;
-        resolverOnHit(victim);
+            if (miscConfig.resolver && shot->target == victim) {
+                if (shot->hitUnexpectedPart(hitgroup == 1)) {
+                    details += " | the body was turned differently";
+                    resolverOnMiss(victim, shot->resolverOffset);
+                } else if (hitgroup == 1) { // the chest and stomach are nearly in the same place for every side
+                    resolverOnHit(victim, shot->resolverOffset);
+                }
+            }
+        }
     }
     logEvent(buffer, details);
 }

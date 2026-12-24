@@ -88,8 +88,8 @@ public:
     void fakeCrouch(csgo::UserCmd* cmd) noexcept;
     void runResolver(csgo::FrameStage stage) noexcept;
     float resolverOffset(int entityIndex) noexcept;
-    void resolverOnMiss(int entityIndex) noexcept;
-    void resolverOnHit(int entityIndex) noexcept;
+    void resolverOnMiss(int entityIndex, float offset) noexcept;
+    void resolverOnHit(int entityIndex, float offset) noexcept;
     void resetResolver() noexcept;
     void drawAccuracyGUI(Config& config, int weaponIndex) noexcept;
     void drawFakeLagGUI() noexcept;

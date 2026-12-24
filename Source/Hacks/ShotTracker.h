@@ -23,15 +23,24 @@ struct Shot {
     float aimError = 0.0f; // how far beside the aim point the crosshair was, in units
     float resolverOffset = 0.0f;
     std::string details;
-    std::vector<bullet_math::Capsule> body; // the target's hitboxes as we saw them
+    std::vector<bullet_math::Capsule> body; // the target's hitboxes as we saw them, the head is the first one
 
     float impactTime = -1.0f;
     float missDistance = 0.0f;   // how far the bullet's line passes from the aim point
     float impactDistance = 0.0f; // how far the bullet got
-    bool throughBody = false;    // the bullet's line passes through a hitbox
+    bool throughHead = false;    // the bullet's line passes through the head
+    bool throughBody = false;    // ... or another hitbox
     bool hit = false;
 
     [[nodiscard]] float aimDistance() const noexcept { return (aimPoint - eyePosition).length(); }
+
+    // The bullet hit a part of the player that wasn't in its way, as far as we could see.
+    [[nodiscard]] bool hitUnexpectedPart(bool head) const noexcept
+    {
+        if (body.empty() || (!throughHead && !throughBody))
+            return false;
+        return head ? !throughHead : !throughBody;
+    }
 };
 
 enum class MissReason {
@@ -55,7 +64,7 @@ enum class MissReason {
 [[nodiscard]] inline MissReason missReason(const Shot& shot) noexcept
 {
     constexpr float onPoint = 5.0f;    // about the radius of a head
-    const bool onTarget = shot.body.empty() ? shot.missDistance <= onPoint : shot.throughBody;
+    const bool onTarget = shot.body.empty() ? shot.missDistance <= onPoint : (shot.throughHead || shot.throughBody);
     constexpr float bodyWidth = 16.0f;
 
     if (shot.aimError > onPoint)
@@ -90,7 +99,10 @@ public:
         shot->impactTime = time;
 
         const auto direction = bullet_math::unit(position - shot->eyePosition);
-        shot->throughBody = shot->throughBody || std::any_of(shot->body.begin(), shot->body.end(), [&](const auto& capsule) { return bullet_math::rayHitsCapsule(shot->eyePosition, direction, capsule); });
+        for (std::size_t i = 0; i < shot->body.size(); ++i) {
+            if (bullet_math::rayHitsCapsule(shot->eyePosition, direction, shot->body[i]))
+                (i == 0 ? shot->throughHead : shot->throughBody) = true;
+        }
     }
 
     // returns the shot that did the damage

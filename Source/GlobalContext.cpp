@@ -58,6 +58,23 @@ int pollEvent(SDL_Event* event) noexcept;
 #endif
 
 #if IS_WIN32() || IS_WIN64()
+
+// the window of this process, another copy of the game may be running
+[[nodiscard]] static HWND findGameWindow() noexcept
+{
+    HWND window = nullptr;
+    while ((window = FindWindowExW(nullptr, window, L"Valve001", nullptr)) != nullptr) {
+        DWORD processId = 0;
+        GetWindowThreadProcessId(window, &processId);
+        if (processId == GetCurrentProcessId())
+            break;
+    }
+    return window;
+}
+
+#endif
+
+#if IS_WIN32() || IS_WIN64()
 GlobalContext::GlobalContext(HMODULE moduleHandle)
     : moduleHandle{ moduleHandle }
 #elif IS_LINUX()
@@ -184,7 +201,7 @@ bool GlobalContext::removeListenersIfUnhooking() noexcept
 void GlobalContext::enable()
 {
 #if IS_WIN32() || IS_WIN64()
-    windowProcedureHook.emplace(FindWindowW(L"Valve001", nullptr));
+    windowProcedureHook.emplace(findGameWindow());
 #elif IS_LINUX()
     SdlFunctions sdlFunctions{ DynamicLibrary{ "libSDL2-2.0.so.0" } };
     pollEvent = *reinterpret_cast<decltype(pollEvent)*>(sdlFunctions.pollEvent);

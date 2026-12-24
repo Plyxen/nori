@@ -22,6 +22,7 @@ struct Input {
     float simulationTime = 0.0f;
     float tickInterval = 1.0f / 64.0f;
     float eyeYaw = 0.0f;
+    float eyePitch = 0.0f;
     float lowerBodyYaw = 0.0f;
     float speed = 0.0f;
     int animatedSide = 0;    // side whose animation fits the one the server sent
@@ -38,6 +39,7 @@ struct Player {
     int tries = 0;              // how far through the three bodies the misses got us
     int side = 0;               // the answer: 1 left of the view, -1 right, 0 no offset
     bool active = false;
+    bool normalView = false;    // they look at something like a player without anti-aim does
 
     void update(const Input& input) noexcept
     {
@@ -79,35 +81,55 @@ struct Player {
         else if (input.hiddenSide)
             guess = input.hiddenSide;
 
-        side = sideAfterMisses(guess, tries);
+        // Slow computers and lost packets hold commands back as well. Somebody who doesn't stare at the floor or
+        // the sky most likely has no anti-aim, so the body offsets only come after a miss.
+        normalView = std::abs(input.eyePitch) < 60.0f && !provenSide;
+        side = sideAfterMisses(guess, tries, normalView);
     }
 
-    void missed() noexcept
+    // assumed: the side at the time of the shot
+    void missed(int assumed) noexcept
     {
-        if (!active) // they can't turn the body away, so something else was wrong
+        // They can't turn the body away, so something else was wrong. Or an earlier miss changed the side already.
+        if (!active || assumed != side)
             return;
         ++tries;
-        side = sideAfterMisses(guess, tries);
+        side = sideAfterMisses(guess, tries, normalView);
     }
 
-    void hit() noexcept
+    void hit(int assumed) noexcept
     {
+        if (!active)
+            return;
         // keep what worked, a later miss continues from there
+        side = assumed;
         if (side) {
             guess = side;
             tries = 0;
+            provenSide = true;
         }
         animationVotes = side * 8;
     }
 
-    [[nodiscard]] static constexpr int sideAfterMisses(int guess, int misses) noexcept
+    // The game's own animation is right for them, as far as we know.
+    [[nodiscard]] bool leaveAlone() const noexcept
     {
+        return !active || (normalView && side == 0);
+    }
+
+    [[nodiscard]] static constexpr int sideAfterMisses(int guess, int misses, bool noOffsetFirst) noexcept
+    {
+        if (noOffsetFirst)
+            misses += 2;
         switch (misses % 3) {
         case 1: return -guess;
         case 2: return 0;
         default: return guess;
         }
     }
+
+private:
+    bool provenSide = false;    // a shot at a turned body hit once, so they do have anti-aim
 };
 
 }

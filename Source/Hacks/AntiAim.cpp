@@ -128,7 +128,11 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         return false;
 
     const auto player = localPlayer.get();
-    const bool lowerBodyUpdate = serverBody.lowerBodyDue(memory.globalVars->serverTime(), player.velocity().length2D());
+    const float time = memory.globalVars->serverTime();
+    const float tickInterval = memory.globalVars->intervalPerTick;
+    const float speed = player.velocity().length2D();
+    serverBody.lowerBodySeen(player.lby(), player.simulationTime(), speed, tickInterval);
+    const bool lowerBodyUpdate = serverBody.lowerBodyDue(time, speed, tickInterval);
     const bool startOfPacket = commandWasSent;
     commandWasSent = sendPacket;
 
@@ -206,16 +210,25 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
 
         const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();
         const int heldBack = netChannel ? netChannel->chokedPackets : 0;
-        const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw;
+
+        // While the server's timer isn't where we think it is, only commands that are safe at any time are sent.
+        const float tolerance = 40.0f + std::abs(yawJitter);
+        const float awayFromBody = breakLowerBodyYaw ? 2.0f * limit : 0.0f;
+        const bool outOfStep = serverBody.outOfStep(time, fakeYaw - side * awayFromBody, tolerance) && serverBody.outOfStep(time, fakeYaw + (desyncSide == SIDE_JITTER ? side : -side) * awayFromBody, tolerance);
+        const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw && !outOfStep;
 
         // after the lower body was turned the other way, the body needs another command to come back
-        if (netChannel && heldBack < 4 && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved))
+        if (netChannel && heldBack < 6 && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved))
             sendPacket = false;
+
+        // If the lower body is where a safe command would put it, its timer stays hidden. Then it has to move once.
+        const bool lowerBodyFar = std::abs(ServerBody::wrap(serverBody.seenLowerBodyYaw - fakeYaw)) > tolerance;
+        const bool bodyTurned = ServerBody::wrap(serverBody.feetYaw - fakeYaw) * side >= amount * 0.7f;
 
         if (!sendPacket) {
             if (moveLowerBody)
                 commandYaw = fakeYaw - side * 2.0f * limit;
-            else if (lowerBodyUpdate) // don't let the lower body give the side away, but be far enough for it to move
+            else if ((lowerBodyUpdate || (outOfStep && lowerBodyFar)) && bodyTurned) // don't let the lower body give the side away, but be far enough for it to move
                 commandYaw = fakeYaw + side * (std::min)(amount - ServerBody::lowerBodyThreshold - 5.0f, 0.0f);
             else
                 commandYaw = fakeYaw + side * (amount + limit);
