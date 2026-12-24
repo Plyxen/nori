@@ -197,7 +197,6 @@ bool GlobalContext::removeListenersIfUnhooking() noexcept
         gameEventListener->remove();
         // these belong to the main thread as well
         features->misc.removeCheatsFromScoreboard();
-        features->misc.updateGameHud(true);
         features->misc.updateClanTag(true);
         // settings of the game get their old values back
         features->misc.disablePanoramablur();

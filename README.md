@@ -28,8 +28,6 @@ Skins are not part of a config. They have their own files in `Documents\Nori\Ski
 
 **Use theme colors for the visuals** (Configs > Style) gives ESP, chams, glow, tracers and the HUD of the loaded config the colors of the menu. Save the config to keep them.
 
-**Theme the game HUD** (Interface > Game HUD) gives health, ammo, money, score, radar, kill feed, scoreboard and the panels after a round or a death the same look. No game files are changed.
-
 **Clan tag** (Miscellaneous > Main) can scroll, type itself, decode, wave, blink or show your own frames, one per line.
 
 Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attached to the releases as `Nori_HvH.json`, `Nori_Rage.json` and `Nori_Legit.json`. Put them into `Documents\Nori` and load one in the menu:

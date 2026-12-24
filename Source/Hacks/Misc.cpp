@@ -30,7 +30,6 @@
 #include "SettingOverride.h"
 #include "CheatRevealer.h"
 #include "ClanTag.h"
-#include "HudTheme.h"
 #include "../Config.h"
 #include "../ConfigStructs.h"
 #include "../InputUtil.h"
@@ -130,7 +129,6 @@ struct MiscConfig {
     int clanTagAnimation{ 0 }; // clan_tag::Animation
     float clanTagSpeed{ 0.4f }; // seconds per step
     std::string clanTagFrames;
-    bool gameHudTheme{ false };
     bool fastDuck{ false };
     bool moonwalk{ false };
     bool edgejump{ false };
@@ -618,28 +616,6 @@ bool Misc::runHudScript([[maybe_unused]] const std::string& script) noexcept
 #else
     return false;
 #endif
-}
-
-// Gives the HUD of the game the look of the menu. New rows of the kill feed show up all the time, so it runs again and again.
-void Misc::updateGameHud(bool unhooking) noexcept
-{
-    if (unhook && !unhooking)
-        return; // already cleaned up, don't put it back
-
-    static bool applied = false;
-    static float nextUpdate = 0.0f;
-    const bool wanted = miscConfig.gameHudTheme && !unhooking;
-    if (!wanted && !applied)
-        return;
-
-    const auto time = memory.globalVars->realtime;
-    if (!unhooking && time < nextUpdate && nextUpdate - time < 1.0f)
-        return;
-    nextUpdate = time + 0.2f;
-
-    static const std::string script{ hudThemeScript };
-    if (runHudScript(script + (wanted ? "(true);" : "(false);")))
-        applied = wanted;
 }
 
 // Adds the names of the cheats to the rows of the game's own scoreboard. cheats is a JS object: player index -> cheat
@@ -3454,9 +3430,6 @@ void Misc::drawInterfaceGUI() noexcept
     rice::endGroup();
 
     rice::beginGroup("Game HUD", 1);
-    rice::toggle("Theme the game HUD", &miscConfig.gameHudTheme);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Health, ammo, money, score, radar, kill feed and the open chat of the game look like this menu.\nColors that mean something stay, for example red at low health.");
     rice::toggle("Preserve Killfeed", &miscConfig.preserveKillfeed.enabled);
     ImGui::PushID("Preserve Killfeed");
     if (rice::gear())
@@ -3609,7 +3582,6 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Clan tag speed", m.clanTagSpeed);
     m.clanTagSpeed = std::clamp(m.clanTagSpeed, 0.2f, 2.0f);
     read<value_t::string>(j, "Clan tag frames", m.clanTagFrames);
-    read(j, "Game HUD theme", m.gameHudTheme);
     read(j, "Fast duck", m.fastDuck);
     read(j, "Moonwalk", m.moonwalk);
     read(j, "Edge Jump", m.edgejump);
@@ -3781,7 +3753,6 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Clan tag animation", clanTagAnimation);
     WRITE("Clan tag speed", clanTagSpeed);
     WRITE("Clan tag frames", clanTagFrames);
-    WRITE("Game HUD theme", gameHudTheme);
     WRITE("Fast duck", fastDuck);
     WRITE("Moonwalk", moonwalk);
     WRITE("Edge Jump", edgejump);

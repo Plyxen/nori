@@ -257,7 +257,6 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     features->misc.autoPistol(cmd);
     features->misc.autoReload(cmd);
     features->misc.updateClanTag();
-    features->misc.updateGameHud();
     features->misc.fakeBan();
     features->misc.stealNames();
     features->misc.revealRanks(cmd);
