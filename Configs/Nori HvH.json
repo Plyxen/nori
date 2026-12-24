@@ -324,6 +324,7 @@
     "Switch side when shot at": true
   },
   "Misc": {
+    "Game HUD theme": true,
     "Bunny hop": true,
     "Auto strafe": true,
     "Auto strafe angle": 90.0,

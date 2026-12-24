@@ -198,6 +198,8 @@ bool GlobalContext::removeListenersIfUnhooking() noexcept
         gameEventListener->remove();
         // these belong to the main thread as well
         features->misc.removeCheatsFromScoreboard();
+        features->misc.updateGameHud(true);
+        features->misc.updateClanTag(true);
         features->misc.saveProfiles(true);
         listenersRemoved = true;
     }
