@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 #include <Platform/Macros/IsPlatform.h>
@@ -82,6 +83,10 @@ public:
     void enable();
     void renderFrame();
     void unhookIfRequested() noexcept;
+    bool removeListenersIfUnhooking() noexcept; // returns true if the cheat is about to be unloaded
+
+    std::atomic<bool> listenersRemoved{ false };
+    std::atomic<bool> uninstalled{ false };
 
     GlobalContextState state = GlobalContextState::NotInitialized;
 

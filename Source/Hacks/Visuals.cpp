@@ -613,10 +613,11 @@ void Visuals::updateEventListeners(bool forceRemove) noexcept
     static DefaultEventListener listener;
     static bool listenerRegistered = false;
 
-    if ((bulletTracers.enabled || needsShotEvents()) && !listenerRegistered) {
+    const bool wanted = (bulletTracers.enabled || needsShotEvents()) && !forceRemove;
+    if (wanted && !listenerRegistered) {
         engineInterfaces.getGameEventManager(memory.getEventDescriptor).addListener(&listener, csgo::bullet_impact);
         listenerRegistered = true;
-    } else if (((!bulletTracers.enabled && !needsShotEvents()) || forceRemove) && listenerRegistered) {
+    } else if (!wanted && listenerRegistered) {
         engineInterfaces.getGameEventManager(memory.getEventDescriptor).removeListener(&listener);
         listenerRegistered = false;
     }

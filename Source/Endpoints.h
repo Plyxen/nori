@@ -202,13 +202,16 @@ void swapWindow(SDL_Window* window) noexcept
 
 #endif
 
+// Whether the command being created goes out now or is held back. The engine decides first, e.g. it holds back all
+// but the last one of several commands in a slow frame; ClientModeHooks::createMove may hold back more.
+static bool sendPacketNow = true;
+
 static void __stdcall clientCreateMoveHandler(int sequenceNumber, float inputSampleTime, bool active, bool& sendPacket) noexcept
 {
     auto& clientHooks = globalContext->hooks->clientHooks;
+    sendPacketNow = sendPacket;
     clientHooks.getOriginalCreateMove()(clientHooks.getClientPOD(), sequenceNumber, inputSampleTime, active);
-
-    if (globalContext->features)
-        globalContext->features->misc.fakeLag(sendPacket);
+    sendPacket = sendPacketNow;
 }
 
 __declspec(naked) void __stdcall ClientHooks::createMoveProxy(int, float, bool) noexcept
@@ -263,9 +266,10 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
 
     EnginePrediction::run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, *globalContext->memory, cmd);
 
-    features->aimbot.run(features->misc, globalContext->getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getOtherInterfaces(), *globalContext->config, *globalContext->memory, cmd);
+    const bool aimbotHasTarget = features->aimbot.run(features->misc, globalContext->getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getOtherInterfaces(), *globalContext->config, *globalContext->memory, cmd);
     Triggerbot::run(globalContext->getEngineInterfaces().engineTrace(), globalContext->getOtherInterfaces(), *globalContext->memory, *globalContext->config, cmd);
-    features->backtrack.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), globalContext->getOtherInterfaces(), *globalContext->memory, cmd);
+    if (!aimbotHasTarget) // it chooses the moment to shoot at itself
+        features->backtrack.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), globalContext->getOtherInterfaces(), *globalContext->memory, cmd);
     features->misc.edgejump(cmd);
     features->misc.moonwalk(cmd);
     features->misc.fastPlant(cmd);
@@ -274,7 +278,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
 
     const bool aimAdjusted{ cmd->viewangles != currentViewAngles };
 
-    if (aimAdjusted)
+    if (aimbotHasTarget)
         features->misc.autoStop(cmd, currentViewAngles.y, true);
 
     features->misc.updateShotDebug(cmd, aimAdjusted);
@@ -306,8 +310,11 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     cmd->viewanglesBackup = cmd->viewangles;
     cmd->buttonsBackup = cmd->buttons;
 
-    if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade)) // faked angles would throw the grenade the wrong way
+    features->misc.fakeLag(sendPacketNow);
+    if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade, sendPacketNow)) // faked angles would throw the grenade the wrong way
         features->misc.fixMovement(cmd, currentViewAngles.y, true);
+
+    features->antiAim.commandCreated(*globalContext->memory, cmd);
 
     return false;
 }
@@ -378,8 +385,10 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
         features->misc.preserveKillfeed();
         features->misc.disablePanoramablur();
         features->visuals.colorWorld();
-        features->misc.updateEventListeners();
-        features->visuals.updateEventListeners();
+        if (!globalContext->removeListenersIfUnhooking()) {
+            features->misc.updateEventListeners();
+            features->visuals.updateEventListeners();
+        }
         if (localPlayer && features->visuals.thirdpersonActive() && features->visuals.thirdpersonAA() && features->antiAim.isEnabled())
             localPlayer.get().eyeAngles() = features->antiAim.getLastFakeAngles();
     }
@@ -393,6 +402,7 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
         features->visuals.removeVisualRecoil(stage);
         features->visuals.applyZoom(stage);
         features->misc.fixAnimationLOD(stage);
+        features->misc.runResolver(stage);
         features->backtrack.update(globalContext->getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getOtherInterfaces(), *globalContext->memory, stage);
     }
     features->inventoryChanger.run(*globalContext->memory, stage);

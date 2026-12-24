@@ -312,10 +312,20 @@ void GUI::renderAimbotWindow(Config& config, bool contentOnly) noexcept
     rice::row("Min damage");
     ImGui::InputInt("##Min damage", &config.aimbot[currentWeapon].minDamage);
     config.aimbot[currentWeapon].minDamage = std::clamp(config.aimbot[currentWeapon].minDamage, 0, 250);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Also shoots when it would kill, if the enemy has less health than this.");
     rice::toggle("Killshot", &config.aimbot[currentWeapon].killshot);
     rice::endGroup();
 
     rice::beginGroup("Accuracy", 1);
+    rice::row("Hit chance");
+    ImGui::SliderInt("##Hit chance", &config.aimbot[currentWeapon].hitChance, 0, 100, "%d%%");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Auto shot waits until this many of 100 bullets would hit for at least the min damage. 0 turns it off.");
+    rice::row("Multipoint");
+    ImGui::SliderInt("##Multipoint", &config.aimbot[currentWeapon].multipoint, 0, 95, "%d%%");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Also aims at points this far from the middle of a hitbox, for enemies who only show a part. 0 turns it off.");
     rice::row("Max aim inaccuracy");
     ImGui::SliderFloat("##Max aim inaccuracy", &config.aimbot[currentWeapon].maxAimInaccuracy, 0.0f, 1.0f, "%.5f", ImGuiSliderFlags_Logarithmic);
     rice::row("Max shot inaccuracy");

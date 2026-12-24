@@ -1,10 +1,10 @@
 #pragma once
 
-namespace csgo
-{
-    struct UserCmd;
-    struct Vector;
-}
+#include <CSGO/Vector.h>
+#include "../InputUtil.h"
+#include "ServerBody.h"
+
+namespace csgo { struct UserCmd; struct EntityPOD; }
 
 class ClientInterfaces;
 class EngineInterfaces;
@@ -15,7 +15,11 @@ class Misc;
 
 class AntiAim {
 public:
-    bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted) noexcept;
+    // sendPacket is false if the command is held back; the desync may hold back more of them
+    bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool& sendPacket) noexcept;
+    // call for every command, after its angles are final
+    void commandCreated(const Memory& memory, const csgo::UserCmd* cmd) noexcept;
+    void updateInput() noexcept;
 
     [[nodiscard]] bool isEnabled() const noexcept { return enabled; }
     [[nodiscard]] bool isSpinbot() const noexcept { return spinbot; }
@@ -36,6 +40,17 @@ public:
         configurator("Yaw offset", yawOffset).def(90.0f);
         configurator("Spinbot", spinbot).def(false);
         configurator("Spin speed", spinSpeed).def(35.0f);
+        configurator("At targets", atTargets).def(false);
+        configurator("Yaw jitter", yawJitter).def(0.0f);
+        configurator("Freestanding", freestanding).def(false);
+        configurator("Desync", desync).def(false);
+        configurator("Desync side", desyncSide).def(SIDE_LEFT);
+        configurator("Desync amount", desyncAmount).def(100.0f);
+        configurator("Break lower body yaw", breakLowerBodyYaw).def(false);
+        configurator("Invert key", invertKey);
+        configurator("Left key", leftKey);
+        configurator("Right key", rightKey);
+        configurator("Back key", backKey);
     }
 
 private:
@@ -55,6 +70,23 @@ private:
         YAW_STATIC
     };
 
+    enum DesyncSide : int {
+        SIDE_LEFT,
+        SIDE_RIGHT,
+        SIDE_JITTER,
+        SIDE_AUTO
+    };
+
+    enum ManualYaw : int {
+        MANUAL_NONE,
+        MANUAL_LEFT,
+        MANUAL_RIGHT,
+        MANUAL_BACK
+    };
+
+    [[nodiscard]] csgo::EntityPOD* findTarget(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, const csgo::Vector& viewAngles) const noexcept;
+    [[nodiscard]] int chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw) noexcept;
+
     bool enabled = false;
     bool showDirection = false;
     bool spinbot = false;
@@ -62,6 +94,25 @@ private:
     int yaw = YAW_BACKWARD;
     float yawOffset = 90.0f;
     float spinSpeed = 35.0f;
+
+    bool atTargets = false;
+    float yawJitter = 0.0f;
+    bool freestanding = false;
+    bool desync = false;
+    int desyncSide = SIDE_LEFT;
+    float desyncAmount = 100.0f;
+    bool breakLowerBodyYaw = false;
+    KeyBind invertKey;
+    KeyBind leftKey;
+    KeyBind rightKey;
+    KeyBind backKey;
+
+    ServerBody serverBody;
+    int manualYaw = MANUAL_NONE;
+    bool inverted = false;
+    int autoSide = 1;
+    bool commandWasSent = true;
+    bool lowerBodyJustMoved = false;
 
     float spinAngle = 0.0f;
     bool jitterToggle = false;

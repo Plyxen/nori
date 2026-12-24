@@ -18,7 +18,7 @@ public:
 
     [[nodiscard]] auto getOriginalAllocKeyValuesMemory() const
     {
-        return FunctionInvoker{ retSpoofGadgets->client, originalAllocKeyValuesMemory };
+        return originalAllocKeyValuesMemory; // called directly: client.dll is already gone when the game quits
     }
 
     static void* FASTCALL_CONV allocKeyValuesMemory(FASTCALL_THIS(csgo::KeyValuesSystemPOD* thisptr), int size) noexcept;

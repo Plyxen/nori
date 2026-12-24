@@ -58,6 +58,23 @@ int pollEvent(SDL_Event* event) noexcept;
 #endif
 
 #if IS_WIN32() || IS_WIN64()
+
+// the window of this process, another copy of the game may be running
+[[nodiscard]] static HWND findGameWindow() noexcept
+{
+    HWND window = nullptr;
+    while ((window = FindWindowExW(nullptr, window, L"Valve001", nullptr)) != nullptr) {
+        DWORD processId = 0;
+        GetWindowThreadProcessId(window, &processId);
+        if (processId == GetCurrentProcessId())
+            break;
+    }
+    return window;
+}
+
+#endif
+
+#if IS_WIN32() || IS_WIN64()
 GlobalContext::GlobalContext(HMODULE moduleHandle)
     : moduleHandle{ moduleHandle }
 #elif IS_LINUX()
@@ -129,6 +146,7 @@ void GlobalContext::renderFrame()
         features->antiAim.drawVisuals(ImGui::GetBackgroundDrawList(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getEngineInterfaces(), *memory);
 
         features->aimbot.updateInput(*config);
+        features->antiAim.updateInput();
         features->visuals.updateInput();
         StreamProofESP::updateInput(*config);
         features->misc.updateInput();
@@ -152,16 +170,38 @@ void GlobalContext::renderFrame()
 // Runs after the frame is finished, so nothing still uses the menu or the hooks when they go away
 void GlobalContext::unhookIfRequested() noexcept
 {
-    if (!features->misc.unhook)
+    if (!features->misc.unhook || uninstalled)
         return;
-    features->misc.unhook = false;
+
+    // The main thread takes the listeners off first (see removeListenersIfUnhooking), it stops doing so while a map loads
+    static int framesWaited = 0;
+    if (!listenersRemoved && ++framesWaited < 200)
+        return;
+
+    uninstalled = true;
     hooks->uninstall(features->misc, features->glow, features->visuals, features->inventoryChanger);
+}
+
+// The game fires events on the main thread, while the menu and the end of a frame may run on the render thread.
+// Listeners taken off there could be called or added again at the same time, and then be called after the unload.
+bool GlobalContext::removeListenersIfUnhooking() noexcept
+{
+    if (!features->misc.unhook)
+        return false;
+
+    if (!listenersRemoved) {
+        features->misc.updateEventListeners(true);
+        features->visuals.updateEventListeners(true);
+        gameEventListener->remove();
+        listenersRemoved = true;
+    }
+    return true;
 }
 
 void GlobalContext::enable()
 {
 #if IS_WIN32() || IS_WIN64()
-    windowProcedureHook.emplace(FindWindowW(L"Valve001", nullptr));
+    windowProcedureHook.emplace(findGameWindow());
 #elif IS_LINUX()
     SdlFunctions sdlFunctions{ DynamicLibrary{ "libSDL2-2.0.so.0" } };
     pollEvent = *reinterpret_cast<decltype(pollEvent)*>(sdlFunctions.pollEvent);

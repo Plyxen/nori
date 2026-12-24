@@ -1,8 +1,11 @@
 #pragma once
 
+#include <vector>
+
 #include <CSGO/Vector.h>
 
 #include "../JsonForward.h"
+#include "BulletMath.h"
 #include "../Memory.h"
 #include <InventoryChanger/InventoryChanger.h>
 #include <Platform/Macros/IsPlatform.h>
@@ -39,8 +42,11 @@ public:
         int target = 0;
         csgo::Vector point{ };
         float resolverOffset = 0.0f;
-        int bone = 0;
+        int hitbox = -1;
+        float damage = 0.0f;
+        float hitChance = -1.0f; // -1 if it was not calculated
         float fov = 0.0f;
+        std::vector<bullet_math::Capsule> body{ }; // the target's hitboxes
         int weaponIndex = 0; // the settings used, see weaponConfigNames
     };
 
@@ -80,10 +86,10 @@ public:
     void autoStop(csgo::UserCmd* cmd, float viewYaw, bool aiming = false) noexcept;
     void fakeLag(bool& sendPacket) noexcept;
     void fakeCrouch(csgo::UserCmd* cmd) noexcept;
+    void runResolver(csgo::FrameStage stage) noexcept;
     float resolverOffset(int entityIndex) noexcept;
-    void resolverOnMiss(int entityIndex) noexcept;
-    void resolverOnHit(int entityIndex) noexcept;
-    void resolverReset(int entityIndex) noexcept;
+    void resolverOnMiss(int entityIndex, float offset) noexcept;
+    void resolverOnHit(int entityIndex, float offset) noexcept;
     void resetResolver() noexcept;
     void drawAccuracyGUI(Config& config, int weaponIndex) noexcept;
     void drawFakeLagGUI() noexcept;
@@ -137,7 +143,7 @@ public:
     void fromJson(const json& j) noexcept;
     void resetConfig() noexcept;
 
-    bool unhook = false;
+    bool unhook = false; // stays set, everything ends with it
 
 private:
     void logMiss(const shot_tracker::Shot& shot) noexcept;

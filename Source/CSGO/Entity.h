@@ -131,6 +131,7 @@ struct Entity : GameClass<Entity, EntityPOD> {
     VIRTUAL_METHOD(WeaponInfo*, getWeaponData, WIN32_LINUX(461, 529), (), ())
     VIRTUAL_METHOD(int, getMuzzleAttachmentIndex1stPerson, WIN32_LINUX(468, 536), (EntityPOD* viewModel), (viewModel))
     VIRTUAL_METHOD(int, getMuzzleAttachmentIndex3rdPerson, WIN32_LINUX(469, 537), (), ())
+    VIRTUAL_METHOD(float, getSpread, WIN32_LINUX(453, 521), (), ())
     VIRTUAL_METHOD(float, getInaccuracy, WIN32_LINUX(483, 551), (), ())
 
 #if IS_WIN32()
@@ -186,7 +187,9 @@ struct Entity : GameClass<Entity, EntityPOD> {
     AnimState* getAnimstate() const noexcept
     {
 #if IS_WIN32()
-        return *reinterpret_cast<AnimState**>(getThis() + 0x3914);
+        // only trusted if it points back at the player, in case the offset ever changes
+        const auto animState = *reinterpret_cast<AnimState**>(getThis() + 0x9960);
+        return animState && animState->player == getPOD() ? animState : nullptr;
 #else
         return nullptr;
 #endif
@@ -262,6 +265,8 @@ struct Entity : GameClass<Entity, EntityPOD> {
     NETVAR2(clip, "CBaseCombatWeapon", "m_iClip1", int)
     NETVAR2(reserveAmmoCount, "CBaseCombatWeapon", "m_iPrimaryReserveAmmoCount", int)
     NETVAR2(nextPrimaryAttack, "CBaseCombatWeapon", "m_flNextPrimaryAttack", float)
+
+    NETVAR2(burstShotsRemaining, "CWeaponCSBaseGun", "m_iBurstShotsRemaining", int)
 
     NETVAR2(nextAttack, "CBaseCombatCharacter", "m_flNextAttack", float)
 
