@@ -126,9 +126,21 @@ static bool writeFile(const std::filesystem::path& target, const json& j) noexce
 {
     std::vector<std::u8string> names;
     std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator{ folder, ec }) {
-        if (std::error_code error; !entry.is_directory(error))
-            names.push_back(entry.path().filename().u8string());
+    // Not a range-based for loop, and no u8string(): both throw on an error, and that would end the game
+    for (std::filesystem::directory_iterator it{ folder, ec }; !ec && it != std::filesystem::directory_iterator{}; it.increment(ec)) {
+        if (std::error_code error; it->is_directory(error))
+            continue;
+#if IS_WIN32()
+        const auto name = it->path().filename().native();
+        std::u8string utf8(name.length() * 3, u8'\0');
+        const auto length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name.c_str(), static_cast<int>(name.length()), reinterpret_cast<char*>(utf8.data()), static_cast<int>(utf8.length()), nullptr, nullptr);
+        if (length <= 0)
+            continue;
+        utf8.resize(length);
+        names.push_back(std::move(utf8));
+#else
+        names.push_back(it->path().filename().u8string());
+#endif
     }
 
     // left behind if the game was closed in the middle of a save
@@ -179,13 +191,13 @@ static void from_json(Config& config, const json& j, Font& f)
 {
     read<value_t::string>(j, "Name", f.name);
 
-    if (!f.name.empty())
-        config.scheduleFontLoad(f.name);
-
-    if (const auto it = std::ranges::find(config.getSystemFonts(), f.name); it != config.getSystemFonts().end())
+    if (const auto it = std::ranges::find(config.getSystemFonts(), f.name); it != config.getSystemFonts().end()) {
         f.index = std::distance(config.getSystemFonts().begin(), it);
-    else
+    } else { // not on this computer
         f.index = 0;
+        f.name = "Default";
+    }
+    config.scheduleFontLoad(f.name);
 }
 
 static void from_json(const json& j, Snapline& s)
@@ -277,6 +289,7 @@ static void from_json(const json& j, Config::Aimbot& a)
     read(j, "Auto scope", a.autoScope);
     read(j, "Fov", a.fov);
     read(j, "Smooth", a.smooth);
+    a.smooth = (std::max)(a.smooth, 1.0f);
     read(j, "Bone", a.bone);
     read(j, "Max aim inaccuracy", a.maxAimInaccuracy);
     read(j, "Max shot inaccuracy", a.maxShotInaccuracy);
@@ -670,7 +683,7 @@ void Config::logSettings() noexcept
     Misc::writeToLog(loggedSettings);
 }
 
-void Config::save(size_t id) noexcept
+bool Config::save(size_t id) noexcept
 {
     json j = gameplaySettings(*this);
     j["Style"] = style;
@@ -681,9 +694,11 @@ void Config::save(size_t id) noexcept
 
     if (const auto before = readFile(path / configs[id]); !keepOldSkins(configs[id], before, true))
         j["Inventory Changer"] = before["Inventory Changer"]; // this would be the only copy
-    writeFile(path / configs[id], j);
+    if (!writeFile(path / configs[id], j))
+        return false;
 
     loadedConfig = configs[id];
+    return true;
 }
 
 // A name Windows can't use for a file, or one that leads out of the config folder
@@ -696,13 +711,13 @@ void Config::save(size_t id) noexcept
     return std::ranges::none_of(name, [notAllowed](char8_t c) { return c < 0x20 || notAllowed.find(c) != notAllowed.npos; });
 }
 
-void Config::add(const char8_t* name) noexcept
+bool Config::add(const char8_t* name) noexcept
 {
-    std::error_code ec; // the folder with the skins has a name as well
-    if (usableName(name) && std::ranges::find(configs, name) == configs.cend() && !std::filesystem::is_directory(path / name, ec)) {
-        configs.emplace_back(name);
-        save(configs.size() - 1);
-    }
+    std::error_code ec; // asks Windows, which takes "Default.json" and "default.json" for the same file
+    if (!usableName(name) || std::filesystem::exists(path / name, ec))
+        return false;
+    configs.emplace_back(name);
+    return save(configs.size() - 1);
 }
 
 void Config::remove(size_t id) noexcept

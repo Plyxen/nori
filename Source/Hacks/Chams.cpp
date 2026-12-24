@@ -90,10 +90,11 @@ void Chams::renderPlayer(Backtrack& backtrack, const csgo::Entity& player) noexc
         applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Enemies)].materials, health);
 
         const auto records = backtrack.getRecords(player.getNetworkable().index());
-        if (records && !records->empty() && backtrack.valid(engineInterfaces.getEngine(), memory, records->front().simulationTime)) {
+        const auto& backtrackChams = chamsMaterials[static_cast<std::size_t>(ChamsCategory::Backtrack)].materials;
+        if (std::ranges::any_of(backtrackChams, [](const ChamsLayer& layer) { return layer.enabled; }) && records && !records->empty() && backtrack.valid(engineInterfaces.getEngine(), memory, records->front().simulationTime)) {
             if (!appliedChams)
                 modelRenderHooks->getOriginalDrawModelExecute()(std::get<csgo::ModelRenderPOD*>(engineInterfaces.getPODs()), ctx, state, info, customBoneToWorld);
-            applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Backtrack)].materials, health, records->back().matrix);
+            applyChams(backtrackChams, health, records->back().matrix);
             interfaces.getStudioRender().forcedMaterialOverride(nullptr);
         }
     } else {

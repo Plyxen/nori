@@ -45,7 +45,8 @@ namespace csgo
 enum class GlobalContextState {
     NotInitialized,
     Initializing,
-    Initialized
+    Initialized,
+    Failed // the game has changed, see PatternNotFoundHandler
 };
 
 class GlobalContext {
@@ -96,5 +97,5 @@ public:
     std::optional<Helpers::RandomGenerator> randomGenerator;
     std::optional<const Memory> memory;
 
-    void initialize();
+    [[nodiscard]] bool initialize();
 };

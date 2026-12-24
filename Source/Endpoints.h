@@ -144,8 +144,7 @@ LRESULT __stdcall WindowProcedureHook::wndProc(HWND window, UINT msg, WPARAM wPa
         globalContext->state = GlobalContextState::Initializing;
         ImGui::CreateContext();
         ImGui_ImplWin32_Init(window);
-        globalContext->initialize();
-        globalContext->state = GlobalContextState::Initialized;
+        globalContext->state = globalContext->initialize() ? GlobalContextState::Initialized : GlobalContextState::Failed;
     }
 
     return CallWindowProcW(globalContext->windowProcedureHook->originalWndProc, window, msg, wParam, lParam);
@@ -305,7 +304,8 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     cmd->viewangles = previousViewAngles + viewAnglesDelta;
 
     cmd->viewangles.normalize();
-    features->misc.fixMovement(cmd, currentViewAngles.y, tossAdjusted);
+    const bool movementFixed = features->misc.fixMovement(cmd, currentViewAngles.y, tossAdjusted || aimAdjusted);
+    const float movementYaw = movementFixed ? cmd->viewangles.y : currentViewAngles.y; // what the movement keys refer to now
 
     cmd->viewangles.x = std::clamp(cmd->viewangles.x, -89.0f, 89.0f);
     cmd->viewangles.y = std::clamp(cmd->viewangles.y, -180.0f, 180.0f);
@@ -320,7 +320,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
 
     features->misc.fakeLag(cmd, sendPacketNow);
     if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade, features->misc.isCockingRevolver(), sendPacketNow)) // faked angles would throw the grenade the wrong way
-        features->misc.fixMovement(cmd, currentViewAngles.y, true);
+        features->misc.fixMovement(cmd, movementYaw, true);
 
     features->antiAim.commandCreated(*globalContext->memory, cmd);
 
@@ -332,10 +332,10 @@ void FASTCALL_CONV ClientModeHooks::doPostScreenEffects(FASTCALL_THIS(csgo::Clie
     auto& features = globalContext->features;
     if (globalContext->getEngineInterfaces().getEngine().isInGame()) {
         features->visuals.thirdperson();
-        features->visuals.inverseRagdollGravity();
-        features->visuals.reduceFlashEffect();
-        features->visuals.updateBrightness();
-        features->visuals.remove3dSky();
+        features->visuals.inverseRagdollGravity(features->misc.unhook);
+        features->visuals.reduceFlashEffect(features->misc.unhook);
+        features->visuals.updateBrightness(features->misc.unhook);
+        features->visuals.remove3dSky(features->misc.unhook);
         features->glow.render(globalContext->getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, *globalContext->memory);
     }
     globalContext->hooks->clientModeHooks.getOriginalDoPostScreenEffects()(thisptr, param);
@@ -390,7 +390,14 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
     if (stage == csgo::FrameStage::START)
         features->misc.updateGrenadeWarnings();
 
-    features->visuals.removeCrosshair(stage);
+    // Some changes only last while a frame is drawn. When unhooking begins there may be no end of the frame for us any
+    // more, so from then on they are only undone.
+    static bool onlyUndo = false;
+    if (stage == csgo::FrameStage::RENDER_START)
+        onlyUndo = features->misc.unhook;
+    const auto drawStage = onlyUndo && stage == csgo::FrameStage::RENDER_START ? csgo::FrameStage::RENDER_END : stage;
+
+    features->visuals.removeCrosshair(drawStage);
 
     if (stage == csgo::FrameStage::RENDER_START) {
         features->misc.preserveKillfeed();
@@ -405,15 +412,17 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
             localPlayer.get().eyeAngles() = features->antiAim.getLastFakeAngles();
     }
     if (globalContext->getEngineInterfaces().getEngine().isInGame()) {
-        features->visuals.skybox(stage);
-        features->visuals.removeBlur(stage);
-        features->misc.oppositeHandKnife(stage);
-        features->visuals.removeGrass(stage);
-        features->visuals.modifySmoke(stage);
-        features->visuals.disablePostProcessing(stage);
-        features->visuals.removeVisualRecoil(stage);
-        features->visuals.applyZoom(stage);
-        features->misc.fixAnimationLOD(stage);
+        features->visuals.skybox(drawStage);
+        features->visuals.removeBlur(drawStage);
+        features->misc.oppositeHandKnife(drawStage);
+        features->visuals.removeGrass(drawStage);
+        features->visuals.modifySmoke(drawStage);
+        features->visuals.disablePostProcessing(drawStage);
+        if (!onlyUndo) {
+            features->visuals.removeVisualRecoil(stage);
+            features->visuals.applyZoom(stage);
+            features->misc.fixAnimationLOD(stage);
+        }
         features->misc.runResolver(stage);
         features->backtrack.update(globalContext->getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getOtherInterfaces(), *globalContext->memory, stage);
     }
@@ -633,6 +642,9 @@ DWORD WINAPI unload(LPVOID) noexcept
     ImGui_ImplDX9_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+
+    if (loadedMutex)
+        CloseHandle(loadedMutex);
 
     const auto moduleHandle = globalContext->moduleHandle;
     _CRT_INIT(moduleHandle, DLL_PROCESS_DETACH, nullptr);

@@ -32,6 +32,11 @@
 #include <Interfaces/ClientInterfaces.h>
 #include <Interfaces/OtherInterfaces.h>
 
+bool Aimbot::freezePeriod(const Memory& memory) noexcept
+{
+    return *memory.gameRules && csgo::Entity::from(retSpoofGadgets->client, *memory.gameRules).freezePeriod();
+}
+
 csgo::Vector Aimbot::calculateRelativeAngle(const csgo::Vector& source, const csgo::Vector& destination, const csgo::Vector& viewAngles) noexcept
 {
     return ((destination - source).toAngle() - viewAngles).normalize();
@@ -744,7 +749,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
         // Not to be hit now, so try where the player was: the oldest moment the server still accepts, then the middle
         const auto records = backtrack.getRecords(i);
-        if (!records || records->size() <= 3)
+        if (!records || records->empty())
             continue;
         const auto engine = engineInterfaces.getEngine();
         bool found = false;
@@ -782,7 +787,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         angle.y = std::clamp(angle.y, -misc.maxAngleDelta(), misc.maxAngleDelta());
     }
 
-    angle /= cfg.smooth;
+    const float smooth = (std::max)(cfg.smooth, 1.0f);
+    const float angleLeft = std::hypot(angle.x, angle.y) * (1.0f - 1.0f / smooth);
+    const bool arrived = (best.point.position - eyePosition).length() * std::tan(Helpers::deg2rad((std::min)(angleLeft, 89.0f))) < 2.0f; // units beside the target
+    angle /= smooth;
     cmd->viewangles += angle;
     if (!cfg.silent) {
         engineInterfaces.getEngine().setViewAngles(cmd->viewangles);
@@ -840,7 +848,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         // nothing to do yet
     } else if (canFire && willScope) {
         cmd->buttons |= csgo::UserCmd::IN_ATTACK2;
-    } else if (canFire && cfg.autoShot && !clamped && inaccuracy <= cfg.maxShotInaccuracy) {
+    } else if (canFire && cfg.autoShot && !freezePeriod(memory) && !clamped && arrived && inaccuracy <= cfg.maxShotInaccuracy) {
         if (cfg.hitChance > 0) {
             // only hitgroups that take enough damage count
             const auto target = csgo::Entity::from(retSpoofGadgets->client, best.entity);

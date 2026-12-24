@@ -33,7 +33,9 @@ public:
 
         if (stage == csgo::FrameStage::RENDER_START && enabled && static_cast<std::size_t>(skybox) < skyboxList.size()) {
             loadSky(skyboxList[skybox]);
-        } else {
+            replaced = true;
+        } else if (replaced) {
+            replaced = false;
             static const auto sv_skyname = cvar.findVar(csgo::sv_skyname);
             loadSky(sv_skyname->string);
         }
@@ -50,9 +52,13 @@ public:
                     skybox = static_cast<int>(std::distance(skyboxList.begin(), it));
             })
             .save([this]() { return skyboxList[skybox]; });
+
+        if (static_cast<std::size_t>(skybox) >= skyboxList.size()) // the number may come from a config
+            skybox = 0;
     }
 
 private:
+    bool replaced = false;
     csgo::Cvar cvar;
     FunctionInvoker<csgo::R_LoadNamedSkys> loadSky;
 };

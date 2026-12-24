@@ -99,8 +99,7 @@ int GlobalContext::pollEventHook(SDL_Event* event)
     } else if (state == GlobalContextState::NotInitialized) {
         state = GlobalContextState::Initializing;
         ImGui::CreateContext();
-        initialize();
-        state = GlobalContextState::Initialized;
+        state = initialize() ? GlobalContextState::Initialized : GlobalContextState::Failed;
     }
     
     return result;
@@ -200,6 +199,13 @@ bool GlobalContext::removeListenersIfUnhooking() noexcept
         features->misc.removeCheatsFromScoreboard();
         features->misc.updateGameHud(true);
         features->misc.updateClanTag(true);
+        // settings of the game get their old values back
+        features->misc.disablePanoramablur();
+        features->misc.nadePredict();
+        features->visuals.inverseRagdollGravity(true);
+        features->visuals.updateBrightness(true);
+        features->visuals.remove3dSky(true);
+        features->visuals.reduceFlashEffect(true);
         features->misc.saveProfiles(true);
         listenersRemoved = true;
     }
@@ -217,7 +223,7 @@ void GlobalContext::enable()
 #endif
 }
 
-void GlobalContext::initialize()
+bool GlobalContext::initialize()
 {
     const DynamicLibrary clientDll{ csgo::CLIENT_DLL };
     clientInterfaces = createClientInterfacesPODs(InterfaceFinderWithLog{ InterfaceFinder{ clientDll, retSpoofGadgets->client } });
@@ -230,6 +236,9 @@ void GlobalContext::initialize()
     const PatternFinder enginePatternFinder{ engineDll.getCodeSection().raw(), patternNotFoundHandler };
 
     memory.emplace(ClientPatternFinder{ clientPatternFinder }, EnginePatternFinder{ enginePatternFinder }, std::get<csgo::ClientPOD*>(*clientInterfaces), *retSpoofGadgets);
+
+    if (PatternNotFoundHandler::anyMissing())
+        return false;
 
     hooks.emplace(
 #if IS_LINUX()
@@ -247,5 +256,8 @@ void GlobalContext::initialize()
     features->chams.setModelRenderHooks(&hooks->modelRenderHooks);
 
     gui->updateColors(*config);
+    if (PatternNotFoundHandler::anyMissing())
+        return false;
     hooks->install();
+    return true;
 }

@@ -146,9 +146,8 @@ void Hooks::uninstall(Misc& misc, Glow& glow, Visuals& visuals, inventory_change
 {
     misc.updateEventListeners(true);
     visuals.updateEventListeners(true);
-    misc.removeCheatsFromScoreboard();
-    misc.updateGameHud(true);
-    misc.updateClanTag(true);
+    // The HUD and the clan tag are not cleaned up here: this can be the render thread, and scripts belong to
+    // the main thread (see GlobalContext::removeListenersIfUnhooking).
     misc.saveProfiles(true);
 
 #if IS_WIN32()

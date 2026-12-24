@@ -289,8 +289,8 @@ void read(const json& j, const char* key, std::array<T, Size>& o) noexcept
     if (!j.contains(key))
         return;
 
-    if (const auto& val = j[key]; val.type() == value_t::array && val.size() == o.size()) {
-        for (std::size_t i = 0; i < val.size(); ++i) {
+    if (const auto& val = j[key]; val.type() == value_t::array) {
+        for (std::size_t i = 0; i < (std::min)(val.size(), o.size()); ++i) {
             if (!val[i].empty())
                 readValue(val[i], o[i]);
         }

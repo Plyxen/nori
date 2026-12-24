@@ -10,7 +10,7 @@ Gloves glovesFromJson(const json& j)
 {
     Gloves glove;
 
-    if (const auto wear = j.find("Wear"); wear != j.end() && wear->is_number_float())
+    if (const auto wear = j.find("Wear"); wear != j.end() && wear->is_number())
         glove.wear = wear->get<float>();
 
     if (const auto seed = j.find("Seed"); seed != j.end() && seed->is_number_integer())
@@ -113,7 +113,7 @@ std::array<Skin::Sticker, 5> skinStickersFromJson(const json& j)
 
         skinStickers[slot].stickerID = static_cast<csgo::StickerId>(stickerID);
 
-        if (sticker.contains("Wear") && sticker["Wear"].is_number_float())
+        if (sticker.contains("Wear") && sticker["Wear"].is_number())
             skinStickers[slot].wear = sticker["Wear"];
     }
 
@@ -130,7 +130,7 @@ Skin skinFromJson(const json& j)
     }
 
     if (j.contains("Wear")) {
-        if (const auto& wear = j["Wear"]; wear.is_number_float())
+        if (const auto& wear = j["Wear"]; wear.is_number())
             skin.wear = wear;
     }
 

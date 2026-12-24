@@ -35,8 +35,16 @@ private:
     BytePattern pattern;
 };
 
+static bool missing = false;
+
+bool PatternNotFoundHandler::anyMissing() noexcept
+{
+    return missing;
+}
+
 void PatternNotFoundHandler::operator()(BytePattern pattern) const
 {
+    missing = true;
     assert(false && "Pattern needs to be updated!");
     SimpleMessageBox{}.showWarning("Nori", StringBuilderStorage<300>{}.builder().put("Failed to find pattern:\n", PatternToString{ pattern }).cstring());
 }

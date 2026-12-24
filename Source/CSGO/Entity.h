@@ -327,6 +327,7 @@ struct Entity : GameClass<Entity, EntityPOD> {
     NETVAR2(throwStrength, "CBaseCSGrenade", "m_flThrowStrength", float)
 
     NETVAR2(mapHasBombTarget, "CCSGameRulesProxy", "m_bMapHasBombTarget", bool)
+    NETVAR2(freezePeriod, "CCSGameRulesProxy", "m_bFreezePeriod", bool)
 
     NETVAR2(fireXDelta, "CInferno", "m_fireXDelta", int[100])
     NETVAR2(fireYDelta, "CInferno", "m_fireYDelta", int[100])

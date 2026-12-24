@@ -11,7 +11,7 @@ constexpr const char* hudThemeScript = R"JS((function(on) { try {
     var mono = 'Noto Mono'; // the game can only use the fonts it brings along
 
     // names the game knows for clearing a style
-    var base = { fontFamily: 'font', fontSize: 'font', borderWidth: 'border', borderColor: 'border' };
+    var base = { fontFamily: 'font', fontSize: 'font', borderWidth: 'border', borderColor: 'border', marginTop: 'margin', marginLeft: 'margin', marginRight: 'margin', paddingTop: 'padding', x: 'position', y: 'position' };
     function clearStyle(p, key) { p.ClearPropertyFromCode(base[key] || key.replace(/[A-Z]/g, function(c) { return '-' + c.toLowerCase(); })); }
 
     // p: panel, look: name of the look, style: what to set. The name is kept on the panel.
@@ -22,6 +22,14 @@ constexpr const char* hudThemeScript = R"JS((function(on) { try {
         if (now === look) return;
         for (var key in style) { if (on) p.style[key] = style[key]; else clearStyle(p, key); }
         p.SetAttributeString('nori-look', look);
+    }
+    // like set(), but for a look that comes and goes with the state of the game
+    function when(p, condition, style) {
+        if (!p || !p.IsValid()) return;
+        var now = p.GetAttributeString('nori-when', ''), wanted = on && condition ? '1' : '';
+        if (now === wanted) return;
+        for (var key in style) { if (wanted) p.style[key] = style[key]; else clearStyle(p, key); }
+        p.SetAttributeString('nori-when', wanted);
     }
     function id(parent, name) { return parent ? parent.FindChildTraverse(name) : null; }
     function each(parent, name, f) { if (parent) parent.FindChildrenWithClassTraverse(name).forEach(f); }
@@ -62,9 +70,21 @@ constexpr const char* hudThemeScript = R"JS((function(on) { try {
         tile(id(weapon, 'WeaponPanelBottomBG'));
         clear(id(weapon, 'WeaponPanelBottomBG'));
         set(weapon, 'corner', { margin: '0px 10px 10px 0px' });
-        font(id(weapon, 'AmmoTextClip'), { fontSize: '36px' });
-        font(id(weapon, 'AmmoTextTotal'), { fontSize: '20px' });
-        font(id(weapon, 'KillCount'));
+        font(id(weapon, 'AmmoTextClip'), { fontSize: '34px', marginTop: '8px', width: '66px' });
+        font(id(weapon, 'AmmoTextTotal'), { fontSize: '18px', marginTop: '15px' });
+        font(id(weapon, 'KillCount'), { fontSize: '20px' });
+        // the game keeps room for five skulls and for the bullets even when it doesn't show them
+        each(weapon, 'Kills__Icon', function(p) { when(p, p.BHasClass('Kills__Icon--Hidden'), { visibility: 'collapse' }); });
+        when(id(weapon, 'AmmoAnim'), weapon.BHasClass('WeaponPanel--Simple'), { marginRight: '-88px' });
+        var counter = id(weapon, 'KillEaterContent'), alone = !counter || counter.BHasClass('Kills__KillEater--Hidden');
+        ['KillCountIcons', 'KillCountText'].forEach(function(n) { when(id(weapon, n), alone, { paddingTop: '14px' }); });
+        each(weapon, 'Kills', function(p) { set(p, 'space', { marginLeft: '12px' }); });
+        // nothing to show with a knife or a grenade
+        var weaponTile = id(weapon, 'nori-tile'), ammo = id(weapon, 'AmmoContent'), skulls = id(weapon, 'KillCountIcons'), number = id(weapon, 'KillCountText');
+        if (on && weaponTile) {
+            var kills = (skulls && !skulls.BHasClass('Kills__Count--Hidden') && skulls.Children().some(function(p) { return !p.BHasClass('Kills__Icon--Hidden'); })) || (number && !number.BHasClass('Kills__Count--Hidden'));
+            weaponTile.visible = !alone || kills || !(ammo && ammo.BHasClass('Ammo--Hidden')) || !weapon.BHasClass('WeaponPanel--Simple');
+        }
         each(weapon, 'Kills__KillEaterText', function(p) { font(p, { fontSize: '13px' }); });
     }
     each(id(root, 'HudWeaponSelection'), 'weapon-selection-item-name-text', function(p) { font(p, { fontSize: '15px' }); });
@@ -82,11 +102,15 @@ constexpr const char* hudThemeScript = R"JS((function(on) { try {
     // time, score and players alive
     var teams = id(root, 'HudTeamCounter');
     if (teams) {
+        set(id(teams, 'TeamCounter'), 'space', { marginTop: '6px' });
         box(id(teams, 'Timer'));
         font(id(teams, 'TimerText'), { fontSize: '20px' });
         each(teams, 'GameScore__BGL', function(p) { box(p); });
         each(teams, 'GameScore__BGR', function(p) { box(p); });
         ['ScoreCT', 'ScoreT'].forEach(function(n) { font(id(teams, n), { fontSize: '20px' }); });
+        // the bomb takes the place of the time, not of the score
+        set(id(teams, 'BombStatus'), 'bomb', { y: '0px', height: '27px' });
+        ['BombPlanted', 'BombPlantedLines', 'BombDefused'].forEach(function(n) { set(id(teams, n), 'bomb', { x: '0px', width: '34px', height: '27px', horizontalAlign: 'middle' }); });
         ['CT', 'T'].forEach(function(t) {
             set(id(teams, 'AliveBackground' + t), 'box', { backgroundImage: 'none', backgroundColor: bg, border: line, borderRadius: '3px' });
             font(id(teams, 'AliveCount' + t), { fontSize: '30px' });
@@ -124,9 +148,43 @@ constexpr const char* hudThemeScript = R"JS((function(on) { try {
     }
     font(id(id(root, 'HudAlerts'), 'AlertText'), { fontSize: '24px' });
 
+    // the scoreboard, only while it is open: it has many labels
+    var board = id(root, 'Scoreboard');
+    if (board && (!on || board.BHasClass('scoreboard-visible') || board.visible)) {
+        set(board, 'board', { backgroundColor: '#101010f2', border: line, borderRadius: '4px' });
+        each(board, 'sb-row__cell', function(p) { set(p, 'cell', { backgroundColor: none }); });
+        each(board, 'sb-row', function(row) {
+            var labels = row.FindChildrenWithClassTraverse('sb-row__cell');
+            labels.forEach(function(cell) { cell.Children().forEach(function(p) { if (p.paneltype === 'Label') font(p, { fontSize: '14px', marginTop: '0px' }); }); });
+            if (row.BHasClass('sb-row--localplayer')) set(row, 'mine', { backgroundColor: '#ffffff14' });
+        });
+        ['id-sb-meta__labels__mode-map', 'id-gametime__time'].forEach(function(n) { font(id(board, n), { fontSize: '16px', color: '#e6e6e6' }); });
+        ['id-sb-meta__musickit-name', 'id-sb-meta__labels__server-viewers', 'id-sb-mouse-instructions'].forEach(function(n) { font(id(board, n), { fontSize: '12px' }); });
+        each(board, 'sb-team__info__score', function(p) { p.Children().forEach(function(c) { if (c.paneltype === 'Label') font(c, { fontSize: '52px' }); }); });
+        ['sb-team__info__name', 'sb-team__info__number', 'sb-timeline__segment__round__tick__label', 'sb-timeline__phase-label'].forEach(function(n) { each(board, n, function(p) { font(p, { fontSize: '11px' }); }); });
+    }
+
     // end of the round
     var win = id(root, 'HudWinPanel');
-    each(win, 'TeamBG__MainBG', function(p) { set(p, 'box', { backgroundColor: bg }); });
-    each(win, 'WinPanelRow__Title', function(p) { set(p, 'box', { backgroundColor: bg }); });
-    each(win, 'WinPanelRow__Body', function(p) { set(p, 'box', { backgroundColor: bg }); });
+    each(win, 'TeamBG__MainBG', function(p) { box(p); });
+    ['TeamBG__hrTop', 'TeamBG__hrMid', 'TeamBG__hrBot'].forEach(function(n) { each(win, n, clear); });
+    ['TeamFG__Title', 'TeamFG__Surrender'].forEach(function(n) { each(win, n, function(p) { font(p, { fontSize: '24px' }); }); });
+    ['MVP__WinnerName', 'MVP__MusicKitText', 'MVP__MusicKitInfoText'].forEach(function(n) { each(win, n, function(p) { font(p, { fontSize: '16px' }); }); });
+    each(win, 'WinPanelRow__Title', function(p) { box(p, { fontFamily: mono, fontSize: '15px' }); });
+    each(win, 'WinPanelRow__Body', function(p) { box(p); });
+
+    // after dying, and while watching somebody
+    var freeze = id(root, 'HudFreezePanel');
+    each(freeze, 'FreezePanel__BG', clear);
+    each(freeze, 'FreezePanel__FillBG', function(p) { box(p); });
+    each(freeze, 'FreezePanel__MedalText', function(p) { box(p, { fontFamily: mono, fontSize: '15px' }); });
+    each(freeze, 'FreezePanel__Damage', function(p) { box(p, { fontFamily: mono, fontSize: '15px' }); });
+    each(freeze, 'FreezePanel__Name', function(p) { font(p, { fontSize: '24px' }); });
+    each(freeze, 'FreezePanel__Desc', function(p) { font(p, { fontSize: '16px' }); });
+    each(freeze, 'FreezePanel__Navigation', function(p) { font(p, { fontSize: '15px' }); });
+    var watched = id(root, 'HudSpecPlayer');
+    each(watched, 'HudSpecplayerBG', function(p) { box(p); });
+    ['HudSpecplayerBG__Border', 'HudSpecplayerBG__TopStrip', 'HudSpecplayer__ItemContainerBG'].forEach(function(n) { each(watched, n, clear); });
+    each(watched, 'HudSpecplayer__player-name', function(p) { font(p, { fontSize: '22px' }); });
+    ['HudSpecplayer__ItemName', 'HudSpecplayer__key-hints-text', 'HudSpecplayer__Stats_HeaderText', 'HudSpecplayer__Stats_NumberText', 'HudSpecplayer__Stats_DamageTaken'].forEach(function(n) { each(watched, n, function(p) { font(p, { fontSize: '14px' }); }); });
 } catch (e) { $.Msg('nori hud: ' + e + '\n'); } }))JS";

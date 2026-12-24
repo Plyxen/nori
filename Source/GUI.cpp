@@ -726,6 +726,9 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
 
     static std::u8string buffer;
     static std::u8string selected; // kept apart from the text box, so typing a name can't select another config
+    static const char* problem = "";
+    static std::u8string askedFor; // the config that is deleted with another click
+    static double askedUntil = 0.0;
 
     timeToNextConfigRefresh -= ImGui::GetIO().DeltaTime;
     if (timeToNextConfigRefresh <= 0.0f) {
@@ -762,8 +765,12 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
             config.openConfigDir();
 
         if (rice::button("Create config", 25.0f)) {
-            config.add(buffer.c_str());
-            selected = buffer;
+            if (config.add(buffer.c_str())) {
+                selected = buffer;
+                problem = "";
+            } else {
+                problem = "Could not create it. Is the name taken?";
+            }
         }
 
         if (rice::button("Reset config", 25.0f))
@@ -801,17 +808,23 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
                 updateColors(config);
             }
             if (rice::button("Save selected", 25.0f))
-                config.save(currentConfig);
-            if (rice::button("Delete selected", 25.0f)) {
-                config.remove(currentConfig);
-
-                if (static_cast<std::size_t>(currentConfig) < configItems.size())
-                    buffer = configItems[currentConfig];
-                else
+                problem = config.save(currentConfig) ? "" : "Could not save, is the file write-protected?";
+            const bool asked = askedFor == selected && ImGui::GetTime() < askedUntil;
+            if (rice::button(asked ? "Sure? Click again###delete" : "Delete selected###delete", 25.0f)) {
+                if (asked) {
+                    config.remove(currentConfig);
+                    currentConfig = -1;
                     buffer.clear();
-                selected = buffer;
+                    selected.clear();
+                    askedUntil = 0.0;
+                } else {
+                    askedFor = selected;
+                    askedUntil = ImGui::GetTime() + 3.0;
+                }
             }
         }
+        if (*problem)
+            ImGui::TextWrapped("%s", problem);
         rice::endGroup();
 
         rice::beginGroup("Skins", 1);

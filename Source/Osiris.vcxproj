@@ -305,6 +305,7 @@
     <ClInclude Include="Hacks\CheatRevealer.h" />
     <ClInclude Include="Hacks\ClanTag.h" />
     <ClInclude Include="Hacks\HudTheme.h" />
+    <ClInclude Include="Hacks\SettingOverride.h" />
     <ClInclude Include="Hacks\PlayerProfiles.h" />
     <ClInclude Include="Hacks\PlayerProfilesFile.h" />
     <ClInclude Include="Hacks\Chams\ChamsLayer.h" />

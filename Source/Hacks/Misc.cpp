@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -26,6 +27,7 @@
 #include <imgui/imgui_internal.h>
 #include <imgui/imgui_stdlib.h>
 
+#include "SettingOverride.h"
 #include "CheatRevealer.h"
 #include "ClanTag.h"
 #include "HudTheme.h"
@@ -463,6 +465,9 @@ void Misc::slowwalk(csgo::UserCmd* cmd) noexcept
 
 void Misc::updateClanTag(bool unhooking) noexcept
 {
+    if (unhook && !unhooking)
+        return;
+
     static std::string shown;
     static auto lastTime = 0.0f;
     const auto now = memory.globalVars->realtime;
@@ -597,21 +602,30 @@ void Misc::cheatRevealerList() noexcept
     ImGui::End();
 }
 
-void Misc::runHudScript([[maybe_unused]] const std::string& script) noexcept
+// Returns false if the game has no HUD at the moment.
+// Only for the main thread: the game crashes when two threads run scripts at the same time.
+bool Misc::runHudScript([[maybe_unused]] const std::string& script) noexcept
 {
 #if IS_WIN32()
     const auto deathNotice = std::uintptr_t(memory.findHudElement(memory.hud, "CCSGO_HudDeathNotice"));
     if (!deathNotice)
-        return;
+        return false;
     const auto panel = *reinterpret_cast<csgo::UIPanelPOD**>(*reinterpret_cast<std::uintptr_t*>(deathNotice - 20 + 88) + sizeof(std::uintptr_t));
-    if (panel)
-        csgo::UIEngine::from(retSpoofGadgets->client, interfaces.getPanoramaUIEngine().accessUIEngine()).runScript(panel, script.c_str(), "panorama/layout/hud/hud.xml", 8, 10);
+    if (!panel)
+        return false;
+    csgo::UIEngine::from(retSpoofGadgets->client, interfaces.getPanoramaUIEngine().accessUIEngine()).runScript(panel, script.c_str(), "panorama/layout/hud/hud.xml", 8, 10);
+    return true;
+#else
+    return false;
 #endif
 }
 
 // Gives the HUD of the game the look of the menu. New rows of the kill feed show up all the time, so it runs again and again.
 void Misc::updateGameHud(bool unhooking) noexcept
 {
+    if (unhook && !unhooking)
+        return; // already cleaned up, don't put it back
+
     static bool applied = false;
     static float nextUpdate = 0.0f;
     const bool wanted = miscConfig.gameHudTheme && !unhooking;
@@ -619,13 +633,13 @@ void Misc::updateGameHud(bool unhooking) noexcept
         return;
 
     const auto time = memory.globalVars->realtime;
-    if (wanted && applied && time < nextUpdate && nextUpdate - time < 1.0f)
+    if (!unhooking && time < nextUpdate && nextUpdate - time < 1.0f)
         return;
     nextUpdate = time + 0.2f;
-    applied = wanted;
 
     static const std::string script{ hudThemeScript };
-    runHudScript(script + (wanted ? "(true);" : "(false);"));
+    if (runHudScript(script + (wanted ? "(true);" : "(false);")))
+        applied = wanted;
 }
 
 // Adds the names of the cheats to the rows of the game's own scoreboard. cheats is a JS object: player index -> cheat
@@ -659,6 +673,9 @@ static std::atomic<bool> scoreboardOpen = false;
 
 void Misc::cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept
 {
+    if (unhook)
+        return;
+
     scoreboardOpen = (cmd->buttons & csgo::UserCmd::IN_SCORE) != 0;
     static float nextUpdate = 0.0f;
     const auto time = memory.globalVars->realtime;
@@ -1085,8 +1102,9 @@ void Misc::stealNames() noexcept
 
 void Misc::disablePanoramablur() noexcept
 {
-    static auto blur = interfaces.getCvar().findVar(csgo::panorama_disable_blur);
-    csgo::ConVar::from(retSpoofGadgets->client, blur).setValue(miscConfig.disablePanoramablur);
+    static const auto blur = interfaces.getCvar().findVar(csgo::panorama_disable_blur);
+    static SettingOverride<int> setting;
+    setting.update(csgo::ConVar::from(retSpoofGadgets->client, blur), miscConfig.disablePanoramablur && !unhook, 1);
 }
 
 void Misc::quickReload(csgo::UserCmd* cmd) noexcept
@@ -1182,8 +1200,9 @@ void Misc::nadePredict() noexcept
 {
     static auto nadeVar{ interfaces.getCvar().findVar(csgo::cl_grenadepreview) };
 
+    static SettingOverride<int> setting;
     nadeVar->onChangeCallbacks.size = 0;
-    csgo::ConVar::from(retSpoofGadgets->client, nadeVar).setValue(miscConfig.nadePredict);
+    setting.update(csgo::ConVar::from(retSpoofGadgets->client, nadeVar), miscConfig.nadePredict && !unhook, 1);
 }
 
 bool Misc::isThrowingGrenade() noexcept
@@ -1327,6 +1346,13 @@ void Misc::fixTabletSignal() noexcept
     }
 }
 
+// Text of the config that becomes part of a console command. With these characters it could start another command.
+[[nodiscard]] static std::string consoleSafe(std::string text) noexcept
+{
+    std::erase_if(text, [](char c) { return c == '"' || c == ';' || (c >= 0 && c < ' '); });
+    return text;
+}
+
 void Misc::killMessage(const csgo::GameEvent& event) noexcept
 {
     if (!miscConfig.killMessage)
@@ -1339,14 +1365,15 @@ void Misc::killMessage(const csgo::GameEvent& event) noexcept
         return;
 
     std::string cmd = "say \"";
-    cmd += miscConfig.killMessageString;
+    cmd += consoleSafe(miscConfig.killMessageString);
     cmd += '"';
     engineInterfaces.getEngine().clientCmdUnrestricted(cmd.c_str());
 }
 
-void Misc::fixMovement(csgo::UserCmd* cmd, float yaw, bool force) noexcept
+bool Misc::fixMovement(csgo::UserCmd* cmd, float yaw, bool force) noexcept
 {
-    if (miscConfig.fixMovement || force) {
+    const bool fix = miscConfig.fixMovement || force;
+    if (fix) {
         float oldYaw = yaw + (yaw < 0.0f ? 360.0f : 0.0f);
         float newYaw = cmd->viewangles.y + (cmd->viewangles.y < 0.0f ? 360.0f : 0.0f);
         float yawDelta = newYaw < oldYaw ? fabsf(newYaw - oldYaw) : 360.0f - fabsf(newYaw - oldYaw);
@@ -1357,6 +1384,7 @@ void Misc::fixMovement(csgo::UserCmd* cmd, float yaw, bool force) noexcept
         cmd->forwardmove = std::cos(Helpers::deg2rad(yawDelta)) * forwardmove + std::cos(Helpers::deg2rad(yawDelta + 90.0f)) * sidemove;
         cmd->sidemove = std::sin(Helpers::deg2rad(yawDelta)) * forwardmove + std::sin(Helpers::deg2rad(yawDelta + 90.0f)) * sidemove;
     }
+    return fix;
 }
 
 void Misc::recoilControl(csgo::UserCmd* cmd, Config& config) noexcept
@@ -1746,7 +1774,8 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
 {
 #if IS_WIN32()
     const bool serverUpdate = stage == csgo::FrameStage::NET_UPDATE_END;
-    if (!miscConfig.resolver || (!serverUpdate && stage != csgo::FrameStage::RENDER_START))
+    // the profiles want to know about their anti-aim as well, but only the resolver turns bodies
+    if (serverUpdate ? !miscConfig.resolver && !miscConfig.playerProfiles : !miscConfig.resolver || stage != csgo::FrameStage::RENDER_START)
         return;
     if (!localPlayer || !localPlayer.get().isAlive())
         return;
@@ -1756,8 +1785,11 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive())
             continue;
         if (!entity.isOtherEnemy(memory, localPlayer.get())) {
-            if (serverUpdate)
+            if (serverUpdate) {
+                if (resolverPlayers[i].updates) // was an enemy, or an enemy had this slot
+                    resolverPlayers[i] = { };
                 watchTeammate(i, entity);
+            }
             continue;
         }
 
@@ -1838,8 +1870,12 @@ void Misc::forgetSlots() noexcept
     profilesHere = { };
     profileUserIds = { };
     profileWatchers = { };
-    cheat_revealer::players = { };
     shotTracker.clear();
+
+    GameData::Lock lock;
+    cheat_revealer::players = { };
+    profileRows.clear();
+    scoreboardOpen = false;
 }
 
 void Misc::resetResolver() noexcept
@@ -1873,7 +1909,11 @@ static std::FILE* openShotLog() noexcept
             return std::wstring{ };
         std::wstring result{ path };
         result.resize(result.find_last_of(L"\\/") + 1);
-        return result + L"shotlog.txt";
+        result += L"shotlog.txt";
+        // start a new one now and then, the file only grows
+        if (std::error_code ec; std::filesystem::file_size(result, ec) > 5'000'000 && !ec)
+            std::filesystem::rename(result, std::filesystem::path{ result }.replace_filename(L"shotlog.old.txt"), ec);
+        return result;
     }();
 
     if (!besideDll.empty()) {
@@ -1968,6 +2008,18 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
     if (weapon.getPOD() == nullptr || weapon.nextPrimaryAttack() > memory.globalVars->serverTime())
         return; // held down between two shots
+    if (Aimbot::freezePeriod(memory))
+        return; // the server doesn't fire
+
+    // with fewer frames than ticks several commands are made before the prediction knows about the shot
+    static float lastShotTime = 0.0f;
+    static csgo::EntityPOD* lastWeapon = nullptr;
+    const float sinceLastShot = memory.globalVars->serverTime() - lastShotTime;
+    const auto shotWeaponData = weapon.getWeaponData();
+    if (lastWeapon == weapon.getPOD() && shotWeaponData && sinceLastShot >= 0.0f && sinceLastShot < shotWeaponData->cycletime * 0.9f)
+        return;
+    lastShotTime = memory.globalVars->serverTime();
+    lastWeapon = weapon.getPOD();
 
     shot_tracker::Shot shot;
     shot.target = aim->target;
@@ -2213,6 +2265,11 @@ static bool profilesReady() noexcept
     if (profilesLoaded)
         return true;
     if (!profilesLoading) {
+        static std::chrono::steady_clock::time_point nextTry{ }; // another program may have the file open for a while
+        if (const auto now = std::chrono::steady_clock::now(); now < nextTry)
+            return false;
+        else
+            nextTry = now + std::chrono::seconds{ 5 };
         profilesLoading = true;
         runProfileThread(readProfiles);
         return false;
@@ -2246,8 +2303,11 @@ static void writeProfiles(const player_profiles::Profiles& profiles) noexcept
     std::ofstream out{ temporary };
     out << file.dump(1, ' ', false, json::error_handler_t::replace); // names can have broken characters
     out.close();
-    if (std::error_code ec; !out.fail())
+    std::error_code ec;
+    if (!out.fail())
         std::filesystem::rename(temporary, path, ec);
+    if (out.fail() || ec)
+        std::filesystem::remove(temporary, ec);
 }
 
 void Misc::saveProfiles(bool unloading) noexcept
@@ -2355,6 +2415,7 @@ void Misc::updateProfiles() noexcept
             if (!profile)
                 continue;
             profile->lastSeen = now;
+            const auto before = std::pair{ profile->antiAim, profile->cheat };
             const bool enemy = resolverUserIds[i] == profileUserIds[i];
             const auto& watched = enemy ? resolverPlayers[i] : watchedTeammates[i];
             if ((enemy || watchedUserIds[i] == profileUserIds[i]) && watched.updates >= 32)
@@ -2374,7 +2435,8 @@ void Misc::updateProfiles() noexcept
             char numbers[128];
             std::snprintf(numbers, sizeof(numbers), "K/D %d/%d, hit %d of %d, met %dx, %d setup%s known", profile->kills, profile->deaths, profile->hits, profile->shots, profile->matches, static_cast<int>(profile->setups.size()), profile->setups.size() == 1 ? "" : "s");
             rows.push_back({ profile->name, (profile->cheat.empty() ? "" : profile->cheat + ", ") + habit, numbers });
-            profilesChanged = true;
+            if (before != std::pair{ profile->antiAim, profile->cheat }) // when they were seen last is not worth a write
+                profilesChanged = true;
         }
 
         // the copy for the thread takes a moment with thousands of players, so only while it can't hurt
@@ -2525,7 +2587,7 @@ void Misc::revealRanks(csgo::UserCmd* cmd) noexcept
 
 void Misc::autoStrafe(csgo::UserCmd* cmd) noexcept
 {
-    if (!localPlayer || !miscConfig.autoStrafe)
+    if (!localPlayer || !localPlayer.get().isAlive() || !miscConfig.autoStrafe)
         return;
 
     if (localPlayer.get().moveType() == MoveType::NOCLIP || localPlayer.get().moveType() == MoveType::LADDER)
@@ -2621,7 +2683,7 @@ void Misc::playHitSound(const csgo::GameEvent& event) noexcept
     if (static_cast<std::size_t>(miscConfig.hitSound - 1) < hitSounds.size())
         engineInterfaces.getEngine().clientCmdUnrestricted(hitSounds[miscConfig.hitSound - 1]);
     else if (miscConfig.hitSound == 5)
-        engineInterfaces.getEngine().clientCmdUnrestricted(("play " + miscConfig.customHitSound).c_str());
+        engineInterfaces.getEngine().clientCmdUnrestricted(("play " + consoleSafe(miscConfig.customHitSound)).c_str());
 }
 
 void Misc::killSound(const csgo::GameEvent& event) noexcept
@@ -2645,7 +2707,7 @@ void Misc::killSound(const csgo::GameEvent& event) noexcept
     if (static_cast<std::size_t>(miscConfig.killSound - 1) < killSounds.size())
         engineInterfaces.getEngine().clientCmdUnrestricted(killSounds[miscConfig.killSound - 1]);
     else if (miscConfig.killSound == 5)
-        engineInterfaces.getEngine().clientCmdUnrestricted(("play " + miscConfig.customKillSound).c_str());
+        engineInterfaces.getEngine().clientCmdUnrestricted(("play " + consoleSafe(miscConfig.customKillSound)).c_str());
 }
 
 void Misc::purchaseList(const csgo::GameEvent* event) noexcept
@@ -2742,27 +2804,23 @@ void Misc::purchaseList(const csgo::GameEvent* event) noexcept
 
 void Misc::oppositeHandKnife(csgo::FrameStage stage) noexcept
 {
-    if (!miscConfig.oppositeHandKnife)
-        return;
-
-    if (!localPlayer)
-        return;
-
     if (stage != csgo::FrameStage::RENDER_START && stage != csgo::FrameStage::RENDER_END)
         return;
 
     static const auto cl_righthand = csgo::ConVar::from(retSpoofGadgets->client, interfaces.getCvar().findVar(csgo::cl_righthand));
-    static bool original;
+    static bool flipped = false;
 
-    if (stage == csgo::FrameStage::RENDER_START) {
-        original = cl_righthand.getInt();
+    // the game saves this setting, so it always has to go back
+    if (std::exchange(flipped, false))
+        cl_righthand.setValue(!cl_righthand.getInt());
 
+    if (stage == csgo::FrameStage::RENDER_START && miscConfig.oppositeHandKnife && localPlayer) {
         if (const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, localPlayer.get().getActiveWeapon()); activeWeapon.getPOD() != nullptr) {
-            if (const auto classId = activeWeapon.getNetworkable().getClientClass()->classId; classId == ClassId::Knife || classId == ClassId::KnifeGG)
-                cl_righthand.setValue(!original);
+            if (const auto classId = activeWeapon.getNetworkable().getClientClass()->classId; classId == ClassId::Knife || classId == ClassId::KnifeGG) {
+                cl_righthand.setValue(!cl_righthand.getInt());
+                flipped = true;
+            }
         }
-    } else {
-        cl_righthand.setValue(original);
     }
 }
 

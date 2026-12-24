@@ -125,7 +125,7 @@ int AntiAim::chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPO
 }
 
 // The angles have to be the real ones on a tick where something may leave the player's hands
-static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd) noexcept
+static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd, bool cockingRevolver) noexcept
 {
     if (cmd->buttons & csgo::UserCmd::IN_USE)
         return true;
@@ -133,6 +133,9 @@ static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd) noex
     const auto player = localPlayer.get();
     if (player.moveType() == MoveType::LADDER || player.moveType() == MoveType::NOCLIP)
         return true;
+
+    if (cockingRevolver && !(cmd->buttons & csgo::UserCmd::IN_ATTACK2))
+        return false; // the button is down, but nothing is fired yet
 
     if (!(cmd->buttons & (csgo::UserCmd::IN_ATTACK | csgo::UserCmd::IN_ATTACK2)))
         return false;
@@ -180,7 +183,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     const bool startOfPacket = commandWasSent;
     commandWasSent = sendPacket;
 
-    if (!enabled || aimAdjusted || (!cockingRevolver && needsRealAngles(memory, cmd))) {
+    if (!enabled || aimAdjusted || needsRealAngles(memory, cmd, cockingRevolver)) {
         lowerBodyJustMoved = false;
         return false;
     }

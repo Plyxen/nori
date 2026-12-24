@@ -93,7 +93,7 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
 
             records[i].push_front(record);
 
-            while (records[i].size() > 3 && records[i].size() > static_cast<size_t>(timeToTicks(memory, static_cast<float>(timeLimit) / 1000.f)))
+            while (records[i].size() > 1 && record.simulationTime - records[i].back().simulationTime > static_cast<float>(timeLimit) / 1000.0f)
                 records[i].pop_back();
 
             if (auto invalid = std::find_if(std::cbegin(records[i]), std::cend(records[i]), [&memory, &engineInterfaces, this](const Record & rec) { return !valid(engineInterfaces.getEngine(), memory, rec.simulationTime); }); invalid != std::cend(records[i]))
@@ -152,7 +152,7 @@ void Backtrack::run(const ClientInterfaces& clientInterfaces, const EngineInterf
     }
 
     if (bestTarget) {
-        if (records[bestTargetIndex].size() <= 3 || (!ignoreSmoke && memory.lineGoesThroughSmoke(localPlayer.get().getEyePosition(), bestTargetOrigin, 1)))
+        if (records[bestTargetIndex].empty() || (!ignoreSmoke && memory.lineGoesThroughSmoke(localPlayer.get().getEyePosition(), bestTargetOrigin, 1)))
             return;
 
         bestFov = 255.f;

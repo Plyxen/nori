@@ -23,6 +23,9 @@
 namespace
 {
     std::optional<GlobalContext> globalContext;
+#if IS_WIN32() || IS_WIN64()
+    HANDLE loadedMutex = nullptr; // exists as long as the DLL is loaded
+#endif
 }
 
 #include "Endpoints.h"
@@ -55,6 +58,13 @@ BOOL APIENTRY DllEntryPoint(HMODULE moduleHandle, DWORD reason, LPVOID reserved)
         return FALSE;
 
     if (reason == DLL_PROCESS_ATTACH) {
+        // A second copy would hook the hooks of the first one and crash the game when one of them goes away
+        const auto name = L"Local\\{6B1F0C52-3D0E-4C1B-9E57-7C5B0A8E4D21}" + std::to_wstring(GetCurrentProcessId());
+        loadedMutex = CreateMutexW(nullptr, FALSE, name.c_str());
+        if (loadedMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+            CloseHandle(loadedMutex);
+            return FALSE;
+        }
         std::setlocale(LC_CTYPE, ".utf8");
         initializeGlobalContext(moduleHandle);
     }

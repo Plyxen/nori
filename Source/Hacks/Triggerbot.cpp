@@ -1,3 +1,5 @@
+#include <utility>
+
 #include "../Config.h"
 #include "../Memory.h"
 #include <CSGO/EngineTrace.h>
@@ -39,10 +41,14 @@ void Triggerbot::run(const csgo::EngineTrace& engineTrace, const OtherInterfaces
     if (!cfg.enabled)
         return;
 
-    static auto lastTime = 0.0f;
+    static auto firstContact = 0.0f; // since when the crosshair is on somebody, 0 if it isn't
     static auto lastContact = 0.0f;
+    static auto lastCheck = 0.0f;
 
     const auto now = memory.globalVars->realtime;
+    const bool checkedJustNow = now - std::exchange(lastCheck, now) < 0.1f;
+    const auto onTargetSince = checkedJustNow ? firstContact : 0.0f;
+    firstContact = 0.0f;
 
     if (now - lastContact < config.triggerbot[weaponIndex].burstTime) {
         cmd->buttons |= csgo::UserCmd::IN_ATTACK;
@@ -51,9 +57,6 @@ void Triggerbot::run(const csgo::EngineTrace& engineTrace, const OtherInterfaces
     lastContact = 0.0f;
 
     if (!keyPressed)
-        return;
-
-    if (now - lastTime < cfg.shotDelay / 1000.0f)
         return;
 
     if (!cfg.ignoreFlash && localPlayer.get().isFlashed())
@@ -75,8 +78,6 @@ void Triggerbot::run(const csgo::EngineTrace& engineTrace, const OtherInterfaces
     csgo::Trace trace;
     engineTrace.traceRay({ startPos, endPos }, 0x46004009, localPlayer.get().getPOD(), trace);
 
-    lastTime = now;
-
     const auto entity = csgo::Entity::from(retSpoofGadgets->client, trace.entity);
     if (entity.getPOD() == nullptr || !entity.isPlayer())
         return;
@@ -96,8 +97,11 @@ void Triggerbot::run(const csgo::EngineTrace& engineTrace, const OtherInterfaces
         damage = bullet_math::damageThroughArmor(damage, weaponData->armorRatio, entity.armor());
 
     if (damage >= (cfg.killshot ? entity.health() : cfg.minDamage)) {
+        firstContact = onTargetSince > 0.0f && onTargetSince <= now ? onTargetSince : now;
+        if (now - firstContact < cfg.shotDelay / 1000.0f)
+            return;
         cmd->buttons |= csgo::UserCmd::IN_ATTACK;
-        lastTime = 0.0f;
+        firstContact = 0.0f;
         lastContact = now;
     }
 }
