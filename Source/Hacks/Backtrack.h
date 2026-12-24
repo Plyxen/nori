@@ -42,6 +42,10 @@ public:
     [[nodiscard]] int commandTick(const Memory& memory, float simulationTime) noexcept;
     // ... to hit players where they are on the screen. That is up to a tick newer than the time of the command, or older with less than one frame per tick
     [[nodiscard]] int drawnTick(const Memory& memory) const noexcept;
+    // the simulation time of the players as they are on the screen
+    [[nodiscard]] float drawnTime() noexcept;
+    // Is everything on the screen covered by a packet? If our own packets are late, the game lets the players run on by itself
+    [[nodiscard]] bool packetsInTime() noexcept { return drawnTime() <= newestPacket; }
     // the time the server goes back to for a command with that tick count: it takes off the interpolation in whole ticks
     [[nodiscard]] float targetTime(const Memory& memory) noexcept;
 
@@ -88,5 +92,6 @@ private:
     };
     std::array<std::deque<Update>, 65> notDrawnYet;
     float drawnAt = 0.0f; // the time of the last frame
+    float newestPacket = 0.0f; // the server's time in the newest packet we have
     bool backtrackWindowOpen = false;
 };
