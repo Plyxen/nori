@@ -100,6 +100,9 @@ template <typename Range>
     return hitgroup;
 }
 
+// Players are never exactly where we see them
+inline constexpr float positionError = 2.0f;
+
 // Offsets of a bullet from the aim direction, spread evenly over what the game can roll: it picks a random
 // distance and a random angle for the inaccuracy, and another pair for the spread.
 struct SpreadSample {

@@ -33,18 +33,17 @@ struct Input {
 // How well something fits to each of the three bodies: right of the view, no offset, left of the view
 using Sides = std::array<float, 3>;
 
-// What the server said about a bullet, next to the hitgroup it should have hit in one of the poses.
-// 0 stands for no hit at all.
-[[nodiscard]] inline float likelihood(int expectedHitgroup, int hitgroup) noexcept
+// How likely the server's answer to a bullet was, if in this pose it hits the hitgroups with these chances (0 is a miss).
+[[nodiscard]] inline float likelihood(const std::array<float, 11>& chances, int hitgroup) noexcept
 {
     constexpr int chest = 2, stomach = 3;
-    const auto isTorso = [](int group) { return group == chest || group == stomach; };
-
-    if (expectedHitgroup == hitgroup)
-        return 0.85f;
-    if (isTorso(expectedHitgroup) && isTorso(hitgroup))
+    if (hitgroup < 0 || hitgroup >= static_cast<int>(chances.size()))
         return 0.5f;
-    return 0.12f; // not impossible, our hitboxes are never exactly where the server's are
+
+    float chance = chances[hitgroup];
+    if (hitgroup == chest || hitgroup == stomach) // a small difference decides between the two
+        chance += chances[hitgroup == chest ? stomach : chest] * 0.7f;
+    return 0.1f + 0.8f * chance; // nothing is impossible, our hitboxes are never exactly where the server's are
 }
 
 struct Player {
@@ -54,7 +53,8 @@ struct Player {
     int side = 0;               // the answer: 1 left of the view, -1 right, 0 no offset
     bool active = false;
     Sides probability{ 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f };
-    bool shotsSeen = false;     // before the first shot the probabilities are only a guess
+    Sides guess{ 1.0f, 1.0f, 1.0f };       // from how they stand
+    Sides shotEvidence{ 1.0f, 1.0f, 1.0f }; // from what our shots did
 
     void update(const Input& input) noexcept
     {
@@ -63,11 +63,9 @@ struct Player {
             return;
         const bool continuous = elapsed > 0.0f && elapsed < 0.5f;
         simulationTime = input.simulationTime;
-        if (!continuous) { // out of sight, or a new round
+        if (!continuous) { // out of sight, or a new round: what we know about them is still the best guess
             heldBack = 0;
             updates = 0;
-            active = false;
-            side = 0;
             return;
         }
 
@@ -78,14 +76,14 @@ struct Player {
         for (auto bits = heldBack; bits; bits &= bits - 1)
             ++held;
         // Anti-aim holds a command back in every packet. Lost packets and slow computers look the same, but not all the time.
-        active = updates >= 8 && held * 3 >= updates * 2;
+        if (updates >= 8)
+            active = held * 3 >= updates * 2;
         if (!active) {
             side = 0;
             return;
         }
 
-        if (!shotsSeen)
-            probability = firstGuess(input);
+        guess = guessFrom(input);
         choose();
     }
 
@@ -96,16 +94,11 @@ struct Player {
         if (!active || *std::max_element(fits.begin(), fits.end()) - *std::min_element(fits.begin(), fits.end()) < 0.01f)
             return;
 
-        shotsSeen = true;
-        float sum = 0.0f;
-        for (std::size_t i = 0; i < probability.size(); ++i) {
-            // they may have changed the side since, so older shots count less and less
-            constexpr float forget = 0.12f;
-            probability[i] = (probability[i] * (1.0f - forget) + forget / 3.0f) * fits[i];
-            sum += probability[i];
-        }
-        for (auto& p : probability)
-            p /= sum;
+        // They may have changed the side since, so older shots count less and less
+        constexpr float forget = 0.12f;
+        const float total = shotEvidence[0] + shotEvidence[1] + shotEvidence[2];
+        for (std::size_t i = 0; i < shotEvidence.size(); ++i)
+            shotEvidence[i] = (shotEvidence[i] / total * (1.0f - forget) + forget / 3.0f) * fits[i];
         choose();
     }
 
@@ -118,14 +111,14 @@ struct Player {
     [[nodiscard]] static constexpr std::size_t index(int side) noexcept { return static_cast<std::size_t>(side + 1); }
 
 private:
-    [[nodiscard]] static Sides firstGuess(const Input& input) noexcept
+    [[nodiscard]] static Sides guessFrom(const Input& input) noexcept
     {
         // Somebody who doesn't stare at the floor or the sky most likely has no anti-aim
         if (std::abs(input.eyePitch) < 60.0f)
             return { 0.2f, 0.6f, 0.2f };
 
         const auto towards = [](int side, float probability) {
-            Sides result{ (1.0f - probability) * 0.6f, (1.0f - probability) * 0.4f, (1.0f - probability) * 0.6f };
+            Sides result{ (1.0f - probability) * 0.7f, (1.0f - probability) * 0.3f, (1.0f - probability) * 0.7f };
             result[index(side)] = probability;
             return result;
         };
@@ -135,11 +128,17 @@ private:
             return towards(bodyDelta > 0.0f ? -1 : 1, 0.55f);
         if (input.hiddenSide)
             return towards(input.hiddenSide, 0.45f);
-        return { 0.38f, 0.24f, 0.38f };
+        return { 0.42f, 0.16f, 0.42f };
     }
 
     void choose() noexcept
     {
+        float total = 0.0f;
+        for (std::size_t i = 0; i < probability.size(); ++i)
+            total += probability[i] = guess[i] * shotEvidence[i];
+        for (auto& p : probability)
+            p /= total;
+
         // stay with the current side unless another one is clearly better
         for (const int other : { -1, 0, 1 }) {
             if (probability[index(other)] > probability[index(side)] + 0.03f)

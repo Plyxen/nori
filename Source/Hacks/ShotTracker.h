@@ -34,7 +34,7 @@ struct Shot {
     bool throughHead = false;    // the bullet's line passes through the head
     bool throughBody = false;    // ... or another hitbox
     bool hit = false;
-    std::array<int, 3> expectedHitgroups{ }; // of the bullet in sidePoses
+    std::array<bullet_math::HitgroupChances, 3> expectedHitgroups{ }; // of the bullet in sidePoses
 
     [[nodiscard]] float aimDistance() const noexcept { return (aimPoint - eyePosition).length(); }
 
@@ -123,7 +123,7 @@ public:
 
         const auto direction = bullet_math::unit(position - shot->eyePosition);
         for (std::size_t i = 0; i < shot->sidePoses.size(); ++i)
-            shot->expectedHitgroups[i] = bullet_math::hitgroupOnRay(shot->eyePosition, direction, shot->sidePoses[i]);
+            shot->expectedHitgroups[i] = bullet_math::hitgroupChances(shot->eyePosition, shot->eyePosition + direction, bullet_math::positionError / (std::max)(shot->aimDistance(), 1.0f), 0.0f, shot->sidePoses[i], bullet_math::spreadSampleCount);
         for (std::size_t i = 0; i < shot->body.size(); ++i) {
             if (bullet_math::rayHitsCapsule(shot->eyePosition, direction, shot->body[i]))
                 (i == 0 ? shot->throughHead : shot->throughBody) = true;

@@ -403,7 +403,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
                 // what a bullet is worth: the health it takes, more if it kills, by how likely it is to hit there
                 const float damageScale = scan.damage / (std::max)(hitgroupDamage[scan.hitgroup], 1.0f);
-                const auto chancesIn = [&](const Pose& bodyPose) { return bullet_math::hitgroupChances(eyePosition, point.position, inaccuracy, spread, bodyPose.parts(), 32); };
+                // with the position error the edge of a hitbox is worth less than its middle
+                const float uncertainty = inaccuracy + bullet_math::positionError / (std::max)((point.position - eyePosition).length(), 1.0f);
+                const auto chancesIn = [&](const Pose& bodyPose) { return bullet_math::hitgroupChances(eyePosition, point.position, uncertainty, spread, bodyPose.parts(), 32); };
                 const auto worth = [&](const bullet_math::HitgroupChances& chances) {
                     float result = 0.0f;
                     for (std::size_t group = 1; group < chances.size(); ++group) {
