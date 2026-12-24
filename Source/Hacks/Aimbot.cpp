@@ -790,12 +790,14 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     }
 
     // Somebody with anti-aim turns around for a moment to shoot, and we see it a bit late. Until it is over their body
-    // isn't where it looks. With a slow weapon they can't use that time either.
+    // isn't where it looks. With a slow weapon they can't use that time either. We see them a few ticks late and they
+    // need a few packets to turn back, so this takes longer on 64 tick than on 128.
+    const float turnBackTime = 0.04f + 8.0f * memory.globalVars->intervalPerTick;
     const auto turningBack = [&]() noexcept {
         if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f)
             return false;
         const auto shot = lastShotOf(csgo::Entity::from(retSpoofGadgets->client, best.entity), now);
-        return shot.ago < 0.1f && shot.cycletime > 0.5f;
+        return shot.ago < turnBackTime && shot.cycletime > 0.5f;
     };
 
     // Would the head be a kill and big enough at this distance? If yes, wait a moment for it before shooting at the body.
