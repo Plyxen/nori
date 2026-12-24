@@ -1947,6 +1947,8 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     shot.aimPoint = aim->point;
     shot.resolverOffset = aim->resolverOffset;
     shot.record = aim->record;
+    if (const auto resolved = resolvedPlayer(shot.target); resolved && shot.record)
+        shot.recordSide = resolved->steadySide(shot.fireTime);
     shot.body = aim->body;
     shot.sidePoses = aim->sidePoses;
 

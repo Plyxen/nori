@@ -25,6 +25,7 @@ struct Shot {
     float aimError = 0.0f; // how far beside the aim point the crosshair was, in units
     float resolverOffset = 0.0f;
     bool record = false; // at an old position of the player
+    std::optional<int> recordSide; // the side the body was assumed on back then, if it is still the same one
     std::string details;
     std::vector<bullet_math::Capsule> body; // the target's hitboxes as we saw them, the head is the first one
     std::array<std::vector<bullet_math::BodyPart>, 3> sidePoses; // the target with the body turned to each side, may be empty
@@ -51,7 +52,7 @@ struct Shot {
     [[nodiscard]] resolver::Sides resolverFits(int hitgroup) const noexcept
     {
         resolver::Sides result{ 0.5f, 0.5f, 0.5f };
-        if (record) // the body was where it was back then, that says nothing about the side now
+        if (record && !recordSide) // the body was where it was back then, that says nothing about the side now
             return result;
         if (!sidePoses[0].empty()) {
             for (std::size_t i = 0; i < result.size(); ++i)
@@ -59,7 +60,7 @@ struct Shot {
         } else if (throughHead || throughBody) {
             // nothing to compare with, but it either went as expected or not
             const bool asExpected = hitgroup != 0 && !hitUnexpectedPart(hitgroup == 1);
-            auto& assumed = result[resolver::Player::index(resolverOffset > 0.0f ? 1 : resolverOffset < 0.0f ? -1 : 0)];
+            auto& assumed = result[resolver::Player::index(record ? *recordSide : resolverOffset > 0.0f ? 1 : resolverOffset < 0.0f ? -1 : 0)];
             if (!asExpected)
                 assumed = 0.15f;
             else if (hitgroup == 1) // the chest and stomach are nearly in the same place for every side
