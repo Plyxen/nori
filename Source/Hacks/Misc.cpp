@@ -1696,11 +1696,12 @@ void Misc::watchSettings(int entityIndex, resolver::Player& player) noexcept
 void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
 {
     auto& player = watchedTeammates[entityIndex];
-    if (!miscConfig.playerProfiles || player.simulationTime == entity.simulationTime())
+    if (!miscConfig.playerProfiles)
         return;
 
     resolver::Input input;
     input.simulationTime = entity.simulationTime();
+    input.serverTick = memory.globalVars->tickCount;
     input.tickInterval = memory.globalVars->intervalPerTick;
     input.eyeYaw = entity.eyeAngles().y;
     input.eyePitch = entity.eyeAngles().x;
@@ -1723,10 +1724,14 @@ void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
 
 // Turns the enemies' bodies to where the server has them. It happens right before the game animates them, so the
 // aimbot, backtrack and visuals all work with the corrected body.
+// What they sent is read once for every update of the server, and not once per frame: with fewer frames than updates
+// some would be skipped, and everybody would seem to hold commands back. While the game reads an update, its tick
+// count is the server's.
 void Misc::runResolver(csgo::FrameStage stage) noexcept
 {
 #if IS_WIN32()
-    if (!miscConfig.resolver || stage != csgo::FrameStage::RENDER_START)
+    const bool serverUpdate = stage == csgo::FrameStage::NET_UPDATE_END;
+    if (!miscConfig.resolver || (!serverUpdate && stage != csgo::FrameStage::RENDER_START))
         return;
     if (!localPlayer || !localPlayer.get().isAlive())
         return;
@@ -1736,7 +1741,8 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive())
             continue;
         if (!entity.isOtherEnemy(memory, localPlayer.get())) {
-            watchTeammate(i, entity);
+            if (serverUpdate)
+                watchTeammate(i, entity);
             continue;
         }
 
@@ -1746,9 +1752,11 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
 
         auto& player = resolverPlayers[i];
         const float eyeYaw = entity.eyeAngles().y;
-        if (player.simulationTime != entity.simulationTime()) {
+        if (serverUpdate) {
+            const bool moved = player.simulationTime != entity.simulationTime();
             resolver::Input input;
             input.simulationTime = entity.simulationTime();
+            input.serverTick = memory.globalVars->tickCount;
             input.tickInterval = memory.globalVars->intervalPerTick;
             input.eyeYaw = eyeYaw;
             input.eyePitch = entity.eyeAngles().x;
@@ -1756,7 +1764,7 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
             input.speed = entity.velocity().length2D();
             input.time = memory.globalVars->realtime;
             input.maxDesync = entity.getMaxDesyncAngle();
-            input.hiddenSide = player.active ? hiddenSide(engineInterfaces.engineTrace(), entity, eyeYaw) : 0;
+            input.hiddenSide = player.active && moved ? hiddenSide(engineInterfaces.engineTrace(), entity, eyeYaw) : 0;
             player.update(input);
 
             // the slot may belong to somebody else by now
@@ -1774,6 +1782,7 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
             }
 
             watchSettings(i, player);
+            continue;
         }
 
         if (!player.leaveAlone(eyeYaw, entity.lby()))

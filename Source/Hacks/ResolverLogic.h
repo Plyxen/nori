@@ -8,7 +8,7 @@
 // Decides on which side of the view an enemy's body really is. No game access in here.
 //
 // An enemy can only turn the body away from the yaw everyone sees by holding commands back, so players whose
-// simulation time moves by one tick per update are left alone. For the rest there are three possible bodies:
+// simulation time moves along with the server's clock are left alone. For the rest there are three possible bodies:
 // the full offset to either side, or none. Each has a probability, and the result of every shot is compared
 // with what should have happened if the body was there.
 //
@@ -25,6 +25,7 @@ namespace resolver
 
 struct Input {
     float simulationTime = 0.0f;
+    int serverTick = 0;      // of the update this was read from, 0 if unknown: then one tick per call is assumed
     float tickInterval = 1.0f / 64.0f;
     float eyeYaw = 0.0f;
     float eyePitch = 0.0f;
@@ -88,12 +89,22 @@ struct Player {
     Look look;                                // of the last full stretch
     int looks = 0;                            // how many stretches there were
 
+    // Call once for every update of the server, also if nothing came from them in it
     void update(const Input& input) noexcept
     {
+        // how far the server's clock moved since we looked the last time
+        int serverTicks = 1;
+        if (input.serverTick) {
+            serverTicks = input.serverTick - serverTick;
+            if (serverTicks == 0)
+                return; // the same update again
+            serverTick = input.serverTick;
+        }
+
         const float elapsed = input.simulationTime - simulationTime;
         if (elapsed == 0.0f)
             return;
-        const bool continuous = elapsed > 0.0f && elapsed < 0.5f;
+        const bool continuous = elapsed > 0.0f && elapsed < 0.5f && serverTicks > 0;
         const float lastEyeYaw = sentEyeYaw;
         simulationTime = input.simulationTime;
         now = input.time;
@@ -102,10 +113,18 @@ struct Player {
             heldBack = 0;
             updates = 0;
             watched = { };
+            shooting = false;
             return;
         }
 
-        heldBack = heldBack << 1 | (elapsed > input.tickInterval * 1.5f ? 1u : 0u);
+        // Somebody who sends every tick moves along with the server's clock. If they moved further than the clock since
+        // our last look, they were behind before: commands were held back. Our frame rate and update rate don't matter.
+        bool behind = elapsed > input.tickInterval * (static_cast<float>(serverTicks) + 0.5f);
+        // If we only get every second update, two ticks in two ticks can be one command each or two together.
+        // Who stares at the floor or the sky most likely holds them back.
+        if (!behind && serverTicks > 1 && elapsed > input.tickInterval * 1.5f)
+            behind = std::abs(input.eyePitch) >= 60.0f;
+        heldBack = heldBack << 1 | (behind ? 1u : 0u);
         updates = (std::min)(updates + 1, 32);
 
         int held = 0;
@@ -116,24 +135,16 @@ struct Player {
             active = held * 3 >= updates * 2;
         if (!active) {
             side = usualSide = 0;
+            shooting = false;
             return;
         }
 
-        // To shoot they have to look at their target for a moment. Their body doesn't straighten for that: it stays
-        // where it was, and only turns as far as the game's limit forces it to.
+        // To shoot they have to look at their target for a moment, see bodyYaw(). The sides keep their meaning:
+        // right of, at or left of the view they had before.
         const bool lookingAway = std::abs(input.eyePitch) >= 60.0f;
-        const bool shooting = !lookingAway && simulationTime - lookedAwayAt < 0.3f && simulationTime >= lookedAwayAt;
-        sideNow = { -1, 0, 1 };
-        if (shooting) {
-            for (const int body : { -1, 1 }) {
-                const float offset = angleDelta(lookedAwayYaw + static_cast<float>(body) * input.maxDesync, input.eyeYaw);
-                sideNow[index(body)] = std::abs(offset) < input.maxDesync * 0.4f ? 0 : offset > 0.0f ? 1 : -1;
-            }
-            shootingSides = sideNow;
-            shootingUntil = now;
-            if (!wasShooting)
-                shootingSince = now;
-        } else {
+        const bool wasShooting = shooting;
+        shooting = !lookingAway && simulationTime - lookedAwayAt < 0.3f && simulationTime >= lookedAwayAt;
+        if (!shooting) {
             // The lower body only tells while they stand, but nobody changes the side just because they start to walk
             if (const int told = sideFromLowerBody(input)) {
                 toldSide = told;
@@ -149,7 +160,6 @@ struct Player {
             watched = { }; // says nothing about their settings
         else
             watch(input, elapsed, lastEyeYaw);
-        wasShooting = shooting;
         choose();
     }
 
@@ -160,14 +170,8 @@ struct Player {
     }
 
     // fits: how well the result of a shot fits to each side
-    void shotResult(const Sides& result, float fireTime) noexcept
+    void shotResult(const Sides& fits, float fireTime) noexcept
     {
-        Sides fits = result;
-        if (fireTime >= shootingSince && fireTime <= shootingUntil + 0.02f) { // we hit or missed the body they had while shooting
-            for (const int body : { -1, 0, 1 })
-                fits[index(body)] = result[index(shootingSides[index(body)])];
-        }
-
         // Nothing can be learned from a shot that would have ended the same way anywhere
         if (!active || *std::max_element(fits.begin(), fits.end()) - *std::min_element(fits.begin(), fits.end()) < 0.01f)
             return;
@@ -235,12 +239,15 @@ struct Player {
         return habits;
     }
 
-    // Where the body is if it is on this side. Between two updates the game blends the view we see, but the body belongs
-    // to the view that was sent. It can't be further from the blended view than the limit either.
+    // Where the body is if it is on this side. To shoot they have to look at their target for a moment. The body
+    // doesn't straighten for that: it stays where it was before, and only turns as far as the game's limit forces it to.
+    // Between two updates the game blends the view we see, but the body belongs to the view that was sent. It can't be
+    // further from the blended view than the limit either.
     [[nodiscard]] float bodyYaw(int body, float shownEyeYaw, float maxDesync) const noexcept
     {
-        const float offset = angleDelta(sentEyeYaw + static_cast<float>(body) * maxDesync, shownEyeYaw);
-        return std::remainder(shownEyeYaw + std::clamp(offset, -maxDesync, maxDesync), 360.0f);
+        const float before = (shooting ? lookedAwayYaw : sentEyeYaw) + static_cast<float>(body) * maxDesync;
+        const float sent = sentEyeYaw + std::clamp(angleDelta(before, sentEyeYaw), -maxDesync, maxDesync);
+        return std::remainder(shownEyeYaw + std::clamp(angleDelta(sent, shownEyeYaw), -maxDesync, maxDesync), 360.0f);
     }
 
     // The game's own animation is right for players who don't turn the body away
@@ -259,14 +266,11 @@ private:
     int results = 0;
     int resultsBefore = 0;
 
-    int usualSide = 0; // while they don't shoot
-    std::array<int, 3> sideNow{ -1, 0, 1 }; // where a body on each of the sides is at the moment
-    std::array<int, 3> shootingSides{ -1, 0, 1 };
+    int serverTick = 0;
+    int usualSide = 0;
     float lookedAwayAt = -1.0f;
     float lookedAwayYaw = 0.0f;
-    float shootingSince = -1.0f;
-    float shootingUntil = -1.0f;
-    bool wasShooting = false;
+    bool shooting = false; // in the last update
     int toldSide = 0; // by the lower body
     float toldAt = -100.0f;
 
@@ -365,10 +369,8 @@ private:
                 usualSide = other;
         }
 
-        side = sideNow[index(usualSide)];
-        probability = { };
-        for (const int body : { -1, 0, 1 })
-            probability[index(sideNow[index(body)])] += usual[index(body)];
+        side = usualSide;
+        probability = usual;
     }
 };
 
