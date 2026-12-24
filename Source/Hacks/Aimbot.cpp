@@ -789,15 +789,22 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         cmd->viewangles -= aimPunch;
     }
 
-    // Somebody with anti-aim turns around for a moment to shoot, and we see it a bit late. Until that is over on the
-    // screen their body isn't where it looks. With a slow weapon they can't use that time either.
+    // Somebody with anti-aim turns around for a moment to shoot, and we see it a bit late. Until it is over their body
+    // isn't where it looks. With a slow weapon they can't use that time either. We see them a few ticks late and they
+    // need a few packets to turn back, so this takes longer on 64 tick than on 128.
+    const float turnBackTime = 0.04f + 8.0f * memory.globalVars->intervalPerTick;
     const auto turningBack = [&]() noexcept {
         if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f)
             return false;
-        const auto resolved = misc.resolvedPlayer(best.index);
-        if (!resolved || !resolved->turningBack(backtrack.drawnTime()))
+        const auto shot = lastShotOf(csgo::Entity::from(retSpoofGadgets->client, best.entity), now);
+        if (shot.cycletime <= 0.5f)
             return false;
-        return lastShotOf(csgo::Entity::from(retSpoofGadgets->client, best.entity), now).cycletime > 0.5f;
+        if (shot.ago < turnBackTime)
+            return true;
+        // That time is counted on our own clock, which is ahead of the server's by the ping. What decides is the time
+        // the server goes back to for our bullet.
+        const auto resolved = misc.resolvedPlayer(best.index);
+        return resolved && resolved->turningBack(backtrack.targetTime(memory));
     };
 
     // Would the head be a kill and big enough at this distance? If yes, wait a moment for it before shooting at the body.
@@ -871,6 +878,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     info.target = best.index;
     info.point = best.point.position;
     info.resolverOffset = misc.resolverOffset(best.index);
+    if (const auto resolved = misc.resolvedPlayer(best.index))
+        info.afterTurnBack = resolved->afterTurnBack(best.pose.simulationTime >= 0.0f ? best.pose.simulationTime : backtrack.targetTime(memory));
     info.record = best.pose.simulationTime >= 0.0f;
     info.hitbox = best.point.hitbox;
     info.damage = best.damage;

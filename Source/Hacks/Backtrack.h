@@ -42,8 +42,8 @@ public:
     [[nodiscard]] int commandTick(const Memory& memory, float simulationTime) noexcept;
     // ... to hit players where they are on the screen. That is up to a tick newer than the time of the command, or older with less than one frame per tick
     [[nodiscard]] int drawnTick(const Memory& memory) const noexcept;
-    // the simulation time of the players as they are on the screen
-    [[nodiscard]] float drawnTime() noexcept;
+    // the time the server goes back to for a command with that tick count: it takes off the interpolation in whole ticks
+    [[nodiscard]] float targetTime(const Memory& memory) noexcept;
 
     // GUI
     void menuBarItem() noexcept;

@@ -46,6 +46,7 @@ public:
         int target = 0;
         csgo::Vector point{ };
         float resolverOffset = 0.0f;
+        std::optional<float> afterTurnBack{ }; // see resolver::Player::afterTurnBack
         bool record = false; // at an old position of the player
         int hitbox = -1;
         float damage = 0.0f;

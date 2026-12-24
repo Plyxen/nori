@@ -1998,6 +1998,10 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     if (theirShot >= 0.0f && theirShot < 1.0f) {
         std::snprintf(buffer, sizeof(buffer), " | they shot %.0f ms ago", theirShot * 1000.0f);
         shot.details += buffer;
+        if (aim->afterTurnBack) { // negative: the server still has them as they shot
+            std::snprintf(buffer, sizeof(buffer), ", server goes back to %+.0f ms from their next update", *aim->afterTurnBack * 1000.0f);
+            shot.details += buffer;
+        }
     }
     if (const auto resolved = resolvedPlayer(shot.target)) {
         std::snprintf(buffer, sizeof(buffer), " | sides right %.0f%%, none %.0f%%, left %.0f%%, switches %.0f%%", resolved->probability[0] * 100.0f, resolved->probability[1] * 100.0f, resolved->probability[2] * 100.0f, resolved->switching * 100.0f);

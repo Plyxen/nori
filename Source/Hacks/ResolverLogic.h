@@ -267,18 +267,29 @@ struct Player {
         return std::remainder(shownEyeYaw + std::clamp(angleDelta(sent, shownEyeYaw), -maxDesync, maxDesync), 360.0f);
     }
 
-    // Somebody with anti-aim turns around for one update to shoot. The game blends what it draws from one update to
-    // the next, so from the update before the shot until the one after it is on the screen, the view, the pitch and
-    // with them the body are drawn somewhere in between, where the server never had them.
-    // drawnTime: the simulation time that is on the screen, that is the time of the frame minus the interpolation.
-    // A fixed time after the shot doesn't do: it is fewer ticks on a slower server, and our own clock is ahead of the
-    // screen by the ping.
-    [[nodiscard]] bool turningBack(float drawnTime) const noexcept
+    // Somebody with anti-aim turns around for one update to shoot. For our bullet the server goes back to the time our
+    // command names, and takes the pose of the newest update that is not later than it: the pitch and how the body
+    // is turned are not blended between two updates (public SDK, player_lagcompensation.cpp). So until that time has
+    // reached their first update after the shot, the server has them as they shot, head up, however far the screen
+    // has blended back already.
+    // targetTime: the time the server will go back to, that is the tick count of our command minus the interpolation.
+    // A fixed time after their shot is not enough: it is fewer ticks on a slower server, and our own clock is ahead
+    // of that time by the ping.
+    [[nodiscard]] bool turningBack(float targetTime) const noexcept
     {
         constexpr float longest = 0.25f; // they hold commands back for long, or the clocks don't fit
-        if (shotUpdate < 0.0f || drawnTime > shotUpdate + longest || drawnTime < shotUpdate - 1.0f)
+        if (shotUpdate < 0.0f || targetTime > shotUpdate + longest || targetTime < shotUpdate - 1.0f)
             return false;
-        return turnedBackAt < 0.0f || drawnTime < turnedBackAt;
+        return turnedBackAt < 0.0f || targetTime < turnedBackAt - 0.001f;
+    }
+
+    // For the shot log: how long after their first update since their shot the server goes back to. Negative: it
+    // still has them as they shot, or as they were before. Nothing if we saw no shot of theirs.
+    [[nodiscard]] std::optional<float> afterTurnBack(float targetTime) const noexcept
+    {
+        if (shotUpdate < 0.0f)
+            return std::nullopt;
+        return turnedBackAt < 0.0f ? -1.0f : targetTime - turnedBackAt;
     }
 
     // The side we drew the body on for the last moments, nothing if we changed our mind in that time

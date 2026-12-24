@@ -190,9 +190,9 @@ int Backtrack::drawnTick(const Memory& memory) const noexcept
     return timeToTicks(memory, drawnAt);
 }
 
-float Backtrack::drawnTime() noexcept
+float Backtrack::targetTime(const Memory& memory) noexcept
 {
-    return drawnAt - getLerp();
+    return static_cast<float>(drawnTick(memory) - timeToTicks(memory, getLerp())) * memory.globalVars->intervalPerTick;
 }
 
 std::deque<Backtrack::Record>* Backtrack::getRecords(std::size_t index) noexcept
