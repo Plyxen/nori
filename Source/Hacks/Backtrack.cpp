@@ -45,6 +45,7 @@ Backtrack::Backtrack(const csgo::Cvar& cvar) : cvars{
 void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::FrameStage stage) noexcept
 {
     if (stage == csgo::FrameStage::RENDER_START) {
+        drawnAt = memory.globalVars->currenttime;
         if (!enabled || !localPlayer || !localPlayer.get().isAlive()) {
             for (auto& record : records)
                 record.clear();
@@ -182,6 +183,11 @@ void Backtrack::run(const ClientInterfaces& clientInterfaces, const EngineInterf
 int Backtrack::commandTick(const Memory& memory, float simulationTime) noexcept
 {
     return timeToTicks(memory, simulationTime + getLerp());
+}
+
+int Backtrack::drawnTick(const Memory& memory) const noexcept
+{
+    return timeToTicks(memory, drawnAt);
 }
 
 std::deque<Backtrack::Record>* Backtrack::getRecords(std::size_t index) noexcept

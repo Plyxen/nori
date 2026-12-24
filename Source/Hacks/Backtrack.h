@@ -40,6 +40,8 @@ public:
     bool valid(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept;
     // the tick count of a command that shoots at the players as they were at that time
     [[nodiscard]] int commandTick(const Memory& memory, float simulationTime) noexcept;
+    // ... to hit players where they are on the screen. That is up to a tick newer than the time of the command, or older with less than one frame per tick
+    [[nodiscard]] int drawnTick(const Memory& memory) const noexcept;
 
     // GUI
     void menuBarItem() noexcept;
@@ -83,5 +85,6 @@ private:
         float simulationTime;
     };
     std::array<std::deque<Update>, 65> notDrawnYet;
+    float drawnAt = 0.0f; // the time of the last frame
     bool backtrackWindowOpen = false;
 };

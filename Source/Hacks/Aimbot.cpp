@@ -799,6 +799,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
     if (best.pose.simulationTime >= 0.0f)
         cmd->tickCount = backtrack.commandTick(memory, best.pose.simulationTime);
+    else if (cmd->buttons & csgo::UserCmd::IN_ATTACK)
+        cmd->tickCount = backtrack.drawnTick(memory);
 
     Misc::AimInfo info;
     info.target = best.index;
