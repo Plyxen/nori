@@ -1768,6 +1768,11 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
             input.speed = entity.velocity().length2D();
             input.time = memory.globalVars->realtime;
             input.maxDesync = entity.getMaxDesyncAngle();
+            if (const auto weapon = csgo::Entity::from(retSpoofGadgets->client, entity.getActiveWeapon()); weapon.getPOD() != nullptr && weapon.isGun()) {
+                input.lastShotTime = weapon.lastShotTime();
+                if (const auto weaponData = weapon.getWeaponData())
+                    input.cycleTime = weaponData->cycletime;
+            }
             input.hiddenSide = player.active && moved ? hiddenSide(engineInterfaces.engineTrace(), entity, eyeYaw) : 0;
             player.update(input);
 
