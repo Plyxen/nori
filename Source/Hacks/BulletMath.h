@@ -42,8 +42,14 @@ struct Capsule {
     return length > 0.0001f ? v * (1.0f / length) : csgo::Vector{ 0.0f, 0.0f, 0.0f };
 }
 
+// The part of a player a hitbox belongs to
+struct BodyPart : Capsule {
+    int hitgroup = 0;
+};
+
+// The distance at which the ray enters the capsule, below 0 if it passes by.
 // direction has to be a unit vector; the ray has no end
-[[nodiscard]] inline bool rayHitsCapsule(const csgo::Vector& origin, const csgo::Vector& direction, const Capsule& capsule) noexcept
+[[nodiscard]] inline float rayCapsuleDistance(const csgo::Vector& origin, const csgo::Vector& direction, const Capsule& capsule) noexcept
 {
     // closest points of the ray and the capsule's segment
     const auto segment = capsule.end - capsule.start;
@@ -63,7 +69,28 @@ struct Capsule {
     onRay = (std::max)(b * onSegment - d, 0.0f);
 
     const auto difference = (origin + direction * onRay) - (capsule.start + segment * onSegment);
-    return difference.squareLength() <= capsule.radius * capsule.radius;
+    const float depth = capsule.radius * capsule.radius - difference.squareLength();
+    return depth >= 0.0f ? (std::max)(onRay - std::sqrt(depth), 0.0f) : -1.0f;
+}
+
+[[nodiscard]] inline bool rayHitsCapsule(const csgo::Vector& origin, const csgo::Vector& direction, const Capsule& capsule) noexcept
+{
+    return rayCapsuleDistance(origin, direction, capsule) >= 0.0f;
+}
+
+// The hitgroup a bullet along the ray hits first, 0 if it passes by
+template <typename Range>
+[[nodiscard]] inline int hitgroupOnRay(const csgo::Vector& origin, const csgo::Vector& direction, const Range& parts) noexcept
+{
+    int hitgroup = 0;
+    float nearest = 0.0f;
+    for (const auto& part : parts) {
+        if (const float distance = rayCapsuleDistance(origin, direction, part); distance >= 0.0f && (!hitgroup || distance < nearest)) {
+            hitgroup = part.hitgroup;
+            nearest = distance;
+        }
+    }
+    return hitgroup;
 }
 
 // Offsets of a bullet from the aim direction, spread evenly over what the game can roll: it picks a random

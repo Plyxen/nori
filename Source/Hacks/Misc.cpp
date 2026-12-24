@@ -1362,7 +1362,7 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
             }
         }
 
-        if (!player.leaveAlone())
+        if (!player.leaveAlone(eyeYaw, entity.lby()))
             animState->goalFeetYaw = std::remainder(eyeYaw + player.side * entity.getMaxDesyncAngle(), 360.0f);
     }
 #endif
@@ -1377,21 +1377,11 @@ float Misc::resolverOffset(int entityIndex) noexcept
     return entity.getPOD() != nullptr ? resolverPlayers[entityIndex].side * entity.getMaxDesyncAngle() : 0.0f;
 }
 
-[[nodiscard]] static int sideOf(float resolverOffset) noexcept
+const resolver::Player* Misc::resolvedPlayer(int entityIndex) const noexcept
 {
-    return resolverOffset > 0.0f ? 1 : resolverOffset < 0.0f ? -1 : 0;
-}
-
-void Misc::resolverOnMiss(int entityIndex, float offset) noexcept
-{
-    if (entityIndex >= 1 && entityIndex <= 64)
-        resolverPlayers[entityIndex].missed(sideOf(offset));
-}
-
-void Misc::resolverOnHit(int entityIndex, float offset) noexcept
-{
-    if (entityIndex >= 1 && entityIndex <= 64)
-        resolverPlayers[entityIndex].hit(sideOf(offset));
+    if (!miscConfig.resolver || entityIndex < 1 || entityIndex > 64 || !resolverPlayers[entityIndex].active)
+        return nullptr;
+    return &resolverPlayers[entityIndex];
 }
 
 void Misc::resetResolver() noexcept
@@ -1523,6 +1513,7 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     shot.aimPoint = aim->point;
     shot.resolverOffset = aim->resolverOffset;
     shot.body = aim->body;
+    shot.sidePoses = aim->sidePoses;
 
     const auto punch = weapon.requiresRecoilControl() ? player.getAimPunch() : csgo::Vector{ };
     const auto error = Aimbot::calculateRelativeAngle(shot.eyePosition, shot.aimPoint, cmd->viewangles + punch);
@@ -1560,7 +1551,11 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
         name = info.name;
 
     char buffer[256];
-    switch (shot_tracker::missReason(shot)) {
+    const auto reason = shot_tracker::missReason(shot);
+    if (reason != shot_tracker::MissReason::AimNotOnTarget && reason != shot_tracker::MissReason::Blocked && resolvedPlayer(shot.target))
+        resolverPlayers[shot.target].shotResult(shot.resolverFits(0));
+
+    switch (reason) {
     case shot_tracker::MissReason::AimNotOnTarget:
         std::snprintf(buffer, sizeof(buffer), "Missed %s -> aim was not on the target yet (%.0fu beside it)", name.c_str(), shot.aimError);
         break;
@@ -1571,12 +1566,10 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
         std::snprintf(buffer, sizeof(buffer), "Missed %s -> spread (%.1fu beside the target)", name.c_str(), shot.missDistance);
         break;
     case shot_tracker::MissReason::Resolver:
-        if (miscConfig.resolver && shot.target >= 1 && shot.target <= 64 && resolverPlayers[shot.target].active) {
-            std::snprintf(buffer, sizeof(buffer), "Missed %s -> resolver (offset %+.0f deg, %.1fu beside the aim point) - switching", name.c_str(), shot.resolverOffset, shot.missDistance);
-            resolverOnMiss(shot.target, shot.resolverOffset);
-        } else {
+        if (resolvedPlayer(shot.target))
+            std::snprintf(buffer, sizeof(buffer), "Missed %s -> resolver (offset %+.0f deg, %.1fu beside the aim point)", name.c_str(), shot.resolverOffset, shot.missDistance);
+        else
             std::snprintf(buffer, sizeof(buffer), "Missed %s -> they were somewhere else (%.1fu beside the aim point)", name.c_str(), shot.missDistance);
-        }
         break;
     }
     logEvent(buffer, shot.details);
@@ -1614,13 +1607,10 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
     if (bullet) {
         if (const auto shot = shotTracker.hurt(memory.globalVars->realtime)) {
             details += shot->details;
-            if (miscConfig.resolver && shot->target == victim) {
-                if (shot->hitUnexpectedPart(hitgroup == 1)) {
+            if (shot->target == victim && resolvedPlayer(victim)) {
+                resolverPlayers[victim].shotResult(shot->resolverFits(hitgroup));
+                if (shot->hitUnexpectedPart(hitgroup == 1))
                     details += " | the body was turned differently";
-                    resolverOnMiss(victim, shot->resolverOffset);
-                } else if (hitgroup == 1) { // the chest and stomach are nearly in the same place for every side
-                    resolverOnHit(victim, shot->resolverOffset);
-                }
             }
         }
     }

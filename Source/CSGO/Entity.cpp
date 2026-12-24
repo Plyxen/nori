@@ -1,3 +1,6 @@
+#include <limits>
+#include <cmath>
+#include <algorithm>
 #include "Entity.h"
 
 #include "../Memory.h"
@@ -20,6 +23,38 @@ namespace csgo
 bool Entity::setupBones(matrix3x4* out, int maxBones, int boneMask, float currentTime) const noexcept
 {
     return getRenderable().setupBones(out, maxBones, boneMask, currentTime);
+}
+
+bool Entity::setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float currentTime, float feetYaw) const noexcept
+{
+#if IS_WIN32()
+    constexpr int bodyYaw = 11;
+
+    auto& angles = const_cast<Vector&>(getAbsAngle());
+    auto& pose = poseParameters()[bodyYaw];
+    const float previousYaw = angles.y;
+    const float previousPose = pose;
+    const auto forgetBones = [this] {
+        mostRecentBoneCounter() = 0;
+        lastBoneSetupTime() = -(std::numeric_limits<float>::max)();
+    };
+
+    // the upper body is turned back to the view, up to 60 degrees at the largest offset
+    const float limit = (std::max)(getMaxDesyncAngle(), 1.0f);
+    const float turnBack = std::clamp(std::remainder(eyeAngles().y - feetYaw, 360.0f) / limit, -1.0f, 1.0f);
+    angles.y = feetYaw;
+    pose = 0.5f + 0.5f * turnBack;
+
+    forgetBones();
+    const bool success = setupBones(out, maxBones, boneMask, currentTime);
+
+    angles.y = previousYaw;
+    pose = previousPose;
+    forgetBones();
+    return success;
+#else
+    return false;
+#endif
 }
 
 Vector Entity::getBonePosition(int bone) const noexcept

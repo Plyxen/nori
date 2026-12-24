@@ -113,6 +113,7 @@ struct Entity : GameClass<Entity, EntityPOD> {
     VIRTUAL_METHOD_V(CollideablePOD*, getCollideable, 3, (), ())
 
     VIRTUAL_METHOD(const Vector&, getAbsOrigin, WIN32_LINUX(10, 12), (), ())
+    VIRTUAL_METHOD(const Vector&, getAbsAngle, WIN32_LINUX(11, 13), (), ())
     VIRTUAL_METHOD(void, setModelIndex, WIN32_LINUX(75, 111), (int index), (index))
     VIRTUAL_METHOD(bool, getAttachment, WIN32_LINUX(84, 122), (int index, Vector& origin), (index, &origin))
     VIRTUAL_METHOD(Team, getTeamNumber, WIN32_LINUX(88, 128), (), ())
@@ -174,6 +175,8 @@ struct Entity : GameClass<Entity, EntityPOD> {
     }
 
     bool setupBones(matrix3x4* out, int maxBones, int boneMask, float currentTime) const noexcept;
+    // the bones if the body was turned to this yaw while the view stays where it is
+    bool setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float currentTime, float feetYaw) const noexcept;
     Vector getBonePosition(int bone) const noexcept;
 
     bool isVisible(const EngineTrace& engineTrace, const Vector& position = { }) const noexcept;
@@ -218,6 +221,11 @@ struct Entity : GameClass<Entity, EntityPOD> {
 
     NETVAR2(body, "CBaseAnimating", "m_nBody", int)
     NETVAR2(hitboxSet, "CBaseAnimating", "m_nHitboxSet", int)
+    NETVAR2(poseParameters, "CBaseAnimating", "m_flPoseParameter", float[24])
+#if IS_WIN32()
+    NETVAR_OFFSET2(mostRecentBoneCounter, "CBaseAnimating", "m_flPoseParameter", -0xE8, int)
+    NETVAR_OFFSET2(lastBoneSetupTime, "CBaseAnimating", "m_flPoseParameter", 0x1B0, float)
+#endif
 
     NETVAR2(modelIndex, "CBaseEntity", "m_nModelIndex", unsigned)
     NETVAR2(origin, "CBaseEntity", "m_vecOrigin", Vector)

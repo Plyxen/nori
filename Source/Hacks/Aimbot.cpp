@@ -3,6 +3,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "Aimbot.h"
@@ -189,9 +190,8 @@ static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const Oth
 
 namespace
 {
-    struct HitboxCapsule : bullet_math::Capsule {
+    struct HitboxCapsule : bullet_math::BodyPart {
         int hitbox = 0;
-        int hitgroup = 0;
     };
 
     struct Pose {
@@ -222,6 +222,8 @@ namespace
         float score = 0.0f;
         float damage = 0.0f;
         float neededDamage = 0.0f;
+        std::array<Pose, 3> sidePoses;
+        bool sidePosesKnown = false;
         bool readyToShoot = false; // likely enough to hit already, not only once we are more accurate
     };
 }
@@ -353,7 +355,17 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
     Target best;
 
+    // the three ways the body can be turned, see resolver::Sides
+    std::array<Pose, 3> sidePoses;
+    const resolver::Player* resolved = nullptr; // set if the poses are known
+
     const auto scanPose = [&](const csgo::Entity& entity, int index, const Pose& pose) noexcept {
+        std::array<float, 11> hitgroupDamage{ };
+        if (resolved) {
+            for (int i = 0; i < static_cast<int>(hitgroupDamage.size()); ++i)
+                hitgroupDamage[i] = scaleDamage(100.0f, i, entity, activeWeapon, *weaponData);
+        }
+
         const float health = static_cast<float>(entity.health());
         const float neededDamage = cfg.killshot ? health : (std::min)(static_cast<float>(cfg.minDamage), health);
         bool found = false;
@@ -382,11 +394,26 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 // what the bullet is worth: the health it takes, more if it kills, by how likely it is to hit
                 const float chance = bullet_math::roughHitChance(point.radius, (point.position - eyePosition).length(), inaccuracy, spread);
                 const bool ready = cfg.hitChance <= 0 || chance * 115.0f >= static_cast<float>(cfg.hitChance); // the guess is a little low
-                const float score = chance * ((std::min)(scan.damage, health) / health * 100.0f + (scan.damage >= health ? 100.0f : 0.0f)) - fov * 0.05f;
+                const auto worth = [health](float damage) { return (std::min)(damage, health) / health * 100.0f + (damage >= health ? 100.0f : 0.0f); };
+                float value = worth(scan.damage);
+                if (resolved) {
+                    // the point is worth less if it would only hit with the body on the side we believe in
+                    const auto direction = bullet_math::unit(point.position - eyePosition);
+                    const auto damageOf = [&](int hitgroup) { return hitgroup > 0 && hitgroup < static_cast<int>(hitgroupDamage.size()) ? hitgroupDamage[hitgroup] : 0.0f; };
+                    value *= resolved->probability[resolver::Player::index(resolved->side)];
+                    for (const int side : { -1, 0, 1 }) {
+                        if (side == resolved->side)
+                            continue;
+                        const auto& other = sidePoses[resolver::Player::index(side)];
+                        const int hitgroup = bullet_math::hitgroupOnRay(eyePosition, direction, std::span{ other.capsules }.first(other.count));
+                        value += resolved->probability[resolver::Player::index(side)] * worth(scan.damage * damageOf(hitgroup) / (std::max)(damageOf(capsule->hitgroup), 1.0f));
+                    }
+                }
+                const float score = chance * value - fov * 0.05f;
                 if (bestDamage && best.entity && (ready != best.readyToShoot ? !ready : score <= best.score))
                     continue;
 
-                best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, neededDamage, ready };
+                best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, neededDamage, sidePoses, resolved != nullptr, ready };
                 found = true;
                 if (!bestDamage && cfg.bone) // the other points are only for when the middle is covered
                     break;
@@ -411,8 +438,24 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         if (!entity.setupBones(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime))
             continue;
 
-        if (scanPose(entity, i, makePose(bones, *hitboxSet, -1.0f)))
+        const auto pose = makePose(bones, *hitboxSet, -1.0f);
+        resolved = misc.resolvedPlayer(i);
+        if (resolved) {
+            const float limit = entity.getMaxDesyncAngle();
+            for (const int side : { -1, 0, 1 }) {
+                if (entity.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, std::remainder(entity.eyeAngles().y + side * limit, 360.0f))) {
+                    sidePoses[resolver::Player::index(side)] = makePose(bones, *hitboxSet, -1.0f);
+                } else {
+                    resolved = nullptr;
+                    break;
+                }
+            }
+        }
+
+        if (scanPose(entity, i, pose))
             continue;
+
+        resolved = nullptr; // the poses are the ones of now, not of the records
 
         // Not to be hit now, so try where the player was: the oldest moment the server still accepts, then the middle
         const auto records = backtrack.getRecords(i);
@@ -483,7 +526,19 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     if (best.pose.simulationTime >= 0.0f)
         cmd->tickCount = backtrack.commandTick(memory, best.pose.simulationTime);
 
-    misc.shotDebugAim({ best.index, best.point.position, misc.resolverOffset(best.index), best.point.hitbox, best.damage, hitChance, best.fov, { best.pose.capsules.begin(), best.pose.capsules.begin() + best.pose.count }, weaponIndex });
+    Misc::AimInfo info;
+    info.target = best.index;
+    info.point = best.point.position;
+    info.resolverOffset = misc.resolverOffset(best.index);
+    info.hitbox = best.point.hitbox;
+    info.damage = best.damage;
+    info.hitChance = hitChance;
+    info.fov = best.fov;
+    info.body.assign(best.pose.capsules.begin(), best.pose.capsules.begin() + best.pose.count);
+    for (std::size_t i = 0; best.sidePosesKnown && i < info.sidePoses.size(); ++i)
+        info.sidePoses[i].assign(best.sidePoses[i].capsules.begin(), best.sidePoses[i].capsules.begin() + best.sidePoses[i].count);
+    info.weaponIndex = weaponIndex;
+    misc.shotDebugAim(info);
 
     lastAngles = stillTurning ? cmd->viewangles : csgo::Vector{ 0.0f, 0.0f, 0.0f };
     lastCommand = cmd->commandNumber;
