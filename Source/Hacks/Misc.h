@@ -168,6 +168,7 @@ public:
     json toJson() noexcept;
     void fromJson(const json& j) noexcept;
     void resetConfig() noexcept;
+    void useThemeColors() noexcept;
 
     bool unhook = false; // stays set, everything ends with it
 

@@ -21,6 +21,7 @@
 #include "GameData.h"
 #include "Helpers.h"
 #include "Memory.h"
+#include "RiceTheme.h"
 #include "CSGO/GlobalVars.h"
 #include "CSGO/Engine.h"
 
@@ -72,9 +73,13 @@ void Helpers::convertHSVtoRGB(float h, float s, float v, float& outR, float& out
 
 void Helpers::healthColor(float fraction, float& outR, float& outG, float& outB) noexcept
 {
-    constexpr auto greenHue = 1.0f / 3.0f;
-    constexpr auto redHue = 0.0f;
-    convertHSVtoRGB(std::lerp(redHue, greenHue, fraction), 1.0f, 1.0f, outR, outG, outB);
+    // red, yellow at half health, green
+    const ImVec4 from = ImGui::ColorConvertU32ToFloat4(fraction < 0.5f ? rice::red : rice::yellow);
+    const ImVec4 to = ImGui::ColorConvertU32ToFloat4(fraction < 0.5f ? rice::yellow : rice::green);
+    const float t = fraction < 0.5f ? fraction * 2.0f : fraction * 2.0f - 1.0f;
+    outR = std::lerp(from.x, to.x, t);
+    outG = std::lerp(from.y, to.y, t);
+    outB = std::lerp(from.z, to.z, t);
 }
 
 unsigned int Helpers::healthColor(float fraction) noexcept

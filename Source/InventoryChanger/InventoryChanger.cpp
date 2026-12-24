@@ -141,7 +141,50 @@ static std::optional<std::list<inventory_changer::inventory::Item>::const_iterat
     }
 }
 
-static void applyGloves(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const inventory_changer::backend::BackendSimulator& backend, const csgo::CSPlayerInventory& localInventory, const csgo::Entity& local) noexcept
+// Without the item server the game has no list to put our items in, and they all get the ID 0.
+// Then the paint is written on the weapon itself. Returns true when the game has to build the paint again.
+static bool applyPaintWithoutItemServer(const inventory_changer::game_items::Storage& gameItemStorage, const inventory_changer::inventory::Item& item, const csgo::Entity& weapon) noexcept
+{
+    if (!item.gameItem().isSkin() && !item.gameItem().isGloves())
+        return false;
+
+    const auto paintKit = gameItemStorage.getPaintKit(item.gameItem()).id;
+    auto seed = 1;
+    auto wear = 0.0f;
+    auto statTrak = -1;
+    if (const auto skin = get<inventory_changer::inventory::Skin>(item)) {
+        seed = skin->seed;
+        wear = skin->wear;
+        statTrak = skin->statTrak;
+    } else if (const auto gloves = get<inventory_changer::inventory::Gloves>(item)) {
+        seed = gloves->seed;
+        wear = gloves->wear;
+    }
+
+    const auto changed = weapon.fallbackPaintKit() != paintKit || weapon.fallbackSeed() != seed || weapon.fallbackWear() != wear || weapon.fallbackStatTrak() != statTrak;
+
+    constexpr auto noItem = std::uint32_t(-1); // makes the game use the fallback values
+    weapon.itemIDHigh() = noItem;
+    weapon.fallbackPaintKit() = paintKit;
+    weapon.fallbackSeed() = seed;
+    weapon.fallbackWear() = wear;
+    weapon.fallbackStatTrak() = statTrak;
+    if (statTrak > -1 && !Helpers::isKnife(weapon.itemDefinitionIndex()))
+        weapon.entityQuality() = 9;
+    return changed;
+}
+
+static void rebuildPaint(const csgo::Entity& weapon) noexcept
+{
+    // FIXME: This leaks game memory
+    weapon.econItemView().visualDataProcessors().size = 0;
+    weapon.econItemView().customMaterials().size = 0;
+    //
+
+    weapon.getNetworkable().postDataUpdate(0);
+}
+
+static void applyGloves(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const inventory_changer::backend::BackendSimulator& backend, const inventory_changer::game_items::Storage& gameItemStorage, const csgo::CSPlayerInventory& localInventory, const csgo::Entity& local) noexcept
 {
     const auto optionalItem = getItemFromLoadout(backend.getLoadout(), local.getTeamNumber(), 41);
     if (!optionalItem.has_value())
@@ -187,7 +230,9 @@ static void applyGloves(const EngineInterfaces& engineInterfaces, const ClientIn
         dataUpdated = true;
     }
 
-    if (glove.itemID() != static_cast<csgo::ItemId>(*itemID)) {
+    if (static_cast<csgo::ItemId>(*itemID) == 0) {
+        dataUpdated |= applyPaintWithoutItemServer(gameItemStorage, *item, glove);
+    } else if (glove.itemID() != static_cast<csgo::ItemId>(*itemID)) {
         glove.itemIDHigh() = std::uint32_t(static_cast<csgo::ItemId>(*itemID) >> 32);
         glove.itemIDLow() = std::uint32_t(static_cast<csgo::ItemId>(*itemID) & 0xFFFFFFFF);
         dataUpdated = true;
@@ -207,7 +252,7 @@ static void applyGloves(const EngineInterfaces& engineInterfaces, const ClientIn
     }
 }
 
-static void applyKnife(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const inventory_changer::backend::BackendSimulator& backend, const csgo::CSPlayerInventory& localInventory, const csgo::Entity& local) noexcept
+static void applyKnife(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const inventory_changer::backend::BackendSimulator& backend, const inventory_changer::game_items::Storage& gameItemStorage, const csgo::CSPlayerInventory& localInventory, const csgo::Entity& local) noexcept
 {
     const auto localXuid = local.getSteamId(engineInterfaces.getEngine());
 
@@ -248,6 +293,9 @@ static void applyKnife(const EngineInterfaces& engineInterfaces, const ClientInt
                 weapon.getNetworkable().preDataUpdate(0);
             }
         }
+
+        if (static_cast<csgo::ItemId>(*itemID) == 0 && applyPaintWithoutItemServer(gameItemStorage, *item, weapon))
+            rebuildPaint(weapon);
     }
 
     const auto viewModel = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntityFromHandle(local.viewModel()));
@@ -269,6 +317,19 @@ static void applyKnife(const EngineInterfaces& engineInterfaces, const ClientInt
         return;
 
     worldModel.modelIndex() = engineInterfaces.getModelInfo().getModelIndex(csgo::EconItemDefinition::from(retSpoofGadgets->client, def).getWorldDisplayModel());
+}
+
+// Without the item server the game always hands out the default weapon of a slot, and servers give weapons directly.
+// So a weapon that isn't the equipped one of its slot gets the newest skin made for it.
+static std::optional<std::list<inventory_changer::inventory::Item>::const_iterator> findSkinForWeapon(const inventory_changer::backend::BackendSimulator& backend, WeaponId weaponID) noexcept
+{
+    const auto& inventory = backend.getInventory();
+    for (auto it = inventory.cend(); it != inventory.cbegin();) {
+        --it;
+        if (it->gameItem().isSkin() && it->gameItem().getWeaponID() == weaponID && backend.getItemID(it) == inventory_changer::ItemId{})
+            return it;
+    }
+    return {};
 }
 
 static void applyWeapons(const inventory_changer::InventoryChanger& inventoryChanger, const csgo::Engine& engine, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::CSPlayerInventory& localInventory, const csgo::Entity& local) noexcept
@@ -296,13 +357,13 @@ static void applyWeapons(const inventory_changer::InventoryChanger& inventoryCha
             continue;
 
         const auto loadoutSlot = csgo::EconItemDefinition::from(retSpoofGadgets->client, def).getLoadoutSlot(localTeam);
-        const auto optionalItem = getItemFromLoadout(inventoryChanger.getBackend().getLoadout(), localTeam, loadoutSlot);
+        auto optionalItem = getItemFromLoadout(inventoryChanger.getBackend().getLoadout(), localTeam, loadoutSlot);
+        if (!optionalItem.has_value() || (*optionalItem)->gameItem().getWeaponID() != definitionIndex)
+            optionalItem = findSkinForWeapon(inventoryChanger.getBackend(), definitionIndex);
         if (!optionalItem.has_value())
             continue;
-        
+
         const auto& item = *optionalItem;
-        if (definitionIndex != item->gameItem().getWeaponID())
-            continue;
 
         const auto itemID = inventoryChanger.getBackend().getItemID(item);
         if (!itemID.has_value())
@@ -311,6 +372,8 @@ static void applyWeapons(const inventory_changer::InventoryChanger& inventoryCha
         weapon.accountID() = localInventory.getAccountID();
         weapon.itemIDHigh() = std::uint32_t(static_cast<csgo::ItemId>(*itemID) >> 32);
         weapon.itemIDLow() = std::uint32_t(static_cast<csgo::ItemId>(*itemID) & 0xFFFFFFFF);
+        if (static_cast<csgo::ItemId>(*itemID) == 0 && applyPaintWithoutItemServer(inventoryChanger.getGameItemLookup().getStorage(), *item, weapon))
+            rebuildPaint(weapon);
     }
 }
 
@@ -324,7 +387,7 @@ static void onPostDataUpdateStart(const inventory_changer::InventoryChanger& inv
     if (localInventory.getPOD() == nullptr)
         return;
 
-    applyKnife(engineInterfaces, clientInterfaces, interfaces, memory, inventoryChanger.getBackend(), localInventory, local);
+    applyKnife(engineInterfaces, clientInterfaces, interfaces, memory, inventoryChanger.getBackend(), inventoryChanger.getGameItemLookup().getStorage(), localInventory, local);
     applyWeapons(inventoryChanger, engineInterfaces.getEngine(), clientInterfaces, interfaces, memory, localInventory, local);
 }
 
@@ -1133,7 +1196,7 @@ void InventoryChanger::run(const Memory& memory, csgo::FrameStage stage) noexcep
         return;
 
     if (localPlayer)
-        applyGloves(engineInterfaces, clientInterfaces, otherInterfaces, memory, backend, localInventory, localPlayer.get());
+        applyGloves(engineInterfaces, clientInterfaces, otherInterfaces, memory, backend, getGameItemLookup().getStorage(), localInventory, localPlayer.get());
 
     applyMusicKit(memory, backend);
     applyPlayerAgent(*this, engineInterfaces.getModelInfo(), clientInterfaces, otherInterfaces, memory);

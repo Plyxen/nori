@@ -33,6 +33,7 @@ public:
     json toJson() noexcept;
     void fromJson(const json& j) noexcept;
     void resetConfig() noexcept;
+    void useThemeColors() noexcept;
 
     struct GlowItem : Color4 {
         bool enabled = false;

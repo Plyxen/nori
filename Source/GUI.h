@@ -50,6 +50,7 @@ private:
 
     void drawChamsGroup(Config& config) noexcept;
     void drawStyleGroup(Config& config, int column) noexcept;
+    void drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory, Config& config) noexcept;
     ImTextureID getWallpaper() noexcept;
 
     Texture wallpaper;
@@ -57,6 +58,7 @@ private:
     ImGuiContext* gameContext = nullptr;
 
     float timeToNextConfigRefresh = 0.1f;
+    float timeToNextSkinRefresh = 0.5f;
 };
 
 inline std::optional<GUI> gui;

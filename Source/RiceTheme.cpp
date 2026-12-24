@@ -1,8 +1,14 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <string_view>
 #include <system_error>
+
+#ifdef _WIN32
+#include <Windows.h>
+#include <ShlObj.h>
+#endif
 
 #include "RiceTheme.h"
 #include "imgui/imgui_internal.h"
@@ -12,13 +18,6 @@ namespace
 {
     ImVec4 white(float alpha) noexcept { return ImVec4{ 1.0f, 1.0f, 1.0f, alpha }; }
     ImVec4 solid(float value, float alpha = 1.0f) noexcept { return ImVec4{ value, value, value, alpha }; }
-
-    std::string lower(const char* text)
-    {
-        std::string result{ text };
-        std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return result;
-    }
 
     float textWidth(const std::string& text) noexcept { return ImGui::CalcTextSize(text.c_str()).x; }
 
@@ -220,6 +219,13 @@ namespace
     constexpr const char* hudName = "nori";
 }
 
+std::string rice::lower(const char* text)
+{
+    std::string result{ text };
+    std::ranges::transform(result, result.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }); // the rest may be UTF-8
+    return result;
+}
+
 void rice::applyTheme() noexcept
 {
     ImGui::StyleColorsDark();
@@ -300,8 +306,18 @@ void rice::applyTheme() noexcept
     colors[ImGuiCol_ModalWindowDimBg] = ImVec4{ 0.0f, 0.0f, 0.0f, 0.55f };
 }
 
-ImFont* rice::addFonts(const std::filesystem::path& fontsDir, float size, const ImWchar* glyphRanges) noexcept
+ImFont* rice::addFonts(float size, const ImWchar* glyphRanges) noexcept
 {
+    std::filesystem::path fontsDir;
+#ifdef _WIN32
+    if (PWSTR folder; SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Fonts, 0, nullptr, &folder))) {
+        fontsDir = folder;
+        CoTaskMemFree(folder);
+    }
+#endif
+    if (fontsDir.empty())
+        return nullptr;
+
     ImFontAtlas* const atlas = ImGui::GetIO().Fonts;
     ImFontConfig cfg;
     cfg.SizePixels = size;
@@ -708,6 +724,22 @@ bool rice::gear() noexcept
     constexpr float width = 38.0f;
     beside(width);
     return ImGui::Button("...", ImVec2{ width, 0.0f });
+}
+
+void rice::hudTitle(const char* title) noexcept
+{
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float left = ImGui::GetWindowPos().x;
+    const float lineY = pos.y + ImGui::GetTextLineHeight() + 4.0f;
+    ImDrawList* const drawList = ImGui::GetWindowDrawList();
+
+    // the colors of the menu, which can be another one than ours
+    drawList->AddText(pos, ImGui::GetColorU32(ImGuiCol_TextDisabled), "#");
+    addBoldText(drawList, ImVec2{ pos.x + textWidth("# "), pos.y }, ImGui::GetColorU32(ImGuiCol_Text), title);
+    drawList->PushClipRectFullScreen();
+    drawList->AddLine(ImVec2{ left + 1.0f, lineY }, ImVec2{ left + ImGui::GetWindowWidth() - 1.0f, lineY }, ImGui::GetColorU32(ImGuiCol_Border));
+    drawList->PopClipRect();
+    ImGui::Dummy(ImVec2{ textWidth("# ") + textWidth(title) + 1.0f, ImGui::GetTextLineHeight() + 6.0f });
 }
 
 ImVec2 rice::statusBarSize(const std::vector<std::string>& segments) noexcept

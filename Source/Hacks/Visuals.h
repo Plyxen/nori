@@ -39,7 +39,8 @@ public:
     bool thirdpersonAA() const noexcept;
 
     void inverseRagdollGravity() noexcept;
-    void colorWorld() noexcept;
+    void colorWorld(bool unhooking) noexcept;
+    void updateFog(bool unhooking) noexcept;
     void modifySmoke(csgo::FrameStage stage) noexcept;
     void thirdperson() noexcept;
     void removeVisualRecoil(csgo::FrameStage stage) noexcept;
@@ -81,6 +82,8 @@ public:
     json toJson() noexcept;
     void fromJson(const json& j) noexcept;
     void resetConfig() noexcept;
+    void useThemeColors() noexcept;
+    void useDarkWorld() noexcept;
 
     template <typename Configurator>
     void configure(Configurator& configurator)

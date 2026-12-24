@@ -57,13 +57,16 @@ struct VisualsConfig {
     float brightness{ 0.0f };
     ColorToggle3 world;
     ColorToggle3 sky;
+    ColorToggle3 fog{ theme::rgb(24, 24, 26) };
+    int fogDistance{ 3500 };
+    float fogDensity{ 0.8f };
     bool deagleSpinner{ false };
     int screenEffect{ 0 };
     int hitEffect{ 0 };
     float hitEffectTime{ 0.6f };
     int hitMarker{ 0 };
     float hitMarkerTime{ 0.6f };
-    ColorToggle molotovHull{ 1.0f, 0.27f, 0.0f, 0.3f };
+    ColorToggle molotovHull{ theme::rgb(222, 127, 137, 0.3f) };
 } visualsConfig;
 
 static void from_json(const json& j, VisualsConfig& v)
@@ -80,6 +83,9 @@ static void from_json(const json& j, VisualsConfig& v)
     read(j, "Brightness", v.brightness);
     read<value_t::object>(j, "World", v.world);
     read<value_t::object>(j, "Sky", v.sky);
+    read<value_t::object>(j, "Fog", v.fog);
+    read(j, "Fog distance", v.fogDistance);
+    read(j, "Fog density", v.fogDensity);
     read(j, "Deagle spinner", v.deagleSpinner);
     read(j, "Screen effect", v.screenEffect);
     read(j, "Hit effect", v.hitEffect);
@@ -105,6 +111,9 @@ static void to_json(json& j, VisualsConfig& o)
     WRITE("Brightness", brightness);
     WRITE("World", world);
     WRITE("Sky", sky);
+    WRITE("Fog", fog);
+    WRITE("Fog distance", fogDistance);
+    WRITE("Fog density", fogDensity);
     WRITE("Deagle spinner", deagleSpinner);
     WRITE("Screen effect", screenEffect);
     WRITE("Hit effect", hitEffect);
@@ -155,7 +164,7 @@ bool Visuals::isDeagleSpinnerOn() noexcept
 
 bool Visuals::shouldRemoveFog() noexcept
 {
-    return noFog;
+    return noFog && !visualsConfig.fog.enabled;
 }
 
 float Visuals::viewModelFov() noexcept
@@ -179,18 +188,46 @@ void Visuals::inverseRagdollGravity() noexcept
     csgo::ConVar::from(retSpoofGadgets->client, ragdollGravity).setValue(inverseRagdollGravity_ ? -600 : 600);
 }
 
-void Visuals::colorWorld() noexcept
+// Models with clouds that some maps, like Dust II, Mirage and Nuke, put in front of the skybox
+[[nodiscard]] static bool isSkyDome(std::string_view materialName) noexcept
 {
-    // colors stay on the materials, so paint them white once after turning a color off
-    static bool worldColored = false;
-    static bool skyColored = false;
-    const bool restoreWorld = worldColored && !visualsConfig.world.enabled;
-    const bool restoreSky = skyColored && !visualsConfig.sky.enabled;
-    worldColored = visualsConfig.world.enabled;
-    skyColored = visualsConfig.sky.enabled;
+    if (!materialName.starts_with("models/props/"))
+        return false;
+    constexpr std::array parts{ std::string_view{ "/sky_" }, std::string_view{ "skydome" }, std::string_view{ "/dome001" }, std::string_view{ "clouds" } };
+    return std::ranges::any_of(parts, [materialName](std::string_view part) { return materialName.find(part) != materialName.npos; });
+}
 
-    if (!worldColored && !skyColored && !restoreWorld && !restoreSky)
+void Visuals::colorWorld(bool unhooking) noexcept
+{
+    constexpr std::tuple white{ 1.0f, 1.0f, 1.0f };
+    const auto colorOf = [&](const ColorToggle3& setting) -> std::tuple<float, float, float> {
+        const auto& color = setting.asColor3();
+        if (unhooking || !setting.enabled)
+            return white;
+        if (color.rainbow)
+            return rainbowColor(memory.globalVars->realtime, color.rainbowSpeed);
+        return { color.color[0], color.color[1], color.color[2] };
+    };
+
+    const std::tuple wanted{ colorOf(visualsConfig.world), colorOf(visualsConfig.sky), skyboxChanger.enabled && !unhooking };
+    static std::tuple applied{ white, white, false };
+    static int framesUntilRepeat = 0;
+
+    // Colors stay on the materials. Again from time to time, because the game loads new ones.
+    if (wanted == applied && (wanted == std::tuple{ white, white, false } || --framesUntilRepeat > 0))
         return;
+    framesUntilRepeat = 32;
+
+    const auto& [world, sky, hideDomes] = wanted;
+    const bool changeWorld = world != white || std::get<0>(applied) != white;
+    const bool changeSky = sky != white || std::get<1>(applied) != white;
+    const bool changeDomes = hideDomes || std::get<2>(applied);
+
+    // otherwise the game draws most props in one go and leaves out their color
+    if (changeWorld) {
+        if (static const auto drawSpecificProp = interfaces.getCvar().findVar(csgo::r_DrawSpecificStaticProp))
+            csgo::ConVar::from(retSpoofGadgets->client, drawSpecificProp).setValue(world != white ? 0 : -1);
+    }
 
     for (short h = interfaces.getMaterialSystem().firstMaterial(); h != interfaces.getMaterialSystem().invalidMaterial(); h = interfaces.getMaterialSystem().nextMaterial(h)) {
         const auto mat = csgo::Material::from(retSpoofGadgets->client, interfaces.getMaterialSystem().getMaterial(h));
@@ -200,23 +237,53 @@ void Visuals::colorWorld() noexcept
 
         const std::string_view textureGroup = mat.getTextureGroupName();
 
-        const bool isWorld = textureGroup.starts_with("World") || textureGroup.starts_with("StaticProp");
-        const bool isSky = textureGroup.starts_with("SkyBox");
-
-        if ((restoreWorld && isWorld) || (restoreSky && isSky)) {
-            mat.colorModulate(1.0f, 1.0f, 1.0f);
-        } else if (visualsConfig.world.enabled && isWorld) {
-            if (visualsConfig.world.asColor3().rainbow)
-                mat.colorModulate(rainbowColor(memory.globalVars->realtime, visualsConfig.world.asColor3().rainbowSpeed));
-            else
-                mat.colorModulate(visualsConfig.world.asColor3().color);
-        } else if (visualsConfig.sky.enabled && isSky) {
-            if (visualsConfig.sky.asColor3().rainbow)
-                mat.colorModulate(rainbowColor(memory.globalVars->realtime, visualsConfig.sky.asColor3().rainbowSpeed));
-            else
-                mat.colorModulate(visualsConfig.sky.asColor3().color);
+        if (textureGroup.starts_with("SkyBox")) {
+            if (changeSky)
+                mat.colorModulate(sky);
+        } else if (const bool isWorld = textureGroup.starts_with("World"), isProp = textureGroup.starts_with("StaticProp"); !isWorld && !isProp) {
+            continue;
+        } else if (isProp && isSkyDome(mat.getName())) {
+            if (changeSky)
+                mat.colorModulate(sky);
+            if (changeDomes)
+                mat.setMaterialVarFlag(MaterialVarFlag::NO_DRAW, hideDomes);
+        } else if (changeWorld) {
+            mat.colorModulate(world);
         }
     }
+    applied = wanted;
+}
+
+void Visuals::updateFog(bool unhooking) noexcept
+{
+    const auto& color = visualsConfig.fog.asColor3();
+    const bool enabled = visualsConfig.fog.enabled && !unhooking;
+    std::tuple<float, float, float> rgb{ color.color[0], color.color[1], color.color[2] };
+    if (color.rainbow)
+        rgb = rainbowColor(memory.globalVars->realtime, color.rainbowSpeed);
+
+    const std::tuple wanted{ enabled, rgb, visualsConfig.fogDistance, visualsConfig.fogDensity };
+    static std::remove_const_t<decltype(wanted)> applied{};
+    if (enabled == std::get<0>(applied) && (!enabled || wanted == applied))
+        return;
+    applied = wanted;
+
+    const auto set = [this](const char* name, auto value) noexcept {
+        if (const auto cvar = interfaces.getCvar().findVar(name))
+            csgo::ConVar::from(retSpoofGadgets->client, cvar).setValue(value);
+    };
+
+    const auto& [red, green, blue] = rgb;
+    const auto text = enabled ? std::to_string(static_cast<int>(red * 255.0f)) + ' ' + std::to_string(static_cast<int>(green * 255.0f)) + ' ' + std::to_string(static_cast<int>(blue * 255.0f)) : std::string{ "-1 -1 -1" };
+    for (const auto name : { csgo::fog_color, csgo::fog_colorskybox })
+        set(name, text.c_str());
+    for (const auto name : { csgo::fog_start, csgo::fog_startskybox })
+        set(name, enabled ? 0.0f : -1.0f);
+    for (const auto name : { csgo::fog_end, csgo::fog_endskybox })
+        set(name, enabled ? static_cast<float>(visualsConfig.fogDistance) : -1.0f);
+    for (const auto name : { csgo::fog_maxdensity, csgo::fog_maxdensityskybox })
+        set(name, enabled ? visualsConfig.fogDensity : -1.0f);
+    set(csgo::fog_override, enabled ? 1 : 0);
 }
 
 void Visuals::modifySmoke(csgo::FrameStage stage) noexcept
@@ -480,12 +547,13 @@ void Visuals::hitMarker(const csgo::GameEvent* event, ImDrawList* drawList) noex
 
     switch (visualsConfig.hitMarker) {
     case 1:
-        const auto& mid = ImGui::GetIO().DisplaySize / 2.0f;
-        constexpr auto color = IM_COL32(255, 255, 255, 255);
-        drawList->AddLine({ mid.x - 10, mid.y - 10 }, { mid.x - 4, mid.y - 4 }, color);
-        drawList->AddLine({ mid.x + 10.5f, mid.y - 10.5f }, { mid.x + 4.5f, mid.y - 4.5f }, color);
-        drawList->AddLine({ mid.x + 10.5f, mid.y + 10.5f }, { mid.x + 4.5f, mid.y + 4.5f }, color);
-        drawList->AddLine({ mid.x - 10, mid.y + 10 }, { mid.x - 4, mid.y + 4 }, color);
+        const ImVec2 mid = ImGui::GetIO().DisplaySize / 2.0f;
+        const float timeLeft = lastHitTime + visualsConfig.hitMarkerTime - memory.globalVars->realtime;
+        const float alpha = std::clamp(timeLeft / (std::max)(visualsConfig.hitMarkerTime * 0.5f, 0.01f), 0.0f, 1.0f); // fades out over the second half
+        for (const auto& [color, thickness] : { std::pair{ rice::grey(18, static_cast<int>(200 * alpha)), 3.5f }, std::pair{ rice::grey(235, static_cast<int>(255 * alpha)), 1.5f } }) {
+            for (const auto& direction : { ImVec2{ -1.0f, -1.0f }, ImVec2{ 1.0f, -1.0f }, ImVec2{ 1.0f, 1.0f }, ImVec2{ -1.0f, 1.0f } })
+                drawList->AddLine(mid + direction * 4.0f, mid + direction * 10.0f, color, thickness);
+        }
         break;
     }
 }
@@ -655,6 +723,13 @@ void Visuals::drawWorldGUI() noexcept
     rice::beginGroup("World", 0);
     ImGuiCustom::colorPicker("World color", visualsConfig.world);
     ImGuiCustom::colorPicker("Sky color", visualsConfig.sky);
+    ImGuiCustom::colorPicker("Fog", visualsConfig.fog);
+    if (visualsConfig.fog.enabled) {
+        rice::row("Fog distance");
+        ImGui::SliderInt("##Fog distance", &visualsConfig.fogDistance, 500, 10000, "%d");
+        rice::row("Fog density");
+        ImGui::SliderFloat("##Fog density", &visualsConfig.fogDensity, 0.0f, 1.0f, "%.2f");
+    }
     rice::toggle("Skybox", &skyboxChanger.enabled);
     rice::beside((std::min)(226.0f, ImGui::GetWindowContentRegionWidth() - 96.0f)); // keeps clear of the label in a narrow window
     ImGui::Combo("##Skybox", &skyboxChanger.skybox, SkyboxChanger::skyboxList.data(), SkyboxChanger::skyboxList.size());
@@ -794,6 +869,27 @@ void Visuals::fromJson(const json& j) noexcept
 
     LoadConfigurator configurator{ j };
     configure(configurator);
+}
+
+void Visuals::useThemeColors() noexcept
+{
+    bulletTracers.color.recolor(theme::text);
+    visualsConfig.molotovHull.asColor4().recolor(theme::red);
+}
+
+void Visuals::useDarkWorld() noexcept
+{
+    const auto turnOn = [](ColorToggle3& setting, float grey) noexcept {
+        setting = {};
+        setting.enabled = true;
+        setting.asColor3().color = { grey, grey, grey };
+    };
+    turnOn(visualsConfig.world, 0.3f);
+    turnOn(visualsConfig.sky, 0.2f);
+    visualsConfig.fog = VisualsConfig{}.fog;
+    visualsConfig.fog.enabled = true;
+    visualsConfig.fogDistance = VisualsConfig{}.fogDistance;
+    visualsConfig.fogDensity = VisualsConfig{}.fogDensity;
 }
 
 void Visuals::resetConfig() noexcept

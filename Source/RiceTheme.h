@@ -1,6 +1,5 @@
 #pragma once
 
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -23,12 +22,15 @@ namespace rice
     constexpr ImU32 hover = grey(255, 15);
     constexpr ImU32 red = IM_COL32(222, 127, 137, 255);
     constexpr ImU32 green = IM_COL32(114, 187, 142, 255);
+    constexpr ImU32 yellow = IM_COL32(222, 196, 127, 255);
     constexpr float corners = 3.0f;
 
     void applyTheme() noexcept;
 
     // Iosevka if it is installed, otherwise Consolas or Cascadia Mono. Returns nullptr if none could be loaded.
-    ImFont* addFonts(const std::filesystem::path& fontsDir, float size, const ImWchar* glyphRanges) noexcept;
+    ImFont* addFonts(float size, const ImWchar* glyphRanges) noexcept;
+
+    [[nodiscard]] std::string lower(const char* text); // the menu writes names in lower case
 
     // main window: title bar, sidebar with sections, content pane, status line.
     // A page with a section name starts that section. Without a wallpaper a drawn forest is used.
@@ -61,6 +63,9 @@ namespace rice
     void beside(float width) noexcept;                    // the next widget goes on the same row, left of what is there
     bool button(const char* label, float height = 0.0f) noexcept; // as wide as the group
     bool gear() noexcept;                                 // "..." button on the same row
+
+    // The heading of a HUD window without a title bar: "# title" and a line under it
+    void hudTitle(const char* title) noexcept;
 
     // HUD pieces. They draw into the current window at `pos`; the size functions tell how big to make it.
     ImVec2 statusBarSize(const std::vector<std::string>& segments) noexcept;

@@ -24,6 +24,10 @@ To load another version, unhook Nori in the menu or close the game first.
 
 Configs are saved in `Documents\Nori`. Make, load and save them on the **Configs** page of the menu. One named `default.json` is loaded at startup.
 
+Skins are not part of a config. They have their own files in `Documents\Nori\Skins`, so you can use any skins with any config. Choose, load and save them on the **Inventory** page or under **Skins** on the **Configs** page. The skins named `default.json` are loaded at startup. Skins that older versions saved inside a config are copied to a file with the same name. A ready-made grey and black set is in [Configs/Skins/Rice.json](Configs/Skins/Rice.json): copy it to `Documents\Nori\Skins\default.json`. A knife or weapon you already hold changes with the next round or purchase.
+
+**Use theme colors for the visuals** (Configs > Style) gives ESP, chams, glow, tracers and the HUD of the loaded config the colors of the menu. Save the config to keep them.
+
 Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attached to the releases as `Nori_HvH.json`, `Nori_Rage.json` and `Nori_Legit.json`. Put them into `Documents\Nori` and load one in the menu:
 
 | Config | For | What it uses |
@@ -73,6 +77,7 @@ Everything stays on your PC.
 | File | What is in it |
 |---|---|
 | `Documents\Nori\*.json` | your configs |
+| `Documents\Nori\Skins\*.json` | your skins |
 | `Documents\nori_players.json` | player profiles: Steam ID, name, anti-aim setups, shots, kills, and how often the signs for the side of their body were right. Delete them with **Forget everybody** in the options of Player profiles |
 | `shotlog.txt` next to the DLL | every shot, with the reason if it missed, and your settings |
 
@@ -87,12 +92,12 @@ Please send `shotlog.txt` from the folder of the DLL (or `Documents\nori_shotlog
 Open `Osiris.sln` with Visual Studio 2022 (Release, x86). The project file names toolset v142: if that one isn't installed, let Visual Studio retarget the project to v143, or build from the command line, where the toolset is given:
 
 ```
-MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0924 -m
+MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0925 -m
 ```
 
 The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /out:NoriLoader.exe NoriLoader.cs`
 
-For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.24` and attach the DLL (`Nori_v0924.dll`) and the configs. The loader takes the newest release by itself.
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.25` and attach the DLL (`Nori_v0925.dll`) and the configs. The loader takes the newest release by itself.
 
 ## Credits
 

@@ -241,7 +241,7 @@ void GlobalContext::initialize()
     randomGenerator.emplace();
     features.emplace(createFeatures(*memory, ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getEngineInterfaces(), getOtherInterfaces(), ClientPatternFinder{ clientPatternFinder }, EnginePatternFinder{ enginePatternFinder }, *randomGenerator));
     gui.emplace(); // sets the default look, so it has to come before the config loads the saved one
-    config.emplace(*features, getOtherInterfaces(), *memory);
+    config.emplace(*features, *memory);
     features->chams.setModelRenderHooks(&hooks->modelRenderHooks);
 
     gui->updateColors(*config);

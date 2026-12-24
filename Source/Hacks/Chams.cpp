@@ -224,3 +224,23 @@ void Chams::applyChams(const std::array<ChamsLayer, 7>& chams, int health, csgo:
         appliedChams = true;
     }
 }
+
+void Chams::useThemeColors() noexcept
+{
+    for (std::size_t i = 0; i < chamsMaterials.size(); ++i) {
+        const auto color = [category = static_cast<ChamsCategory>(i)](bool throughWalls) noexcept {
+            switch (category) {
+            using enum ChamsCategory;
+            case Enemies: return throughWalls ? theme::dim : theme::strong;
+            case Allies: return theme::faint;
+            case Planting: return theme::red;
+            case Defusing: return theme::green;
+            case Weapons: return theme::dim;
+            case Backtrack: return theme::faint;
+            default: return theme::text;
+            }
+        };
+        for (auto& layer : chamsMaterials[i].materials)
+            layer.color.recolor(color(layer.ignorez));
+    }
+}

@@ -26,19 +26,32 @@ struct Features;
 
 class Config {
 public:
-    Config(Features& features, const OtherInterfaces& interfaces, const Memory& memory) noexcept;
-    void load(const OtherInterfaces& interfaces, const Memory& memory, std::size_t, bool incremental) noexcept;
-    void load(const OtherInterfaces& interfaces, const Memory& memory, const char8_t* name, bool incremental) noexcept;
-    void save(const OtherInterfaces& interfaces, const Memory& memory, std::size_t) noexcept;
-    void add(const OtherInterfaces& interfaces, const Memory& memory, const char8_t*) noexcept;
+    Config(Features& features, const Memory& memory) noexcept;
+    void load(std::size_t, bool incremental) noexcept;
+    void load(const char8_t* name, bool incremental) noexcept;
+    void save(std::size_t) noexcept;
+    void add(const char8_t*) noexcept;
     void remove(std::size_t) noexcept;
     bool rename(std::size_t, std::u8string_view newName) noexcept;
-    void reset(const OtherInterfaces& interfaces, const Memory& memory) noexcept;
+    void reset() noexcept;
     void resetAimbot() noexcept;
     void resetTriggerbot() noexcept;
     void listConfigs() noexcept;
     void createConfigDir() const noexcept;
     void openConfigDir() const noexcept;
+
+    // Skins are kept apart from the configs, in files of their own, so any skins can be used with any config
+    void listSkins() noexcept;
+    // these return false if the file could not be read or written
+    bool loadSkins(const Memory& memory, const std::u8string& name) noexcept;
+    bool saveSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept;
+    bool addSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept;
+    bool removeSkins(const std::u8string& name) noexcept;
+    [[nodiscard]] bool skinsUnsaved(const OtherInterfaces& interfaces, const Memory& memory) const noexcept;
+    const auto& getLoadedSkins() const noexcept { return loadedSkins; }
+    const auto& getSkins() const noexcept { return skins; }
+
+    void useThemeColors() noexcept; // on everything drawn in the game
     void logSettings() noexcept; // writes the current settings to the shot log if they changed
 
     constexpr auto& getConfigs() noexcept
@@ -123,11 +136,17 @@ public:
     const auto& getFonts() const noexcept { return fonts; }
     Features& getFeatures() const noexcept { return features; }
 private:
+    bool keepOldSkins(const std::u8string& name, const json& config) const noexcept;
+
     std::vector<std::string> scheduledFonts{ "Default" };
     std::vector<std::string> systemFonts{ "Default" };
     std::unordered_map<std::string, Font> fonts;
     std::filesystem::path path;
+    std::filesystem::path skinsPath;
     std::vector<std::u8string> configs;
+    std::vector<std::u8string> skins;
+    std::u8string loadedSkins; // name of the file loaded or saved last
+    json savedSkins; // what is in it
     std::u8string loadedConfig; // the one last loaded or saved
     std::string loggedSettings;
     Features& features;
