@@ -2079,8 +2079,10 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
         learnFromShot(shot.target, fits, shot.fireTime);
         countSigns(shot, fits);
     }
-    if (const auto profile = profileOf(shot.target))
+    if (const auto profile = profileOf(shot.target)) {
         ++profile->shots;
+        profilesChanged = true;
+    }
 
     switch (reason) {
     case shot_tracker::MissReason::AimNotOnTarget:
@@ -2137,6 +2139,7 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
                 ++profile->shots;
                 ++profile->hits;
                 profile->heads += hitgroup == 1;
+                profilesChanged = true;
             }
             details += shot->details;
             if (shot->target == victim && resolvedPlayer(victim)) {
@@ -2173,11 +2176,15 @@ void Misc::shotDebugOnDeath(const csgo::GameEvent& event) noexcept
     const int attacker = engine.getPlayerForUserID(event.getInt("attacker"));
     const int me = localPlayer.get().getNetworkable().index();
     if (attacker == me && victim != me) {
-        if (const auto profile = profileOf(victim))
+        if (const auto profile = profileOf(victim)) {
             ++profile->kills;
+            profilesChanged = true;
+        }
     } else if (victim == me && attacker != me) {
-        if (const auto profile = profileOf(attacker))
+        if (const auto profile = profileOf(attacker)) {
             ++profile->deaths;
+            profilesChanged = true;
+        }
     }
 }
 
@@ -2368,6 +2375,9 @@ void Misc::learnFromShot(int player, const resolver::Sides& fits, float fireTime
 
 void Misc::updateProfiles() noexcept
 {
+    if (unhook)
+        return; // already saved
+
     static float nextUpdate = 0.0f;
     const auto time = memory.globalVars->realtime;
     if (time < nextUpdate && nextUpdate - time < 2.0f)

@@ -401,9 +401,9 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
     if (stage == csgo::FrameStage::RENDER_START) {
         features->misc.preserveKillfeed();
         features->misc.disablePanoramablur();
-        features->visuals.colorWorld(features->misc.unhook);
-        features->visuals.updateFog(features->misc.unhook);
-        if (!globalContext->removeListenersIfUnhooking()) {
+        features->visuals.colorWorld(onlyUndo);
+        features->visuals.updateFog(onlyUndo);
+        if (!onlyUndo || !globalContext->removeListenersIfUnhooking()) {
             features->misc.updateEventListeners();
             features->visuals.updateEventListeners();
         }

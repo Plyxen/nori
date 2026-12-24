@@ -492,6 +492,23 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     // the three ways the body can be turned, see resolver::Sides
     std::array<Pose, 3> sidePoses;
     const resolver::Player* resolved = nullptr; // set if the poses are known
+    csgo::StudioHitboxSet* sidePosesFor = nullptr; // set if they are still to be made. That takes a while, so only once something can be hit.
+    const auto makeSidePoses = [&](const csgo::Entity& entity, int index) noexcept {
+        auto& hitboxSet = *std::exchange(sidePosesFor, nullptr);
+        resolved = misc.resolvedPlayer(index);
+        if (!resolved)
+            return;
+        csgo::matrix3x4 bones[MAXSTUDIOBONES];
+        const float limit = entity.getMaxDesyncAngle();
+        for (const int side : { -1, 0, 1 }) {
+            if (entity.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, resolved->bodyYaw(side, entity.eyeAngles().y, limit))) {
+                sidePoses[resolver::Player::index(side)] = makePose(bones, hitboxSet, -1.0f);
+            } else {
+                resolved = nullptr;
+                return;
+            }
+        }
+    };
 
     WallBudget wallBudget{ .unknown = 12, .total = 40 };
     static int scanNumber = 0;
@@ -605,6 +622,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     startAgain = true;
                     break;
                 }
+
+                if (sidePosesFor)
+                    makeSidePoses(entity, index);
 
                 // what a bullet is worth: the health it takes, more if it kills, by how likely it is to hit there
                 const float damageScale = scan.damage / (std::max)(hitgroupDamage[scan.hitgroup], 1.0f);
@@ -869,26 +889,16 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             continue;
 
         const auto pose = makePose(bones, *hitboxSet, -1.0f);
-        resolved = misc.resolvedPlayer(i);
-        if (resolved) {
-            const float limit = entity.getMaxDesyncAngle();
-            for (const int side : { -1, 0, 1 }) {
-                if (entity.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, resolved->bodyYaw(side, entity.eyeAngles().y, limit))) {
-                    sidePoses[resolver::Player::index(side)] = makePose(bones, *hitboxSet, -1.0f);
-                } else {
-                    resolved = nullptr;
-                    break;
-                }
-            }
-        }
-
-        if (scanPose(entity, i, pose, 0))
+        resolved = nullptr;
+        sidePosesFor = hitboxSet;
+        const bool hittable = scanPose(entity, i, pose, 0);
+        sidePosesFor = nullptr; // the poses are the ones of now, not of the records
+        resolved = nullptr;
+        if (hittable)
             continue;
 
         if (lookAhead && !aboutToShow)
             aboutToShow = hittableAhead(entity, pose);
-
-        resolved = nullptr; // the poses are the ones of now, not of the records
 
         // Not to be hit now, so try where the player was: the oldest moment the server still accepts, then the middle
         const auto records = backtrack.getRecords(i);
@@ -902,7 +912,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             --oldest;
         for (const auto recordIndex : { oldest, records->size() / 2 }) {
             const auto& record = (*records)[recordIndex];
-            ++poseNumber;
+            if (++poseNumber == 2 && recordIndex == oldest)
+                break; // the same one again
             if (!backtrack.valid(engine, memory, record.simulationTime))
                 continue;
             if (const auto oldPose = makePose(record.matrix, *hitboxSet, record.simulationTime); !samePose(pose, oldPose) && scanPose(entity, i, oldPose, poseNumber)) {

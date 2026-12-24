@@ -213,17 +213,21 @@ void Visuals::colorWorld(bool unhooking) noexcept
 
     // a rainbow is another color every frame, and going through all materials takes a while
     const auto isRainbow = [](const ColorToggle3& setting) { return setting.enabled && setting.asColor3().rainbow; };
-    if (static int frame = 0; !unhooking && (isRainbow(visualsConfig.world) || isRainbow(visualsConfig.sky)) && ++frame % 4 != 0)
-        return;
+    const float time = memory.globalVars->realtime;
+    if (static float nextRainbow = 0.0f; !unhooking && (isRainbow(visualsConfig.world) || isRainbow(visualsConfig.sky))) {
+        if (time < nextRainbow && nextRainbow - time < 1.0f)
+            return;
+        nextRainbow = time + 0.1f;
+    }
 
     const std::tuple wanted{ colorOf(visualsConfig.world), colorOf(visualsConfig.sky), skyboxChanger.enabled && !unhooking };
     static std::tuple applied{ white, white, false };
-    static int framesUntilRepeat = 0;
+    static float nextRepeat = 0.0f;
 
     // Colors stay on the materials. Again from time to time, because the game loads new ones.
-    if (wanted == applied && (wanted == std::tuple{ white, white, false } || --framesUntilRepeat > 0))
+    if (wanted == applied && (wanted == std::tuple{ white, white, false } || (time < nextRepeat && nextRepeat - time < 2.0f)))
         return;
-    framesUntilRepeat = 32;
+    nextRepeat = time + 1.0f;
 
     const auto& [world, sky, hideDomes] = wanted;
     const bool changeWorld = world != white || std::get<0>(applied) != white;
