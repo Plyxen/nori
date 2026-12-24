@@ -11,6 +11,9 @@
 // simulation time moves by one tick per update are left alone. For the rest there are three possible bodies:
 // the full offset to either side, or none. Each has a probability, and the result of every shot is compared
 // with what should have happened if the body was there.
+//
+// Some players change the side whenever somebody shoots at them. So there are two explanations for the results of
+// our shots, that they stay or that they switch, and the one that predicted the results better counts more.
 namespace resolver
 {
 
@@ -28,6 +31,8 @@ struct Input {
     float lowerBodyYaw = 0.0f;
     float speed = 0.0f;
     int hiddenSide = 0;      // side on which the head is harder to see for us, 0 if there is no difference
+    float time = 0.0f;       // our clock, the same one as for the shots
+    float maxDesync = 58.0f;
 };
 
 // How well something fits to each of the three bodies: right of the view, no offset, left of the view
@@ -46,15 +51,42 @@ using Sides = std::array<float, 3>;
     return 0.1f + 0.8f * chance; // nothing is impossible, our hitboxes are never exactly where the server's are
 }
 
+// What everybody can see of somebody's anti-aim. It tells apart two configs without a single shot.
+struct Look {
+    float pitch = 0.0f;
+    float jitter = 0.0f;      // how far the view turns from one update to the next
+    float held = 0.0f;        // ticks per update
+    float bodyBreak = -1.0f;  // how often the lower body is turned away while standing, -1 if they didn't stand. Comes and goes with the same config
+
+    [[nodiscard]] bool similar(const Look& other) const noexcept
+    {
+        const auto close = [](float a, float b, float least) { return std::abs(a - b) <= (std::max)(least, 0.35f * (std::max)(a, b)); };
+        return std::abs(pitch - other.pitch) <= 25.0f && close(jitter, other.jitter, 12.0f) && close(held, other.held, 2.5f);
+    }
+};
+
+// What is worth knowing about somebody the next time we meet them
+struct Habits {
+    Sides sides{ 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f }; // where their body was, if they stay on a side
+    float switching = 0.0f;
+    int results = 0; // how many of our shots told us something
+};
+
 struct Player {
     float simulationTime = 0.0f;
     std::uint32_t heldBack = 0; // one bit per update, set if commands were held back
     int updates = 0;
     int side = 0;               // the answer: 1 left of the view, -1 right, 0 no offset
+    float sentEyeYaw = 0.0f;    // the view of the last update
     bool active = false;
     Sides probability{ 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f };
     Sides guess{ 1.0f, 1.0f, 1.0f };       // from how they stand
-    Sides shotEvidence{ 1.0f, 1.0f, 1.0f }; // from what our shots did
+    Sides shotEvidence{ 1.0f, 1.0f, 1.0f }; // from what our shots did, if they stay on a side
+    Sides switchEvidence{ 1.0f, 1.0f, 1.0f }; // ... if they switch, for the side they had after an even number of shots
+    float switching = switchingAtFirst;       // how likely it is that they switch
+    float now = 0.0f;
+    Look look;                                // of the last full stretch
+    int looks = 0;                            // how many stretches there were
 
     void update(const Input& input) noexcept
     {
@@ -62,10 +94,14 @@ struct Player {
         if (elapsed == 0.0f)
             return;
         const bool continuous = elapsed > 0.0f && elapsed < 0.5f;
+        const float lastEyeYaw = sentEyeYaw;
         simulationTime = input.simulationTime;
+        now = input.time;
+        sentEyeYaw = input.eyeYaw;
         if (!continuous) { // out of sight, or a new round: what we know about them is still the best guess
             heldBack = 0;
             updates = 0;
+            watched = { };
             return;
         }
 
@@ -79,27 +115,125 @@ struct Player {
         if (updates >= 8)
             active = held * 3 >= updates * 2;
         if (!active) {
-            side = 0;
+            side = usualSide = 0;
             return;
         }
 
-        guess = guessFrom(input);
+        // To shoot they have to look at their target for a moment. Their body doesn't straighten for that: it stays
+        // where it was, and only turns as far as the game's limit forces it to.
+        const bool lookingAway = std::abs(input.eyePitch) >= 60.0f;
+        const bool shooting = !lookingAway && simulationTime - lookedAwayAt < 0.3f && simulationTime >= lookedAwayAt;
+        sideNow = { -1, 0, 1 };
+        if (shooting) {
+            for (const int body : { -1, 1 }) {
+                const float offset = angleDelta(lookedAwayYaw + static_cast<float>(body) * input.maxDesync, input.eyeYaw);
+                sideNow[index(body)] = std::abs(offset) < input.maxDesync * 0.4f ? 0 : offset > 0.0f ? 1 : -1;
+            }
+            shootingSides = sideNow;
+            shootingUntil = now;
+            if (!wasShooting)
+                shootingSince = now;
+        } else {
+            // The lower body only tells while they stand, but nobody changes the side just because they start to walk
+            if (const int told = sideFromLowerBody(input)) {
+                toldSide = told;
+                toldAt = simulationTime;
+            }
+            guess = guessFrom(input, simulationTime - toldAt < 5.0f && simulationTime >= toldAt ? toldSide : 0);
+            if (lookingAway) {
+                lookedAwayAt = simulationTime;
+                lookedAwayYaw = input.eyeYaw;
+            }
+        }
+        if (shooting || wasShooting)
+            watched = { }; // says nothing about their settings
+        else
+            watch(input, elapsed, lastEyeYaw);
+        wasShooting = shooting;
         choose();
     }
 
-    // fits: how well the result of a shot fits to each side
-    void shotResult(const Sides& fits) noexcept
+    // Call for every shot at them. noticed: when they can have reacted to it
+    void shotFired(float noticed) noexcept
     {
+        noticedShots[static_cast<std::size_t>(shotCount++) % noticedShots.size()] = noticed;
+    }
+
+    // fits: how well the result of a shot fits to each side
+    void shotResult(const Sides& result, float fireTime) noexcept
+    {
+        Sides fits = result;
+        if (fireTime >= shootingSince && fireTime <= shootingUntil + 0.02f) { // we hit or missed the body they had while shooting
+            for (const int body : { -1, 0, 1 })
+                fits[index(body)] = result[index(shootingSides[index(body)])];
+        }
+
         // Nothing can be learned from a shot that would have ended the same way anywhere
         if (!active || *std::max_element(fits.begin(), fits.end()) - *std::min_element(fits.begin(), fits.end()) < 0.01f)
             return;
 
         // They may have changed the side since, so older shots count less and less
         constexpr float forget = 0.12f;
+        const auto learn = [](Sides& evidence, const Sides& fit) {
+            const float total = evidence[0] + evidence[1] + evidence[2];
+            for (std::size_t i = 0; i < evidence.size(); ++i)
+                evidence[i] = (evidence[i] / total * (1.0f - forget) + forget / 3.0f) * fit[i];
+        };
+        const auto predicted = [&fits](const Sides& sides) { return sides[0] * fits[0] + sides[1] * fits[1] + sides[2] * fits[2]; };
+
+        // which explanation expected this?
+        const bool switched = oddShotsNoticed(fireTime);
+        const float ifSwitching = switching * predicted(combined(guess, turned(switchEvidence, switched)));
+        const float ifStaying = (1.0f - switching) * predicted(combined(guess, shotEvidence));
+        switching = ifSwitching / (ifSwitching + ifStaying);
+        switching = std::clamp(switching + (switchingAtFirst - switching) * 0.05f, 0.05f, 0.95f); // people change their settings
+
+        ++results;
+        learn(shotEvidence, fits);
+        learn(switchEvidence, turned(fits, switched));
+        choose();
+    }
+
+    // Start with what we know from before. They may have changed their settings since, so a few shots have to be
+    // enough to change our mind.
+    void expect(const Habits& habits, float mostTrust = 0.3f) noexcept
+    {
+        const float trust = mostTrust * static_cast<float>(std::clamp(habits.results, 0, 8)) / 8.0f;
+        for (std::size_t i = 0; i < shotEvidence.size(); ++i)
+            shotEvidence[i] = habits.sides[i] * trust + (1.0f - trust) / 3.0f;
+        switching = habits.switching * trust + switchingAtFirst * (1.0f - trust);
+        resultsBefore = habits.results;
+    }
+
+    // They use other settings now: what we learned about the old ones doesn't count any more
+    void startOver(const Habits& habits) noexcept
+    {
+        shotEvidence = switchEvidence = { 1.0f, 1.0f, 1.0f };
+        shotCount = results = 0;
+        expect(habits);
+        choose();
+    }
+
+    // from this time, without what we knew before
+    [[nodiscard]] int newResults() const noexcept { return results; }
+
+    [[nodiscard]] Habits habits() const noexcept
+    {
+        Habits habits;
         const float total = shotEvidence[0] + shotEvidence[1] + shotEvidence[2];
         for (std::size_t i = 0; i < shotEvidence.size(); ++i)
-            shotEvidence[i] = (shotEvidence[i] / total * (1.0f - forget) + forget / 3.0f) * fits[i];
-        choose();
+            habits.sides[i] = shotEvidence[i] / total;
+        habits.switching = switching;
+        habits.results = (std::min)(resultsBefore + results, 1000);
+        return habits;
+    }
+
+    // Where the body is if it is on this side. Between two updates the game blends the view we see, but the body belongs
+    // to the view that was sent. It can't be further from the blended view than the limit either.
+    [[nodiscard]] float bodyYaw(int body, float shownEyeYaw, float maxDesync) const noexcept
+    {
+        const float offset = angleDelta(sentEyeYaw + static_cast<float>(body) * maxDesync, shownEyeYaw);
+        return std::remainder(shownEyeYaw + std::clamp(offset, -maxDesync, maxDesync), 360.0f);
     }
 
     // The game's own animation is right for players who don't turn the body away
@@ -111,7 +245,87 @@ struct Player {
     [[nodiscard]] static constexpr std::size_t index(int side) noexcept { return static_cast<std::size_t>(side + 1); }
 
 private:
-    [[nodiscard]] static Sides guessFrom(const Input& input) noexcept
+    static constexpr float switchingAtFirst = 0.4f;
+
+    std::array<float, 16> noticedShots{ };
+    int shotCount = 0;
+    int results = 0;
+    int resultsBefore = 0;
+
+    int usualSide = 0; // while they don't shoot
+    std::array<int, 3> sideNow{ -1, 0, 1 }; // where a body on each of the sides is at the moment
+    std::array<int, 3> shootingSides{ -1, 0, 1 };
+    float lookedAwayAt = -1.0f;
+    float lookedAwayYaw = 0.0f;
+    float shootingSince = -1.0f;
+    float shootingUntil = -1.0f;
+    bool wasShooting = false;
+    int toldSide = 0; // by the lower body
+    float toldAt = -100.0f;
+
+    struct Watched {
+        int updates = 0;
+        int standing = 0;
+        int broken = 0;
+        float pitch = 0.0f;
+        float jitter = 0.0f;
+        float time = 0.0f;
+    } watched;
+
+    void watch(const Input& input, float elapsed, float lastEyeYaw) noexcept
+    {
+        ++watched.updates;
+        watched.pitch += input.eyePitch;
+        watched.jitter += std::abs(angleDelta(input.eyeYaw, lastEyeYaw));
+        watched.time += elapsed;
+        if (input.speed <= 0.1f) {
+            ++watched.standing;
+            watched.broken += std::abs(angleDelta(input.lowerBodyYaw, input.eyeYaw)) > 35.0f ? 1 : 0;
+        }
+        if (watched.updates < 12 || watched.time < 1.0f)
+            return;
+
+        const auto count = static_cast<float>(watched.updates);
+        look = { watched.pitch / count, watched.jitter / count, watched.time / count / input.tickInterval,
+            watched.standing * 2 >= watched.updates ? static_cast<float>(watched.broken) / static_cast<float>(watched.standing) : -1.0f };
+        ++looks;
+        watched = { };
+    }
+
+    [[nodiscard]] static Sides turned(const Sides& sides, bool turn) noexcept
+    {
+        return turn ? Sides{ sides[2], sides[1], sides[0] } : sides;
+    }
+
+    [[nodiscard]] static Sides combined(const Sides& a, const Sides& b) noexcept
+    {
+        Sides result{ a[0] * b[0], a[1] * b[1], a[2] * b[2] };
+        const float total = result[0] + result[1] + result[2];
+        for (auto& p : result)
+            p /= total;
+        return result;
+    }
+
+    // Have they noticed an odd number of our shots at this time?
+    [[nodiscard]] bool oddShotsNoticed(float time) const noexcept
+    {
+        int notYet = 0;
+        for (int i = 0; i < (std::min)(shotCount, static_cast<int>(noticedShots.size())); ++i)
+            notYet += noticedShots[i] > time ? 1 : 0;
+        return (shotCount - notYet) % 2 != 0;
+    }
+
+    // While they stand, the lower body is turned away from the real one to mislead
+    [[nodiscard]] static int sideFromLowerBody(const Input& input) noexcept
+    {
+        const float bodyDelta = angleDelta(input.lowerBodyYaw, input.eyeYaw);
+        if (std::abs(input.eyePitch) < 60.0f || input.speed > 0.1f || std::abs(bodyDelta) <= 35.0f)
+            return 0;
+        return bodyDelta > 0.0f ? -1 : 1;
+    }
+
+    // toldSide: what the lower body told us, now or a moment ago
+    [[nodiscard]] static Sides guessFrom(const Input& input, int toldSide) noexcept
     {
         // Somebody who doesn't stare at the floor or the sky most likely has no anti-aim
         if (std::abs(input.eyePitch) < 60.0f)
@@ -123,9 +337,8 @@ private:
             return result;
         };
 
-        // the lower body is turned away from the real one to mislead
-        if (const float bodyDelta = angleDelta(input.lowerBodyYaw, input.eyeYaw); input.speed <= 0.1f && std::abs(bodyDelta) > 35.0f)
-            return towards(bodyDelta > 0.0f ? -1 : 1, 0.55f);
+        if (toldSide)
+            return towards(toldSide, 0.55f);
         if (input.hiddenSide)
             return towards(input.hiddenSide, 0.45f);
         return { 0.42f, 0.16f, 0.42f };
@@ -133,17 +346,22 @@ private:
 
     void choose() noexcept
     {
-        float total = 0.0f;
-        for (std::size_t i = 0; i < probability.size(); ++i)
-            total += probability[i] = guess[i] * shotEvidence[i];
-        for (auto& p : probability)
-            p /= total;
+        const auto ifStaying = combined(guess, shotEvidence);
+        const auto ifSwitching = combined(guess, turned(switchEvidence, oddShotsNoticed(now)));
+        Sides usual{ };
+        for (std::size_t i = 0; i < usual.size(); ++i)
+            usual[i] = ifStaying[i] * (1.0f - switching) + ifSwitching[i] * switching;
 
         // stay with the current side unless another one is clearly better
         for (const int other : { -1, 0, 1 }) {
-            if (probability[index(other)] > probability[index(side)] + 0.03f)
-                side = other;
+            if (usual[index(other)] > usual[index(usualSide)] + 0.03f)
+                usualSide = other;
         }
+
+        side = sideNow[index(usualSide)];
+        probability = { };
+        for (const int body : { -1, 0, 1 })
+            probability[index(sideNow[index(body)])] += usual[index(body)];
     }
 };
 

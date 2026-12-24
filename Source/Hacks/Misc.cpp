@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <utility>
@@ -13,6 +15,7 @@
 #include <numeric>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <windows.h>
@@ -23,6 +26,7 @@
 #include <imgui/imgui_internal.h>
 #include <imgui/imgui_stdlib.h>
 
+#include "CheatRevealer.h"
 #include "../Config.h"
 #include "../ConfigStructs.h"
 #include "../InputUtil.h"
@@ -139,6 +143,7 @@ struct MiscConfig {
     int knifebotMode{ 1 };
     float autoStrafeAngle{ 90.0f };
     bool autoStop{ false };
+    bool earlyStop{ false };
     bool fakeLag{ false };
     int fakeLagMode{ 0 };
     int fakeLagLimit{ 6 };
@@ -176,6 +181,11 @@ struct MiscConfig {
     };
 
     SpectatorList spectatorList;
+    bool cheatRevealer = false;
+    bool cheatSignature = false;
+    ImVec2 cheatRevealerPos{ 15.0f, 250.0f };
+    bool playerProfiles = false;
+    ImVec2 playerProfilesPos{ 15.0f, 500.0f };
     struct Watermark {
         bool enabled = true;
         bool showName = true;
@@ -319,11 +329,19 @@ void Misc::edgejump(csgo::UserCmd* cmd) noexcept
         cmd->buttons |= csgo::UserCmd::IN_JUMP;
 }
 
+static bool revolverCocking = false;
+
+bool Misc::isCockingRevolver() const noexcept
+{
+    return revolverCocking;
+}
+
 namespace {
     struct AutoPeek {
         bool active = false;    // the key is held
         bool returning = false; // a shot was fired, on the way back
         csgo::Vector start{ };
+        csgo::Vector last{ }; // where we were a command ago
     } autoPeekState;
 }
 
@@ -335,11 +353,14 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw) noexcept
     }
 
     const auto player = localPlayer.get();
+    if (autoPeekState.active && (autoPeekState.last - player.getAbsOrigin()).length2D() > 100.0f)
+        autoPeekState = { }; // a new round put us somewhere else
     if (!autoPeekState.active) {
         if (!player.isOnGround())
             return;
         autoPeekState = { true, false, player.getAbsOrigin() };
     }
+    autoPeekState.last = player.getAbsOrigin();
 
     const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
     const float now = memory.globalVars->serverTime();
@@ -364,7 +385,7 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw) noexcept
         }
     }
 
-    if (!autoPeekState.returning && canFire && (cmd->buttons & csgo::UserCmd::IN_ATTACK))
+    if (!autoPeekState.returning && canFire && !revolverCocking && (cmd->buttons & csgo::UserCmd::IN_ATTACK))
         autoPeekState.returning = true;
 }
 
@@ -389,7 +410,7 @@ void Misc::slowwalk(csgo::UserCmd* cmd) noexcept
     if (!miscConfig.slowwalk || !miscConfig.slowwalkKey.isDown())
         return;
 
-    if (!localPlayer || !localPlayer.get().isAlive())
+    if (!localPlayer || !localPlayer.get().isAlive() || !localPlayer.get().isOnGround()) // it would ruin air strafing
         return;
 
     const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, localPlayer.get().getActiveWeapon());
@@ -503,6 +524,169 @@ void Misc::spectatorList() noexcept
     }
 
     ImGui::End();
+}
+
+void Misc::voiceMessage(const csgo::VoiceData& message) noexcept
+{
+    if (!miscConfig.cheatRevealer)
+        return;
+
+    const int index = message.client + 1;
+    csgo::PlayerInfo info;
+    if (!engineInterfaces.getEngine().getPlayerInfo(index, info))
+        return;
+
+    cheat_revealer::VoiceMessage fields;
+    fields.xuid = message.xuid;
+    fields.format = message.format;
+    fields.sequenceBytes = message.sequenceBytes;
+    fields.sectionNumber = message.sectionNumber;
+    fields.uncompressedSampleOffset = message.uncompressedSampleOffset;
+    fields.fieldsSet = message.fieldsSet;
+    fields.hasSound = (message.fieldsSet & 0x10) && message.sound && !message.sound->empty();
+
+    GameData::Lock lock;
+    cheat_revealer::players.seen(index, info.userId, cheat_revealer::identify(fields, index, info.xuidLow), memory.globalVars->realtime);
+}
+
+void Misc::cheatRevealerList() noexcept
+{
+    if (!miscConfig.cheatRevealer)
+        return;
+
+    GameData::Lock lock;
+    const auto& players = GameData::players();
+    if (std::ranges::none_of(players, [](const auto& player) { return player.cheat != nullptr; }) && !gui->isOpen())
+        return;
+
+    ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
+    if (!gui->isOpen())
+        windowFlags |= ImGuiWindowFlags_NoInputs;
+
+    if (miscConfig.cheatRevealerPos != ImVec2{}) {
+        ImGui::SetNextWindowPos(miscConfig.cheatRevealerPos);
+        miscConfig.cheatRevealerPos = {};
+    }
+    ImGui::SetNextWindowSizeConstraints({ 180.0f, 0.0f }, { 400.0f, 600.0f });
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, { 0.5f, 0.5f });
+    ImGui::Begin("Cheat users", nullptr, windowFlags);
+    ImGui::PopStyleVar();
+
+    bool anybody = false;
+    for (const auto& player : players) {
+        if (!player.cheat)
+            continue;
+        anybody = true;
+        ImGui::TextUnformatted(player.name.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", player.cheat);
+    }
+    if (!anybody)
+        ImGui::TextDisabled("Nobody so far");
+
+    ImGui::End();
+}
+
+// Adds the names of the cheats to the rows of the game's own scoreboard. cheats is a JS object: player index -> cheat
+void Misc::updateScoreboard([[maybe_unused]] const std::string& cheats) noexcept
+{
+#if IS_WIN32()
+    const auto deathNotice = std::uintptr_t(memory.findHudElement(memory.hud, "CCSGO_HudDeathNotice"));
+    if (!deathNotice)
+        return;
+    const auto panel = *reinterpret_cast<csgo::UIPanelPOD**>(*reinterpret_cast<std::uintptr_t*>(deathNotice - 20 + 88) + sizeof(std::uintptr_t));
+    if (!panel)
+        return;
+
+    const auto script = "(function(){try{var cheats=" + cheats + R"(;
+        var root = $.GetContextPanel();
+        while (root.GetParent()) root = root.GetParent();
+        for (var i = 1; i <= 64; ++i) {
+            var xuid = GameStateAPI.GetPlayerXuidStringFromEntIndex(i);
+            var row = xuid && xuid !== '0' ? root.FindChildTraverse('player-' + xuid) : null;
+            var name = row ? row.FindChildTraverse('name') : null;
+            if (!name) continue;
+            var label = row.FindChildTraverse('nori-cheat');
+            if (!cheats[i]) { if (label) label.DeleteAsync(0); continue; }
+            if (!label) {
+                label = $.CreatePanel('Label', name.GetParent(), 'nori-cheat');
+                label.style.color = '#e0a5b8';
+                label.style.fontSize = '14px';
+                label.style.width = 'fit-children';
+                label.style.marginRight = '6px';
+                label.style.verticalAlign = 'center';
+            }
+            label.text = cheats[i];
+        }
+    } catch (e) {}})();)";
+    csgo::UIEngine::from(retSpoofGadgets->client, interfaces.getPanoramaUIEngine().accessUIEngine()).runScript(panel, script.c_str(), "panorama/layout/hud/hud.xml", 8, 10);
+#endif
+}
+
+static std::string cheatsInScoreboardNow = "{}";
+static std::atomic<bool> scoreboardOpen = false;
+
+void Misc::cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept
+{
+    scoreboardOpen = (cmd->buttons & csgo::UserCmd::IN_SCORE) != 0;
+    static float nextUpdate = 0.0f;
+    const auto time = memory.globalVars->realtime;
+    if (time < nextUpdate && nextUpdate - time < 1.0f)
+        return;
+    nextUpdate = time + 0.5f;
+
+    std::string cheats = "{";
+    if (miscConfig.cheatRevealer) {
+        const auto& engine = engineInterfaces.getEngine();
+        GameData::Lock lock;
+        for (int i = 1; i <= memory.globalVars->maxClients; ++i) {
+            if (csgo::PlayerInfo info; engine.getPlayerInfo(i, info)) {
+                if (const auto cheat = cheat_revealer::players.cheatOf(i, info.userId, time))
+                    cheats += std::to_string(i) + ":'" + cheat + "',";
+            }
+        }
+    }
+    cheats += '}';
+
+    // the game makes new rows when somebody changes the team, so look again while the scoreboard is open
+    if (cheats == cheatsInScoreboardNow && (cheats == "{}" || !(cmd->buttons & csgo::UserCmd::IN_SCORE)))
+        return;
+    cheatsInScoreboardNow = cheats;
+    updateScoreboard(cheats);
+}
+
+void Misc::removeCheatsFromScoreboard() noexcept
+{
+    if (cheatsInScoreboardNow != "{}" && engineInterfaces.getEngine().isInGame())
+        updateScoreboard("{}");
+    cheatsInScoreboardNow = "{}";
+}
+
+void Misc::sendCheatSignature() noexcept
+{
+#if IS_WIN32()
+    static float nextTime = 0.0f;
+    const auto time = memory.globalVars->realtime;
+    if (!miscConfig.cheatSignature || (time < nextTime && nextTime - time < 6.0f))
+        return;
+    nextTime = time + 5.0f;
+
+    const auto channel = engineInterfaces.getEngine().getNetworkChannel();
+    if (!channel)
+        return;
+
+    // the fields: no sound, but everything else
+    csgo::ClientVoiceMessage message;
+    memory.createVoiceMessage(&message);
+    message.xuid = cheat_revealer::noriXuid;
+    message.format = 0;
+    message.sequenceBytes = 1;
+    message.sectionNumber = 1;
+    message.uncompressedSampleOffset = 1;
+    message.fieldsSet |= 0x3E;
+    csgo::NetworkChannel::from(retSpoofGadgets->engine, channel).sendNetMessage(&message);
+    memory.destroyVoiceMessage(&message);
+#endif
 }
 
 static void drawCrosshair(ImDrawList* drawList, const ImVec2& pos, ImU32 color) noexcept
@@ -701,15 +885,17 @@ void Misc::prepareRevolver(csgo::UserCmd* cmd) noexcept
     auto timeToTicks = [this](float time) {  return static_cast<int>(0.5f + time / memory.globalVars->intervalPerTick); };
     constexpr float revolverPrepareTime{ 0.234375f };
 
+    revolverCocking = false;
     static float readyTime;
     if (miscConfig.prepareRevolver && localPlayer && (!miscConfig.prepareRevolverKey.isSet() || miscConfig.prepareRevolverKey.isDown())) {
         const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, localPlayer.get().getActiveWeapon());
         if (activeWeapon.getPOD() != nullptr && activeWeapon.itemDefinitionIndex() == WeaponId::Revolver) {
             if (!readyTime) readyTime = memory.globalVars->serverTime() + revolverPrepareTime;
             auto ticksToReady = timeToTicks(readyTime - memory.globalVars->serverTime() - csgo::NetworkChannel::from(retSpoofGadgets->client, engineInterfaces.getEngine().getNetworkChannel()).getLatency(0));
-            if (ticksToReady > 0 && ticksToReady <= timeToTicks(revolverPrepareTime))
+            if (ticksToReady > 0 && ticksToReady <= timeToTicks(revolverPrepareTime)) {
+                revolverCocking = !(cmd->buttons & csgo::UserCmd::IN_ATTACK);
                 cmd->buttons |= csgo::UserCmd::IN_ATTACK;
-            else
+            } else
                 readyTime = 0.0f;
         }
     }
@@ -1281,7 +1467,7 @@ void Misc::autoStop(csgo::UserCmd* cmd, float viewYaw, bool aiming) noexcept
     if (!miscConfig.autoStop || !localPlayer || !localPlayer.get().isAlive())
         return;
 
-    if (!aiming && !(cmd->buttons & csgo::UserCmd::IN_ATTACK))
+    if (!aiming && (!(cmd->buttons & csgo::UserCmd::IN_ATTACK) || revolverCocking))
         return;
 
     const auto local = localPlayer.get();
@@ -1317,11 +1503,40 @@ void Misc::autoStop(csgo::UserCmd* cmd, float viewYaw, bool aiming) noexcept
     cmd->sidemove = std::clamp(-speed * std::sin(radians), -450.0f, 450.0f);
 }
 
+bool Misc::earlyStopEnabled() const noexcept
+{
+    return miscConfig.autoStop && miscConfig.earlyStop;
+}
+
+// Slow enough to shoot, but still moving on
+void Misc::slowDown(csgo::UserCmd* cmd, float viewYaw) noexcept
+{
+    if (!miscConfig.autoStop || !localPlayer || !localPlayer.get().isAlive())
+        return;
+
+    const auto local = localPlayer.get();
+    const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, local.getActiveWeapon());
+    const auto weaponData = activeWeapon.getPOD() != nullptr ? activeWeapon.getWeaponData() : nullptr;
+    if (!weaponData)
+        return;
+
+    const float limit = bullet_math::accurateSpeed(local.isScoped() ? weaponData->maxSpeedAlt : weaponData->maxSpeed);
+    if (local.velocity().length2D() > limit) {
+        autoStop(cmd, viewYaw, true);
+        return;
+    }
+
+    if (const float wanted = std::hypot(cmd->forwardmove, cmd->sidemove); wanted > limit) {
+        cmd->forwardmove *= limit / wanted;
+        cmd->sidemove *= limit / wanted;
+    }
+}
+
 // The server runs at most 16 commands per packet (sv_maxusrcmdprocessticks) and drops the rest. Its value can't be
 // read from the client, so stay a little under the default.
 static constexpr int maxChokedCommands = 14;
 
-void Misc::fakeLag(bool& sendPacket) noexcept
+void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
 {
     // fake crouch (fake duck): choke the duck/un-duck alternation and send only the ducked tail command
     if (miscConfig.fakeCrouch && (!miscConfig.fakeCrouchKey.isSet() || miscConfig.fakeCrouchKey.isDown())
@@ -1346,6 +1561,15 @@ void Misc::fakeLag(bool& sendPacket) noexcept
     if (!netChannel)
         return;
 
+    // a shot goes out at once, or it arrives up to 14 ticks late
+    if ((cmd->buttons & csgo::UserCmd::IN_ATTACK) && !revolverCocking) {
+        const auto player = localPlayer.get();
+        const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
+        const float now = memory.globalVars->serverTime();
+        if (weapon.getPOD() != nullptr && weapon.isGun() && weapon.nextPrimaryAttack() <= now && player.nextAttack() <= now)
+            return;
+    }
+
     const int limit = std::clamp(miscConfig.fakeLagLimit, 1, maxChokedCommands);
     int chokeLimit{ 0 };
 
@@ -1358,9 +1582,13 @@ void Misc::fakeLag(bool& sendPacket) noexcept
             chokeLimit = limit;
         break;
     }
-    case 2: // Random
-        chokeLimit = std::rand() % limit + 1;
+    case 2: { // Random: once per packet
+        static int random = 1;
+        if (netChannel->chokedPackets == 0)
+            random = std::rand() % limit + 1;
+        chokeLimit = (std::min)(random, limit);
         break;
+    }
     default: // Static
         chokeLimit = limit;
         break;
@@ -1376,6 +1604,33 @@ namespace {
     std::optional<Misc::AimInfo> currentAim; // of the command being created
     shot_tracker::ShotTracker shotTracker;
     std::string loggedMap;
+
+    // Only used by the game's main thread
+    player_profiles::Profiles profiles;
+    std::array<player_profiles::Profile*, 65> profilesHere{ };
+    std::array<int, 65> profileUserIds{ };
+    std::array<player_profiles::Watcher, 65> profileWatchers;
+    std::array<resolver::Player, 65> watchedTeammates;
+    std::array<int, 65> watchedUserIds{ };
+    bool profilesLoaded = false;
+    bool profilesLoading = false;
+    // Reads or writes the file, thousands of players would stop the game for a moment. Never destroyed: it may still be
+    // running when the game closes.
+    std::thread& profileThread = *new std::thread;
+    std::atomic<bool> profileThreadBusy = false;
+    std::atomic<bool> profileFileBlocked = false;
+    player_profiles::Profiles profilesFromFile; // belongs to the thread while it is busy
+    bool profilesChanged = false;
+    float profilesSavedAt = 0.0f;
+    std::atomic<bool> forgetProfiles = false;
+
+    // For the window, guarded by GameData::Lock
+    struct ProfileRow {
+        std::string name;
+        std::string habit;
+        std::string numbers;
+    };
+    std::vector<ProfileRow> profileRows;
 
     struct EventLogEntry {
         float time{ 0.0f };
@@ -1399,6 +1654,49 @@ static int hiddenSide(const csgo::EngineTrace& engineTrace, const csgo::Entity& 
     return left == right ? 0 : left ? -1 : 1;
 }
 
+void Misc::watchSettings(int entityIndex, resolver::Player& player) noexcept
+{
+    auto& watcher = profileWatchers[entityIndex];
+    if (player.looks == watcher.looks)
+        return;
+    const auto profile = profileOf(entityIndex);
+    if (!profile)
+        return;
+    if (watcher.update(player, *profile))
+        logChangedSettings(entityIndex);
+    if (!watcher.doubtful && player_profiles::rememberLook(*profile, watcher.look, static_cast<std::int64_t>(std::time(nullptr))))
+        profilesChanged = true;
+}
+
+// Teammates can be enemies the next time. Nothing about how they are shown is changed.
+void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
+{
+    auto& player = watchedTeammates[entityIndex];
+    if (!miscConfig.playerProfiles || player.simulationTime == entity.simulationTime())
+        return;
+
+    resolver::Input input;
+    input.simulationTime = entity.simulationTime();
+    input.tickInterval = memory.globalVars->intervalPerTick;
+    input.eyeYaw = entity.eyeAngles().y;
+    input.eyePitch = entity.eyeAngles().x;
+    input.lowerBodyYaw = entity.lby();
+    input.speed = entity.velocity().length2D();
+    input.time = memory.globalVars->realtime;
+    input.maxDesync = entity.getMaxDesyncAngle();
+    player.update(input);
+
+    if (!player.updates) { // the slot may belong to somebody else by now, or they were an enemy
+        if (const int userId = entity.getUserId(engineInterfaces.getEngine()); userId != watchedUserIds[entityIndex] || resolverUserIds[entityIndex] == userId) {
+            watchedUserIds[entityIndex] = userId;
+            resolverUserIds[entityIndex] = 0;
+            player = { };
+            profileWatchers[entityIndex] = { };
+        }
+    }
+    watchSettings(entityIndex, player);
+}
+
 // Turns the enemies' bodies to where the server has them. It happens right before the game animates them, so the
 // aimbot, backtrack and visuals all work with the corrected body.
 void Misc::runResolver(csgo::FrameStage stage) noexcept
@@ -1411,8 +1709,12 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
 
     for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients() && i < static_cast<int>(resolverPlayers.size()); i++) {
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
-        if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, localPlayer.get()))
+        if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive())
             continue;
+        if (!entity.isOtherEnemy(memory, localPlayer.get())) {
+            watchTeammate(i, entity);
+            continue;
+        }
 
         const auto animState = entity.getAnimstate();
         if (!animState)
@@ -1428,18 +1730,26 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
             input.eyePitch = entity.eyeAngles().x;
             input.lowerBodyYaw = entity.lby();
             input.speed = entity.velocity().length2D();
+            input.time = memory.globalVars->realtime;
+            input.maxDesync = entity.getMaxDesyncAngle();
             input.hiddenSide = player.active ? hiddenSide(engineInterfaces.engineTrace(), entity, eyeYaw) : 0;
             player.update(input);
 
             // the slot may belong to somebody else by now
             if (const int userId = player.updates ? resolverUserIds[i] : entity.getUserId(engineInterfaces.getEngine()); userId != resolverUserIds[i]) {
                 resolverUserIds[i] = userId;
+                watchedUserIds[i] = 0;
                 player = { };
+                if (const auto profile = profileOf(i))
+                    player.expect(player_profiles::lastUsed(*profile));
+                profileWatchers[i] = { };
             }
+
+            watchSettings(i, player);
         }
 
         if (!player.leaveAlone(eyeYaw, entity.lby()))
-            animState->goalFeetYaw = std::remainder(eyeYaw + player.side * entity.getMaxDesyncAngle(), 360.0f);
+            animState->goalFeetYaw = player.bodyYaw(player.side, eyeYaw, entity.getMaxDesyncAngle());
     }
 #endif
 }
@@ -1460,10 +1770,25 @@ const resolver::Player* Misc::resolvedPlayer(int entityIndex) const noexcept
     return &resolverPlayers[entityIndex];
 }
 
+// Slots and user ids start again on every server, so nothing about them may stay
+void Misc::forgetSlots() noexcept
+{
+    saveProfiles(); // the game may be closed next
+    resolverPlayers.fill({ });
+    resolverUserIds = { };
+    watchedTeammates.fill({ });
+    watchedUserIds = { };
+    profilesHere = { };
+    profileUserIds = { };
+    profileWatchers = { };
+    shotTracker.clear();
+}
+
 void Misc::resetResolver() noexcept
 {
     // what was learned about a player's anti-aim stays, it rarely changes between rounds
     shotTracker.clear();
+    saveProfiles();
 }
 
 bool Misc::eventLogEnabled() noexcept
@@ -1473,7 +1798,7 @@ bool Misc::eventLogEnabled() noexcept
 
 bool needsShotEvents() noexcept
 {
-    return miscConfig.eventLog || miscConfig.resolver; // the resolver learns from hits and misses
+    return miscConfig.eventLog || miscConfig.resolver || miscConfig.playerProfiles; // the resolver learns from hits and misses
 }
 
 #if IS_WIN32()
@@ -1521,9 +1846,12 @@ void Misc::logEvent(std::string text, const std::string& details) noexcept
     if (!miscConfig.eventLog)
         return;
 
-    if (eventLogEntries.size() >= 8)
-        eventLogEntries.pop_front();
-    eventLogEntries.push_back({ memory.globalVars ? memory.globalVars->realtime : 0.0f, text });
+    {
+        GameData::Lock lock; // drawn by another thread
+        if (eventLogEntries.size() >= 8)
+            eventLogEntries.pop_front();
+        eventLogEntries.push_back({ memory.globalVars ? memory.globalVars->realtime : 0.0f, text });
+    }
 
     appendShotLog(text + details); // the details would not fit on the screen
 }
@@ -1535,6 +1863,7 @@ void Misc::writeToLog(const std::string& text) noexcept
 
 void Misc::shotDebugAim(const AimInfo& aim) noexcept
 {
+    revolverCocking = false; // the aimbot shoots with it
     currentAim = aim;
 }
 
@@ -1588,19 +1917,23 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     shot.eyePosition = player.getEyePosition();
     shot.aimPoint = aim->point;
     shot.resolverOffset = aim->resolverOffset;
+    shot.record = aim->record;
     shot.body = aim->body;
     shot.sidePoses = aim->sidePoses;
 
-    const auto punch = weapon.requiresRecoilControl() ? player.getAimPunch() : csgo::Vector{ };
+    const auto punch = player.getAimPunch();
     const auto error = Aimbot::calculateRelativeAngle(shot.eyePosition, shot.aimPoint, cmd->viewangles + punch);
     const float errorDegrees = std::hypot(error.x, error.y);
     shot.aimError = shot.aimDistance() * std::tan(Helpers::deg2rad((std::min)(errorDegrees, 89.0f)));
 
     float targetSpeed = 0.0f;
     int targetHealth = 0;
+    float theirShot = -1.0f; // seconds since they fired
     if (const auto target = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(aim->target)); target.getPOD() != nullptr) {
         targetSpeed = target.velocity().length2D();
         targetHealth = target.health();
+        if (const auto theirWeapon = csgo::Entity::from(retSpoofGadgets->client, target.getActiveWeapon()); theirWeapon.getPOD() != nullptr && theirWeapon.isGun())
+            theirShot = memory.globalVars->serverTime() - theirWeapon.lastShotTime();
     }
 
     const auto netChannel = engine.getNetworkChannel();
@@ -1617,6 +1950,21 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
         targetHealth, targetSpeed, memory.globalVars->tickCount - cmd->tickCount, netChannel ? netChannel->chokedPackets : 0, GameData::getNetOutgoingLatency(),
         memory.globalVars->absoluteFrameTime > 0.0f ? 1.0f / memory.globalVars->absoluteFrameTime : 0.0f);
     shot.details = buffer;
+    if (theirShot >= 0.0f && theirShot < 1.0f) {
+        std::snprintf(buffer, sizeof(buffer), " | they shot %.0f ms ago", theirShot * 1000.0f);
+        shot.details += buffer;
+    }
+    if (const auto resolved = resolvedPlayer(shot.target)) {
+        std::snprintf(buffer, sizeof(buffer), " | sides right %.0f%%, none %.0f%%, left %.0f%%, switches %.0f%%", resolved->probability[0] * 100.0f, resolved->probability[1] * 100.0f, resolved->probability[2] * 100.0f, resolved->switching * 100.0f);
+        shot.details += buffer;
+        // the bullet has to get to them and their answer to us; their ping isn't known, so take it to be like ours
+        float latency = 0.0f;
+        if (netChannel) {
+            const auto channel = csgo::NetworkChannel::from(retSpoofGadgets->client, netChannel);
+            latency = channel.getLatency(0) + channel.getLatency(1);
+        }
+        resolverPlayers[shot.target].shotFired(shot.fireTime + latency * 2.0f + 0.03f);
+    }
     shotTracker.fired(std::move(shot));
 }
 
@@ -1629,7 +1977,9 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
     char buffer[256];
     const auto reason = shot_tracker::missReason(shot);
     if (reason != shot_tracker::MissReason::AimNotOnTarget && reason != shot_tracker::MissReason::Blocked && resolvedPlayer(shot.target))
-        resolverPlayers[shot.target].shotResult(shot.resolverFits(0));
+        learnFromShot(shot.target, shot.resolverFits(0), shot.fireTime);
+    if (const auto profile = profileOf(shot.target))
+        ++profile->shots;
 
     switch (reason) {
     case shot_tracker::MissReason::AimNotOnTarget:
@@ -1682,9 +2032,14 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
     const bool bullet = weapon != "hegrenade" && weapon != "inferno" && weapon != "molotov" && weapon != "flashbang" && weapon != "smokegrenade" && weapon != "decoy" && weapon.find("knife") == std::string_view::npos && weapon != "bayonet";
     if (bullet) {
         if (const auto shot = shotTracker.hurt(memory.globalVars->realtime)) {
+            if (const auto profile = profileOf(victim)) {
+                ++profile->shots;
+                ++profile->hits;
+                profile->heads += hitgroup == 1;
+            }
             details += shot->details;
             if (shot->target == victim && resolvedPlayer(victim)) {
-                resolverPlayers[victim].shotResult(shot->resolverFits(hitgroup));
+                learnFromShot(victim, shot->resolverFits(hitgroup), shot->fireTime);
                 if (shot->hitUnexpectedPart(hitgroup == 1))
                     details += " | the body was turned differently";
             }
@@ -1709,18 +2064,341 @@ void Misc::shotDebugOnDeath(const csgo::GameEvent& event) noexcept
     auto engine = engineInterfaces.getEngine();
     const int victim = engine.getPlayerForUserID(event.getInt("userid"));
     shotTracker.targetDied(victim);
+
+    if (!miscConfig.playerProfiles || !localPlayer)
+        return;
+    const int attacker = engine.getPlayerForUserID(event.getInt("attacker"));
+    const int me = localPlayer.get().getNetworkable().index();
+    if (attacker == me && victim != me) {
+        if (const auto profile = profileOf(victim))
+            ++profile->kills;
+    } else if (victim == me && attacker != me) {
+        if (const auto profile = profileOf(attacker))
+            ++profile->deaths;
+    }
+}
+
+[[nodiscard]] static std::filesystem::path profilesPath() noexcept
+{
+#if IS_WIN32()
+    return std::filesystem::path{ UserDocumentsFolderPath{ }.get() } / "nori_players.json"; // the configs folder only has configs
+#else
+    return { };
+#endif
+}
+
+static void readProfiles() noexcept
+{
+    const auto path = profilesPath();
+    std::ifstream in{ path };
+    if (path.empty())
+        return;
+    if (!in.good()) {
+        // it is there but another program has it open: writing ours would delete everything in it
+        std::error_code ec;
+        profileFileBlocked = std::filesystem::exists(path, ec);
+        return;
+    }
+    const auto file = json::parse(in, nullptr, false);
+    in.close();
+    if (!file.is_object()) { // keep it, so it can be repaired
+        std::error_code ec;
+        std::filesystem::rename(path, path.parent_path() / "nori_players_broken.json", ec);
+        return;
+    }
+
+    const auto number = [](const json& j, const char* key, auto& value) {
+        if (const auto it = j.find(key); it != j.end() && it->is_number())
+            value = it->template get<std::remove_reference_t<decltype(value)>>();
+    };
+    const auto text = [](const json& j, const char* key, std::string& value) {
+        if (const auto it = j.find(key); it != j.end() && it->is_string())
+            value = it->template get<std::string>();
+    };
+    for (const auto& [key, j] : file.items()) {
+        const auto id = std::strtoull(key.c_str(), nullptr, 10);
+        if (!id || !j.is_object())
+            continue;
+        player_profiles::Profile profile;
+        text(j, "Name", profile.name);
+        text(j, "Cheat", profile.cheat);
+        number(j, "Last seen", profile.lastSeen);
+        number(j, "Matches", profile.matches);
+        if (const auto it = j.find("Anti-aim"); it != j.end() && it->is_boolean())
+            profile.antiAim = it->get<bool>();
+        number(j, "Shots", profile.shots);
+        number(j, "Hits", profile.hits);
+        number(j, "Heads", profile.heads);
+        number(j, "Kills", profile.kills);
+        number(j, "Deaths", profile.deaths);
+        if (const auto setups = j.find("Setups"); setups != j.end() && setups->is_array()) {
+            for (const auto& s : *setups) {
+                if (!s.is_object())
+                    continue;
+                player_profiles::Setup setup;
+                number(s, "Pitch", setup.look.pitch);
+                number(s, "Jitter", setup.look.jitter);
+                number(s, "Held ticks", setup.look.held);
+                number(s, "Breaks lower body", setup.look.bodyBreak);
+                number(s, "Right", setup.habits.sides[0]);
+                number(s, "None", setup.habits.sides[1]);
+                number(s, "Left", setup.habits.sides[2]);
+                number(s, "Switches", setup.habits.switching);
+                number(s, "Results", setup.habits.results);
+                number(s, "Uses", setup.uses);
+                number(s, "Last seen", setup.lastSeen);
+                profile.setups.push_back(setup);
+            }
+        }
+        profilesFromFile[id] = player_profiles::checked(std::move(profile));
+    }
+}
+
+static void waitForProfileThread() noexcept
+{
+    if (profileThread.joinable())
+        profileThread.join();
+}
+
+template <typename Work>
+static void runProfileThread(Work work) noexcept
+{
+    waitForProfileThread(); // only called when it isn't busy
+    profileThreadBusy = true;
+    profileThread = std::thread{ [work = std::move(work)]() mutable {
+        work();
+        profileThreadBusy = false;
+    } };
+}
+
+// Starts to load the first time. True once they are there
+static bool profilesReady() noexcept
+{
+    if (profilesLoaded)
+        return true;
+    if (!profilesLoading) {
+        profilesLoading = true;
+        runProfileThread(readProfiles);
+        return false;
+    }
+    if (profileThreadBusy)
+        return false;
+    waitForProfileThread();
+    if (profileFileBlocked.exchange(false)) { // try again
+        profilesLoading = false;
+        return false;
+    }
+    profiles = std::move(profilesFromFile);
+    profilesFromFile = { };
+    profilesLoaded = true;
+    return true;
+}
+
+static void writeProfiles(const player_profiles::Profiles& profiles) noexcept
+{
+    const auto path = profilesPath();
+    json file = json::object();
+    for (const auto& [id, profile] : profiles) {
+        json setups = json::array();
+        for (const auto& setup : profile.setups) {
+            setups.push_back({
+                { "Pitch", setup.look.pitch }, { "Jitter", setup.look.jitter }, { "Held ticks", setup.look.held }, { "Breaks lower body", setup.look.bodyBreak },
+                { "Right", setup.habits.sides[0] }, { "None", setup.habits.sides[1] }, { "Left", setup.habits.sides[2] }, { "Switches", setup.habits.switching },
+                { "Results", setup.habits.results }, { "Uses", setup.uses }, { "Last seen", setup.lastSeen }
+            });
+        }
+        file[std::to_string(id)] = {
+            { "Name", profile.name }, { "Cheat", profile.cheat }, { "Last seen", profile.lastSeen }, { "Matches", profile.matches },
+            { "Anti-aim", profile.antiAim }, { "Shots", profile.shots }, { "Hits", profile.hits }, { "Heads", profile.heads },
+            { "Kills", profile.kills }, { "Deaths", profile.deaths }, { "Setups", std::move(setups) }
+        };
+    }
+
+    // first next to it, so a crash can't leave half a file
+    auto temporary = path;
+    temporary += ".tmp";
+    std::ofstream out{ temporary };
+    out << file.dump(1, ' ', false, json::error_handler_t::replace); // names can have broken characters
+    out.close();
+    if (std::error_code ec; !out.fail())
+        std::filesystem::rename(temporary, path, ec);
+}
+
+void Misc::saveProfiles(bool unloading) noexcept
+{
+    if (unloading) // the thread must not run any more when our code is gone
+        waitForProfileThread();
+    if (!profilesChanged || !profilesLoaded || profileThreadBusy || profilesPath().empty()) // if it is busy, the next time
+        return;
+    profilesChanged = false;
+    profilesSavedAt = memory.globalVars->realtime;
+
+    constexpr std::size_t mostPlayers = 20000;
+    if (profiles.size() > mostPlayers) {
+        profilesHere = { };
+        player_profiles::forgetOldest(profiles, mostPlayers - mostPlayers / 10);
+    }
+    runProfileThread([copy = profiles] { writeProfiles(copy); });
+    if (unloading)
+        waitForProfileThread();
+}
+
+// nullptr for bots, ourselves and if the option is off
+player_profiles::Profile* Misc::profileOf(int entityIndex) noexcept
+{
+    if (!miscConfig.playerProfiles || entityIndex < 1 || entityIndex >= static_cast<int>(profilesHere.size()) || !localPlayer || entityIndex == localPlayer.get().getNetworkable().index())
+        return nullptr;
+
+    csgo::PlayerInfo info;
+    if (!engineInterfaces.getEngine().getPlayerInfo(entityIndex, info) || info.fakeplayer || info.hltv || !info.xuid)
+        return nullptr;
+    if (profilesHere[entityIndex] && profileUserIds[entityIndex] == info.userId)
+        return profilesHere[entityIndex];
+
+    if (!profilesReady())
+        return nullptr;
+    auto& profile = profiles[info.xuid];
+    const auto now = static_cast<std::int64_t>(std::time(nullptr));
+    if (now - profile.lastSeen > 600) // not after a reconnect
+        ++profile.matches;
+    profile.lastSeen = now;
+    profile.name = info.name;
+    profilesHere[entityIndex] = &profile; // stays valid, only erase() moves it
+    profileUserIds[entityIndex] = info.userId;
+    profileWatchers[entityIndex] = { }; // it was about whoever had this slot before
+    profilesChanged = true;
+    return &profile;
+}
+
+void Misc::logChangedSettings(int player) noexcept
+{
+    const auto profile = profileOf(player);
+    if (!profile)
+        return;
+    const auto& watcher = profileWatchers[player];
+    logEvent((profile->name + " changed their anti-aim: " + player_profiles::describe(watcher.look) + ", "
+        + player_profiles::nameOf(player_profiles::habitOf(watcher.habits(*profile)))).c_str(), "");
+}
+
+void Misc::learnFromShot(int player, const resolver::Sides& fits, float fireTime) noexcept
+{
+    resolverPlayers[player].shotResult(fits, fireTime);
+    auto& watcher = profileWatchers[player];
+    const auto profile = profileOf(player);
+    if (!profile || !watcher.known)
+        return;
+
+    // a different habit with the same look: they only changed the side
+    const bool hadSetup = watcher.current >= 0;
+    if (player_profiles::remember(*profile, watcher.look, resolverPlayers[player].habits(), resolverPlayers[player].newResults(), static_cast<std::int64_t>(std::time(nullptr)), watcher.current) && hadSetup)
+        logChangedSettings(player);
+    profilesChanged = true;
+}
+
+void Misc::updateProfiles() noexcept
+{
+    static float nextUpdate = 0.0f;
+    const auto time = memory.globalVars->realtime;
+    if (time < nextUpdate && nextUpdate - time < 2.0f)
+        return;
+    nextUpdate = time + 1.0f;
+
+    if (forgetProfiles && (profilesReady() || !profilesLoading) && !profileThreadBusy) {
+        forgetProfiles = false;
+        profilesHere = { };
+        profileWatchers = { };
+        profiles.clear();
+        profilesChanged = true;
+        saveProfiles();
+    }
+
+    std::vector<ProfileRow> rows;
+    if (miscConfig.playerProfiles && localPlayer) {
+        const auto now = static_cast<std::int64_t>(std::time(nullptr));
+        for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients() && i < static_cast<int>(profilesHere.size()); ++i) {
+            const auto profile = profileOf(i);
+            if (!profile)
+                continue;
+            profile->lastSeen = now;
+            const bool enemy = resolverUserIds[i] == profileUserIds[i];
+            const auto& watched = enemy ? resolverPlayers[i] : watchedTeammates[i];
+            if ((enemy || watchedUserIds[i] == profileUserIds[i]) && watched.updates >= 32)
+                profile->antiAim = watched.active;
+            {
+                GameData::Lock lock;
+                if (const auto cheat = cheat_revealer::players.cheatOf(i, profileUserIds[i], time))
+                    profile->cheat = cheat;
+            }
+
+            const auto& watcher = profileWatchers[i];
+            std::string habit = profile->antiAim ? "anti-aim" : "no anti-aim";
+            if (profile->antiAim && watcher.known) {
+                habit = player_profiles::describe(watcher.look) + ", " + player_profiles::nameOf(player_profiles::habitOf(watcher.habits(*profile)));
+            }
+
+            char numbers[128];
+            std::snprintf(numbers, sizeof(numbers), "K/D %d/%d, hit %d of %d, met %dx, %d setup%s known", profile->kills, profile->deaths, profile->hits, profile->shots, profile->matches, static_cast<int>(profile->setups.size()), profile->setups.size() == 1 ? "" : "s");
+            rows.push_back({ profile->name, (profile->cheat.empty() ? "" : profile->cheat + ", ") + habit, numbers });
+            profilesChanged = true;
+        }
+
+        // the copy for the thread takes a moment with thousands of players, so only while it can't hurt
+        if (profilesChanged && !localPlayer.get().isAlive() && std::abs(time - profilesSavedAt) > 60.0f)
+            saveProfiles();
+    }
+
+    GameData::Lock lock;
+    profileRows = std::move(rows);
+}
+
+// While the menu or the scoreboard is open
+void Misc::profileList() noexcept
+{
+    if (!miscConfig.playerProfiles || (!gui->isOpen() && !scoreboardOpen))
+        return;
+
+    GameData::Lock lock;
+    if (profileRows.empty() && !gui->isOpen())
+        return;
+
+    ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
+    if (!gui->isOpen())
+        windowFlags |= ImGuiWindowFlags_NoInputs;
+
+    if (miscConfig.playerProfilesPos != ImVec2{}) {
+        ImGui::SetNextWindowPos(miscConfig.playerProfilesPos);
+        miscConfig.playerProfilesPos = {};
+    }
+    ImGui::SetNextWindowSizeConstraints({ 180.0f, 0.0f }, { 600.0f, 600.0f });
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, { 0.5f, 0.5f });
+    ImGui::Begin("Player profiles", nullptr, windowFlags);
+    ImGui::PopStyleVar();
+    for (const auto& row : profileRows) {
+        ImGui::TextUnformatted(row.name.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", row.habit.c_str());
+        ImGui::TextDisabled("  %s", row.numbers.c_str());
+    }
+    if (profileRows.empty())
+        ImGui::TextDisabled("No players here");
+    ImGui::End();
 }
 
 void Misc::drawEventLog(ImDrawList* drawList) noexcept
 {
-    if (!miscConfig.eventLog || !drawList || eventLogEntries.empty() || !memory.globalVars)
+    if (!miscConfig.eventLog || !drawList || !memory.globalVars)
         return;
+
+    const auto entries = [] {
+        GameData::Lock lock;
+        return eventLogEntries;
+    }();
 
     const float now = memory.globalVars->realtime;
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     float y = display.y * 0.40f;
 
-    for (const auto& entry : eventLogEntries) {
+    for (const auto& entry : entries) {
         const float age = now - entry.time;
         if (age < 0.0f || age > 6.0f)
             continue;
@@ -2463,6 +3141,9 @@ void Misc::drawAccuracyGUI(Config& config, int weaponIndex) noexcept
     rice::toggle("Auto stop", &miscConfig.autoStop);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Counter-strafes while shooting or while the aimbot is aiming.");
+    rice::toggle("Early stop", &miscConfig.earlyStop);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Slows down shortly before an enemy comes into view, so the first bullet can leave right away.\nNeeds Auto stop and an aimbot with Auto shot.");
     rice::toggle("Recoil control", &config.aimbot[weaponIndex].recoilControl);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Per-weapon RCS (weapon -> class -> All). Uses this weapon's own scale.");
@@ -2659,6 +3340,26 @@ void Misc::drawInterfaceGUI() noexcept
         ImGui::EndPopup();
     }
     ImGui::PopID();
+    rice::toggle("Cheat revealer", &miscConfig.cheatRevealer);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Shows which cheat other players use, in a list, in the scoreboard and next to their name.\nKnows Nori with its signature on, and GameSense, Primordial, Fatality, Onetap, Pandora and ev0lve if they share their ESP.");
+    rice::toggle("Player profiles", &miscConfig.playerProfiles);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Remembers the enemies and teammates you meet by their Steam ID: the anti-aim setups they use, their cheat and your score against them.\nIt notices when they change their config, and the resolver uses what it learned about that setup before. The list shows while the menu or the scoreboard is open.\nSaved only on this PC, in nori_players.json in your Documents.");
+    ImGui::PushID("Player profiles");
+    if (rice::gear())
+        ImGui::OpenPopup("");
+    if (ImGui::BeginPopup("")) {
+        if (ImGui::Button("Forget everybody")) {
+            forgetProfiles = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    rice::toggle("Show others I use Nori", &miscConfig.cheatSignature);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Lets other Nori users with the cheat revealer on see that you use it. The server can see it too.\nLeave it off where cheating is not allowed.");
     rice::toggle("Purchase List", &miscConfig.purchaseList.enabled);
     ImGui::PushID("Purchase List");
     if (rice::gear())
@@ -2815,6 +3516,7 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Auto strafe", m.autoStrafe);
     read(j, "Auto strafe angle", m.autoStrafeAngle);
     read(j, "Auto stop", m.autoStop);
+    read(j, "Early stop", m.earlyStop);
     read(j, "Fake lag", m.fakeLag);
     read(j, "Fake lag mode", m.fakeLagMode);
     read(j, "Fake lag limit", m.fakeLagLimit);
@@ -2846,6 +3548,11 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Reveal suspect", m.revealSuspect);
     read(j, "Reveal votes", m.revealVotes);
     read<value_t::object>(j, "Spectator list", m.spectatorList);
+    read(j, "Cheat revealer", m.cheatRevealer);
+    read(j, "Cheat signature", m.cheatSignature);
+    read(j, "Player profiles", m.playerProfiles);
+    read<value_t::object>(j, "Player profiles pos", m.playerProfilesPos);
+    read<value_t::object>(j, "Cheat revealer pos", m.cheatRevealerPos);
     read<value_t::object>(j, "Watermark", m.watermark);
     read<value_t::object>(j, "Offscreen Enemies", m.offscreenEnemies);
     read(j, "Fix animation LOD", m.fixAnimationLOD);
@@ -2973,6 +3680,7 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Auto strafe", autoStrafe);
     WRITE("Auto strafe angle", autoStrafeAngle);
     WRITE("Auto stop", autoStop);
+    WRITE("Early stop", earlyStop);
     WRITE("Fake lag", fakeLag);
     WRITE("Fake lag mode", fakeLagMode);
     WRITE("Fake lag limit", fakeLagLimit);
@@ -3007,6 +3715,13 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Reveal suspect", revealSuspect);
     WRITE("Reveal votes", revealVotes);
     WRITE("Spectator list", spectatorList);
+    WRITE("Cheat revealer", cheatRevealer);
+    WRITE("Cheat signature", cheatSignature);
+    WRITE("Player profiles", playerProfiles);
+    if (const auto window = ImGui::FindWindowByName("Player profiles"))
+        j["Player profiles pos"] = window->Pos;
+    if (const auto window = ImGui::FindWindowByName("Cheat users"))
+        j["Cheat revealer pos"] = window->Pos;
     WRITE("Watermark", watermark);
     WRITE("Offscreen Enemies", offscreenEnemies);
     WRITE("Fix animation LOD", fixAnimationLOD);

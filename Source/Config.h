@@ -64,6 +64,7 @@ public:
         float maxShotInaccuracy{ 1.0f };
         int minDamage{ 1 };
         int damageOverride{ 0 }; // the min damage while the key is held, 0 is off
+        int waitForKill{ 0 };    // ms to hold back a shot at the body if the head may show up, 0 is off
         bool killshot{ false };
         int hitChance{ 0 };
         int multipoint{ 0 };

@@ -53,7 +53,9 @@ struct WeaponInfo {
     PAD(WIN32_LINUX(15, 23));
     float maxSpeed;
     float maxSpeedAlt;
-    PAD(100);
+    PAD(24);
+    float inaccuracyStandAlt;
+    PAD(72);
     float recoilMagnitude;
     float recoilMagnitudeAlt;
     PAD(16);

@@ -102,6 +102,10 @@ public:
     csgo::MoveData* moveData;
     csgo::WeaponSystem weaponSystem;
     csgo::GetEventDescriptor getEventDescriptor;
+#if IS_WIN32()
+    csgo::ClientVoiceMessageFunction createVoiceMessage;
+    csgo::ClientVoiceMessageFunction destroyVoiceMessage;
+#endif
     csgo::ActiveChannels* activeChannels;
     csgo::Channel* channels;
     csgo::PlayerResource** playerResource;
@@ -163,6 +167,10 @@ inline Memory::Memory(const ClientPatternFinder& clientPatternFinder, const Engi
     moveData{ clientPatternFinder.moveData() },
     weaponSystem{ csgo::WeaponSystem::from(retSpoofGadgets.client, clientPatternFinder.weaponSystem()) },
     getEventDescriptor{ enginePatternFinder.getEventDescriptor() },
+#if IS_WIN32()
+    createVoiceMessage{ enginePatternFinder.createVoiceMessage() },
+    destroyVoiceMessage{ enginePatternFinder.destroyVoiceMessage() },
+#endif
     activeChannels{ enginePatternFinder.activeChannels() },
     channels{ enginePatternFinder.channels() },
     playerResource{ clientPatternFinder.playerResource() },

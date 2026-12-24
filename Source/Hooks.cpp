@@ -146,6 +146,8 @@ void Hooks::uninstall(Misc& misc, Glow& glow, Visuals& visuals, inventory_change
 {
     misc.updateEventListeners(true);
     visuals.updateEventListeners(true);
+    misc.removeCheatsFromScoreboard();
+    misc.saveProfiles(true);
 
 #if IS_WIN32()
     if constexpr (std::is_same_v<HookType, MinHook>) {

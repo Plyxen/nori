@@ -19,4 +19,18 @@ public:
     bool run(Misc& misc, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Config& config, const Memory& memory, csgo::UserCmd*) noexcept;
 
     void updateInput(const Config& config) noexcept;
+
+    // Nobody can be hit yet, but somebody will be if we go on like this. Set by run().
+    [[nodiscard]] bool enemyAboutToShow() const noexcept { return aboutToShow; }
+
+    // A shot is held back until the head shows up. Standing still would keep it covered.
+    [[nodiscard]] bool waitingForHead() const noexcept { return holdingBack; }
+
+private:
+    bool aboutToShow = false;
+    bool holdingBack = false;
+
+    // a shot at the body held back for one at the head
+    float waitingSince = 0.0f;
+    float lastWaited = 0.0f;
 };

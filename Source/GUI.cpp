@@ -321,6 +321,11 @@ void GUI::renderAimbotWindow(Config& config, bool contentOnly) noexcept
         ImGui::SetTooltip("Used instead of the min damage while the key is held. 0 turns it off for this weapon.");
     ImGui::hotkeyRow("Override key", config.damageOverrideKey);
     rice::toggle("Killshot", &config.aimbot[currentWeapon].killshot);
+    rice::row("Wait for kill");
+    ImGui::InputInt("##Wait for kill", &config.aimbot[currentWeapon].waitForKill, 50, 100);
+    config.aimbot[currentWeapon].waitForKill = std::clamp(config.aimbot[currentWeapon].waitForKill, 0, 1000);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("In milliseconds. Holds back a shot that doesn't kill for up to this long,\nif the head is close enough to hit but covered. Needs Best damage and Auto shot, 0 turns it off.");
     ImGui::hotkeyRow("Body aim key", config.bodyAimKey);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("While it is held, the aimbot leaves out the head and the neck.");

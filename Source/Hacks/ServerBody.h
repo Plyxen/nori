@@ -62,6 +62,12 @@ struct ServerBody {
         return lastSeenChange >= 0.0f && time - lastSeenChange > lowerBodyInterval + 0.4f && std::abs(wrap(seenLowerBodyYaw - wantedYaw)) > tolerance;
     }
 
+    // Being careful hides the server's timer if the lower body already is where the careful commands put it.
+    [[nodiscard]] bool stuck(float time) const noexcept
+    {
+        return lastSeenChange >= 0.0f && time - lastSeenChange > lowerBodyInterval * 3.0f;
+    }
+
     void advance(float time, float eyeYaw, float speed, float maxDesync, float runFraction) noexcept
     {
         history[historySize++ % history.size()] = { time, eyeYaw };

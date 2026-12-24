@@ -116,7 +116,8 @@
       "Min damage": 60,
       "Damage override": 5,
       "Max aim inaccuracy": 1.0,
-      "Max shot inaccuracy": 1.0
+      "Max shot inaccuracy": 1.0,
+      "Wait for kill": 300
     },
     {},
     {},
@@ -357,6 +358,9 @@
     },
     "Resolver": true,
     "Auto stop": true,
+    "Early stop": true,
+    "Cheat revealer": true,
+    "Player profiles": true,
     "Auto peek": true,
     "Knifebot": true,
     "Knifebot mode": 1,

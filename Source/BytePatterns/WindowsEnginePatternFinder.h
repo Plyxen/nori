@@ -54,6 +54,16 @@ struct WindowsEnginePatternFinder {
         return finder("81 C2 ? ? ? ? 8B 72 54"_pat).add(2).deref().as<csgo::Channel*>();
     }
 
+    [[nodiscard]] csgo::ClientVoiceMessageFunction createVoiceMessage() const noexcept
+    {
+        return finder("8D 4C 24 18 E8 ? ? ? ? 56 8D 84 24"_pat).add(5).abs().as<csgo::ClientVoiceMessageFunction>();
+    }
+
+    [[nodiscard]] csgo::ClientVoiceMessageFunction destroyVoiceMessage() const noexcept
+    {
+        return finder("FF 90 A0 00 00 00 8D 4C 24 18 E8 ? ? ? ? 5E 8B E5"_pat).add(11).abs().as<csgo::ClientVoiceMessageFunction>();
+    }
+
     [[nodiscard]] ReturnAddress keyValuesAlloc() const noexcept
     {
         return finder("E8 ? ? ? ? 83 C4 08 84 C0 75 10 FF 75 0C"_pat).add(1).abs().add(0x4A).as<ReturnAddress>();

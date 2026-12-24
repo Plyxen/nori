@@ -103,6 +103,30 @@ template <typename Range>
 // Players are never exactly where we see them
 inline constexpr float positionError = 2.0f;
 
+// Weapons only get inaccurate above about a third of the full speed
+[[nodiscard]] inline float accurateSpeed(float maxSpeed) noexcept
+{
+    return maxSpeed * 0.33f;
+}
+
+struct Braking {
+    float distance = 0.0f;
+    float time = 0.0f;
+};
+
+// How far a player slides and how long it takes until they are slow enough, if they push against the movement
+[[nodiscard]] inline Braking braking(float speed, float wantedSpeed, float tickInterval) noexcept
+{
+    constexpr float acceleration = 5.5f, friction = 5.2f, stopSpeed = 80.0f, push = 200.0f; // the server's defaults, the push is measured
+    Braking result;
+    for (int i = 0; i < 64 && speed > wantedSpeed; ++i) {
+        speed -= ((speed > stopSpeed ? speed : stopSpeed) * friction + acceleration * push) * tickInterval;
+        result.distance += (speed > 0.0f ? speed : 0.0f) * tickInterval;
+        result.time += tickInterval;
+    }
+    return result;
+}
+
 // Offsets of a bullet from the aim direction, spread evenly over what the game can roll: it picks a random
 // distance and a random angle for the inaccuracy, and another pair for the spread.
 struct SpreadSample {
