@@ -37,7 +37,7 @@ Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attac
 1. Load `Nori HvH`.
 2. Set the keys, a config can't choose them for you:
    - **Main > Movement > Auto peek**: hold it where you are safe and walk out. After a shot you run back.
-   - **Main > Movement > Backtrack peek**: for corners where both of you wait, like palace against stairs on Mirage. Stand just behind the edge and hold the key. When the enemy has looked out and goes back, you step out up to 24 units, shoot at where they were up to 0.2 seconds ago and go back. It only shoots at the head or if the shot kills. Stand far enough behind the edge that your arm doesn't stick out.
+   - **Main > Movement > Backtrack peek**: for corners where both of you wait, like palace against stairs on Mirage. Stand just behind the edge and hold the key. When the enemy has looked out and goes back, you step out up to 24 units, shoot at where they were up to 0.2 seconds ago and go back. It only takes shots that should kill, so nearly always the head. Stand far enough behind the edge that your arm doesn't stick out.
    - **Aimbot > Damage > Override**: a lower min damage while you hold the key.
    - The body aim key in the same group: no head and neck while you hold it.
 3. The config is tuned for the scout (SSG 08). It waits a moment for the head instead of shooting at the body, because a body shot leaves the enemy alive. If you want faster but weaker shots, set **Wait for kill** to 0.

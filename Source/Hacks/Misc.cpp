@@ -3237,7 +3237,7 @@ void Misc::drawMainGUI() noexcept
     ImGui::hotkeyBeside("Auto peek key", miscConfig.autoPeekKey);
     rice::toggle("Backtrack peek", &miscConfig.backtrackPeek);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Stand just behind your corner, with no arm sticking out, and hold the key. When an enemy shows up and goes back, you step out just far enough\nto shoot where they were and run back. It waits for a moment in which they shouldn't see you. Only head shots and shots that kill are taken.\nNeeds Backtrack and Auto shot.");
+        ImGui::SetTooltip("Stand just behind your corner, with no arm sticking out, and hold the key. When an enemy shows up and goes back, you step out just far enough\nto shoot where they were and run back. It waits for a moment in which they shouldn't see you. Only shots that should kill are taken, nearly always the head.\nNeeds Backtrack and Auto shot.");
     ImGui::hotkeyBeside("Backtrack peek key", miscConfig.backtrackPeekKey);
     rice::toggle("Fake crouch", &miscConfig.fakeCrouch);
     if (ImGui::IsItemHovered())
