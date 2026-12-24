@@ -3,6 +3,7 @@
 #include <array>
 #include <sstream>
 #include <string>
+#include <type_traits>
 
 #include "nlohmann/json.hpp"
 #include "JsonForward.h"
@@ -222,6 +223,25 @@ void read(const json& j, const char* key, WeaponId& o) noexcept;
 void read(const json& j, const char* key, KeyBind& o) noexcept;
 void read(const json& j, const char* key, char* o, std::size_t size) noexcept;
 
+// A value of the wrong kind, as in a config edited by hand, is skipped. Converting it would end the game:
+// without exceptions the JSON library can't report the error in another way.
+template <typename T>
+void readValue(const json& j, T& o) noexcept
+{
+    if constexpr (std::is_same_v<T, bool>) {
+        if (j.is_boolean())
+            j.get_to(o);
+    } else if constexpr (std::is_arithmetic_v<T>) {
+        if (j.is_number())
+            j.get_to(o);
+    } else if constexpr (std::is_enum_v<T>) {
+        if (j.is_number_integer())
+            j.get_to(o);
+    } else {
+        j.get_to(o); // our own types look at what they are given
+    }
+}
+
 template <typename T, size_t Size>
 void read_array_opt(const json& j, const char* key, std::array<T, Size>& o) noexcept
 {
@@ -233,7 +253,7 @@ void read_array_opt(const json& j, const char* key, std::array<T, Size>& o) noex
             if (e.is_null())
                 continue;
 
-            e.get_to(o[i]);
+            readValue(e, o[i]);
             ++i;
         }
     }
@@ -248,7 +268,7 @@ void read(const json& j, const char* key, std::array<T, Size>& o) noexcept
     if (const auto& val = j[key]; val.type() == value_t::array && val.size() == o.size()) {
         for (std::size_t i = 0; i < val.size(); ++i) {
             if (!val[i].empty())
-                val[i].get_to(o[i]);
+                readValue(val[i], o[i]);
         }
     }
 }

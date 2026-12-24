@@ -73,7 +73,8 @@ void read(const json& j, const char* key, float& o) noexcept
     if (!j.contains(key))
         return;
 
-    if (const auto& val = j[key]; val.type() == value_t::number_float)
+    // a whole number too: "Fov": 3 written by hand was skipped without a word
+    if (const auto& val = j[key]; val.is_number())
         val.get_to(o);
 }
 
@@ -124,7 +125,7 @@ void from_json(const json& j, Color4& c)
         if (val.type() == value_t::array && val.size() == c.color.size()) {
             for (std::size_t i = 0; i < val.size(); ++i) {
                 if (!val[i].empty())
-                    val[i].get_to(c.color[i]);
+                    readValue(val[i], c.color[i]);
             }
         } else if (val.type() == value_t::string) {
             const auto str = val.get<std::string>();
