@@ -15,7 +15,7 @@ It is meant for legacy community servers without VAC. Loading it on a server wit
 ## Install
 
 1. Download [`NoriLoader.exe`](Loader/NoriLoader.exe) from the `Loader` folder.
-2. Start it. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases), downloads it as `Nori.dll` if it is new, waits for the game and loads it.
+2. Start it. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases), downloads it as `Nori.dll` if it is new, waits until the game has reached the main menu and loads it. It can be started before or after the game. `NoriLoader.exe --check` only shows what it sees.
 3. In the game, `INSERT` opens the menu.
 
 To load another version, unhook Nori in the menu or close the game first.
