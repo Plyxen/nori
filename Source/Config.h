@@ -42,10 +42,13 @@ public:
 
     // Skins are kept apart from the configs, in files of their own, so any skins can be used with any config
     void listSkins() noexcept;
-    void loadSkins(const Memory& memory, const std::u8string& name) noexcept;
-    void saveSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept;
-    void addSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept;
-    void removeSkins(const std::u8string& name) noexcept;
+    // these return false if the file could not be read or written
+    bool loadSkins(const Memory& memory, const std::u8string& name) noexcept;
+    bool saveSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept;
+    bool addSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept;
+    bool removeSkins(const std::u8string& name) noexcept;
+    [[nodiscard]] bool skinsUnsaved(const OtherInterfaces& interfaces, const Memory& memory) const noexcept;
+    const auto& getLoadedSkins() const noexcept { return loadedSkins; }
     const auto& getSkins() const noexcept { return skins; }
 
     void useThemeColors() noexcept; // on everything drawn in the game
@@ -133,7 +136,7 @@ public:
     const auto& getFonts() const noexcept { return fonts; }
     Features& getFeatures() const noexcept { return features; }
 private:
-    void keepOldSkins(const std::u8string& name, const json& config) const noexcept;
+    bool keepOldSkins(const std::u8string& name, const json& config) const noexcept;
 
     std::vector<std::string> scheduledFonts{ "Default" };
     std::vector<std::string> systemFonts{ "Default" };
@@ -142,6 +145,8 @@ private:
     std::filesystem::path skinsPath;
     std::vector<std::u8string> configs;
     std::vector<std::u8string> skins;
+    std::u8string loadedSkins; // name of the file loaded or saved last
+    json savedSkins; // what is in it
     std::u8string loadedConfig; // the one last loaded or saved
     std::string loggedSettings;
     Features& features;

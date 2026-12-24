@@ -573,6 +573,10 @@ void GUI::drawStyleGroup(Config& config, int column) noexcept
         config.useThemeColors();
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Recolors ESP, chams, glow, tracers and the HUD of the loaded config.\nSave the config to keep it.");
+    if (rice::button("Make the world dark", 25.0f))
+        config.getFeatures().visuals.useDarkWorld();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Darkens the map and the sky and adds dark fog.\nCosts some fps. Change it or turn it off under Visuals > World.\nSave the config to keep it.");
 
     if (config.style.menuColors == 3) {
         ImGuiStyle& style = ImGui::GetStyle();
@@ -587,10 +591,15 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
 {
     static std::u8string selected{ u8"default.json" }; // loaded at startup
     static std::u8string newName;
+    static const char* problem = ""; // of the last click
+    static const char* askedFor = nullptr; // button that has to be clicked again
+    static double askedUntil = 0.0;
+    static bool unsaved = false;
 
     timeToNextSkinRefresh -= ImGui::GetIO().DeltaTime;
     if (timeToNextSkinRefresh <= 0.0f) {
         config.listSkins();
+        unsaved = config.skinsUnsaved(interfaces, memory);
         timeToNextSkinRefresh = 0.5f;
     }
 
@@ -598,6 +607,18 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
     const bool found = std::ranges::find(skins, selected) != skins.end();
 
     const auto buttonWidth = [](const char* text) noexcept { return ImGui::CalcTextSize(text).x + ImGui::GetStyle().FramePadding.x * 2.0f; };
+    // for what can't be undone
+    const auto clickedTwice = [buttonWidth](const char* text) noexcept {
+        const bool asked = askedFor == text && ImGui::GetTime() < askedUntil;
+        ImGui::PushID(text);
+        const bool clicked = ImGui::Button(asked ? "Sure?###button" : (std::string{ text } + "###button").c_str(), { buttonWidth(text), 0.0f });
+        ImGui::PopID();
+        if (clicked) {
+            askedFor = asked ? nullptr : text;
+            askedUntil = ImGui::GetTime() + 3.0;
+        }
+        return clicked && asked;
+    };
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float space = (std::min)(ImGui::GetContentRegionAvail().x, 520.0f);
 
@@ -616,33 +637,52 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
     if (found) {
         ImGui::SameLine();
         if (ImGui::Button("Load")) {
-            config.loadSkins(memory, selected);
+            problem = config.loadSkins(memory, selected) ? "" : "Could not read this file";
+            timeToNextSkinRefresh = 0.0f;
             config.getFeatures().inventoryChanger.scheduleHudUpdate();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Save"))
-            config.saveSkins(interfaces, memory, selected);
+        if (ImGui::Button("Save")) {
+            problem = config.saveSkins(interfaces, memory, selected) ? "" : "Could not save, is the file write-protected?";
+            timeToNextSkinRefresh = 0.0f;
+        }
         ImGui::SameLine();
-        if (ImGui::Button("Delete"))
-            config.removeSkins(selected);
+        if (clickedTwice("Delete")) {
+            problem = config.removeSkins(selected) ? "" : "Could not delete this file";
+            timeToNextSkinRefresh = 0.0f;
+        }
     }
 
     ImGui::SetNextItemWidth(space - buttonWidth("Create") - buttonWidth("Remove all") - spacing * 2.0f);
     ImGui::InputTextWithHint("##name", "name for new skins", &newName);
     ImGui::SameLine();
     if (ImGui::Button("Create") && !newName.empty()) {
-        config.addSkins(interfaces, memory, newName);
-        selected = newName;
+        if (config.addSkins(interfaces, memory, newName)) {
+            selected = newName;
+            newName.clear();
+            problem = "";
+        } else {
+            problem = "This name is taken or can't be used for a file";
+        }
+        timeToNextSkinRefresh = 0.0f;
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Saves the skins you have now under this name.");
     ImGui::SameLine();
-    if (ImGui::Button("Remove all")) {
+    if (clickedTwice("Remove all")) {
+        timeToNextSkinRefresh = 0.0f;
         config.getFeatures().inventoryChanger.reset(memory);
         config.getFeatures().inventoryChanger.scheduleHudUpdate();
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Empties your inventory. The file stays as it is until you save.");
+
+    if (problem[0] != '\0') {
+        ImGui::TextUnformatted(problem);
+    } else {
+        const auto& loaded = config.getLoadedSkins();
+        ImGui::TextDisabled("%s%s", loaded.empty() ? "No file in use" : ("In use: " + std::string{ loaded.begin(), loaded.end() }).c_str(), unsaved ? ", changes not saved" : "");
+    }
     ImGui::PopID();
 }
 

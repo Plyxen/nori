@@ -24,7 +24,7 @@ To load another version, unhook Nori in the menu or close the game first.
 
 Configs are saved in `Documents\Nori`. Make, load and save them on the **Configs** page of the menu. One named `default.json` is loaded at startup.
 
-Skins are not part of a config. They have their own files in `Documents\Nori\Skins`, so you can use any skins with any config. Choose, load and save them on the **Inventory** page or under **Skins** on the **Configs** page. The skins named `default.json` are loaded at startup. Skins that older versions saved inside a config are copied to a file with the same name.
+Skins are not part of a config. They have their own files in `Documents\Nori\Skins`, so you can use any skins with any config. Choose, load and save them on the **Inventory** page or under **Skins** on the **Configs** page. The skins named `default.json` are loaded at startup. Skins that older versions saved inside a config are copied to a file with the same name. A ready-made grey and black set is in [Configs/Skins/Rice.json](Configs/Skins/Rice.json): copy it to `Documents\Nori\Skins\default.json`. A knife or weapon you already hold changes with the next round or purchase.
 
 **Use theme colors for the visuals** (Configs > Style) gives ESP, chams, glow, tracers and the HUD of the loaded config the colors of the menu. Save the config to keep them.
 

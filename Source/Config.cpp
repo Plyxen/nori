@@ -97,7 +97,7 @@ constexpr std::u8string_view unfinishedSave{ u8".saving" };
     return in.good() ? json::parse(in, nullptr, false, true) : json{ };
 }
 
-static void writeFile(const std::filesystem::path& target, const json& j) noexcept
+static bool writeFile(const std::filesystem::path& target, const json& j) noexcept
 {
     // Text typed by the user may not be valid UTF-8. Writing it directly ended the game, after the file had been emptied.
     const auto text = j.dump(2, ' ', false, json::error_handler_t::replace);
@@ -116,8 +116,10 @@ static void writeFile(const std::filesystem::path& target, const json& j) noexce
     std::error_code ec;
     if (written)
         std::filesystem::rename(beside, target, ec);
-    if (!written || ec)
-        std::filesystem::remove(beside, ec);
+    if (written && !ec)
+        return true;
+    std::filesystem::remove(beside, ec);
+    return false;
 }
 
 [[nodiscard]] static std::vector<std::u8string> listFiles(const std::filesystem::path& folder) noexcept
@@ -152,6 +154,10 @@ Config::Config(Features& features, const Memory& memory) noexcept : path{ buildC
     // after the font list is filled, so the saved ESP fonts are found in it
     load(u8"default.json", false);
     logSettings();
+
+    // a config of that name from an older version is in the way
+    if (std::error_code ec; std::filesystem::exists(skinsPath, ec) && !std::filesystem::is_directory(skinsPath, ec))
+        skinsPath = path / "Skin files";
 
     if (std::error_code ec; !configs.empty() && !std::filesystem::exists(skinsPath, ec)) {
         for (const auto& name : configs)
@@ -673,7 +679,8 @@ void Config::save(size_t id) noexcept
 
     createConfigDir();
 
-    keepOldSkins(configs[id], readFile(path / configs[id]));
+    if (const auto before = readFile(path / configs[id]); !keepOldSkins(configs[id], before))
+        j["Inventory Changer"] = before["Inventory Changer"]; // this would be the only copy
     writeFile(path / configs[id], j);
 
     loadedConfig = configs[id];
@@ -691,7 +698,8 @@ void Config::save(size_t id) noexcept
 
 void Config::add(const char8_t* name) noexcept
 {
-    if (usableName(name) && std::ranges::find(configs, name) == configs.cend()) {
+    std::error_code ec; // the folder with the skins has a name as well
+    if (usableName(name) && std::ranges::find(configs, name) == configs.cend() && !std::filesystem::is_directory(path / name, ec)) {
         configs.emplace_back(name);
         save(configs.size() - 1);
     }
@@ -768,57 +776,89 @@ void Config::listSkins() noexcept
     skins = listFiles(skinsPath);
 }
 
-void Config::loadSkins(const Memory& memory, const std::u8string& name) noexcept
+[[nodiscard]] static bool hasSkins(const json& j) noexcept
 {
-    const json j = readFile(skinsPath / name);
+    return j.is_object() && (j.contains("Items") || j.contains("Pick'Em"));
+}
+
+[[nodiscard]] static bool sameSkins(const json& a, const json& b) noexcept
+{
+    const auto part = [](const json& j, const char* key) { return j.is_object() && j.contains(key) ? j[key] : json{ }; };
+    return part(a, "Items") == part(b, "Items") && part(a, "Pick'Em") == part(b, "Pick'Em");
+}
+
+bool Config::loadSkins(const Memory& memory, const std::u8string& name) noexcept
+{
+    json j = readFile(skinsPath / name);
     if (!j.is_object())
-        return;
+        return false;
 
     features.inventoryChanger.reset(memory);
     fromJson(j, features.inventoryChanger);
+    loadedSkins = name;
+    savedSkins = std::move(j);
+    return true;
 }
 
-void Config::saveSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept
+bool Config::skinsUnsaved(const OtherInterfaces& interfaces, const Memory& memory) const noexcept
+{
+    json j = toJson(interfaces, memory, features.inventoryChanger);
+    removeEmptyObjects(j);
+    return !sameSkins(j, savedSkins);
+}
+
+bool Config::saveSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept
 {
     json j = toJson(interfaces, memory, features.inventoryChanger);
     removeEmptyObjects(j);
 
     std::error_code ec;
     std::filesystem::create_directories(skinsPath, ec);
-    writeFile(skinsPath / name, j);
+    if (!writeFile(skinsPath / name, j))
+        return false;
+    loadedSkins = name;
+    savedSkins = std::move(j);
+    return true;
 }
 
-void Config::addSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept
+bool Config::addSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept
 {
     if (std::error_code ec; !usableName(name) || std::filesystem::exists(skinsPath / name, ec))
-        return;
+        return false;
 
-    saveSkins(interfaces, memory, name);
+    const bool saved = saveSkins(interfaces, memory, name);
     listSkins();
+    return saved;
 }
 
-void Config::removeSkins(const std::u8string& name) noexcept
+bool Config::removeSkins(const std::u8string& name) noexcept
 {
     std::error_code ec;
-    std::filesystem::remove(skinsPath / name, ec);
+    const bool removed = std::filesystem::remove(skinsPath / name, ec);
     listSkins();
+    if (removed && name == loadedSkins) {
+        loadedSkins.clear();
+        savedSkins = { };
+    }
+    return removed;
 }
 
-// Up to v0.9.24 the skins were part of a config. They get a file with the name of the config, so none are lost.
-void Config::keepOldSkins(const std::u8string& name, const json& config) const noexcept
+// Up to v0.9.24 the skins were part of a config. They get a file with the name of the config.
+// Returns false if they are in no file, then the config has to keep them.
+bool Config::keepOldSkins(const std::u8string& name, const json& config) const noexcept
 {
     if (!config.is_object())
-        return;
+        return true;
 
     const auto old = config.find("Inventory Changer");
-    if (old == config.end() || !old->is_object() || (!old->contains("Items") && !old->contains("Pick'Em")))
-        return;
+    if (old == config.end() || !hasSkins(*old))
+        return true;
 
     std::error_code ec;
     if (std::filesystem::exists(skinsPath / name, ec))
-        return;
+        return sameSkins(readFile(skinsPath / name), *old);
     std::filesystem::create_directories(skinsPath, ec);
-    writeFile(skinsPath / name, *old);
+    return writeFile(skinsPath / name, *old);
 }
 
 void Config::useThemeColors() noexcept

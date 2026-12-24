@@ -1,0 +1,432 @@
+{
+  "Items": [
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 24,
+      "Item Name": "Negev",
+      "Paint Kit": 950,
+      "Paint Kit Name": "Prototype",
+      "Seed": 1,
+      "Weapon ID": 28,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 23,
+      "Item Name": "M249",
+      "Paint Kit": 22,
+      "Paint Kit Name": "Contrast Spray",
+      "Seed": 1,
+      "Weapon ID": 14,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "TT"
+      ],
+      "Equipped Slot": 22,
+      "Item Name": "Sawed-Off",
+      "Paint Kit": 390,
+      "Paint Kit Name": "Highwayman",
+      "Seed": 1,
+      "Weapon ID": 29,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT"
+      ],
+      "Equipped Slot": 22,
+      "Item Name": "MAG-7",
+      "Paint Kit": 34,
+      "Paint Kit Name": "Metallic DDPAT",
+      "Seed": 1,
+      "Weapon ID": 27,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 21,
+      "Item Name": "XM1014",
+      "Paint Kit": 557,
+      "Paint Kit Name": "Black Tie",
+      "Seed": 1,
+      "Weapon ID": 25,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 20,
+      "Item Name": "Nova",
+      "Paint Kit": 214,
+      "Paint Kit Name": "Graphite",
+      "Seed": 1,
+      "Weapon ID": 35,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 12,
+      "Item Name": "PP-Bizon",
+      "Paint Kit": 70,
+      "Paint Kit Name": "Carbon Fiber",
+      "Seed": 1,
+      "Weapon ID": 26,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 11,
+      "Item Name": "P90",
+      "Paint Kit": 486,
+      "Paint Kit Name": "Elite Build",
+      "Seed": 1,
+      "Weapon ID": 19,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 10,
+      "Item Name": "UMP-45",
+      "Paint Kit": 70,
+      "Paint Kit Name": "Carbon Fiber",
+      "Seed": 1,
+      "Weapon ID": 24,
+      "Wear": 0.01
+    },
+    {
+      "Item Name": "MP5-SD",
+      "Paint Kit": 986,
+      "Paint Kit Name": "Condition Zero",
+      "Seed": 1,
+      "Weapon ID": 23,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 9,
+      "Item Name": "MP7",
+      "Paint Kit": 102,
+      "Paint Kit Name": "Whiteout",
+      "Seed": 1,
+      "Weapon ID": 33,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT"
+      ],
+      "Equipped Slot": 8,
+      "Item Name": "MP9",
+      "Paint Kit": 329,
+      "Paint Kit Name": "Dark Age",
+      "Seed": 1,
+      "Weapon ID": 34,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "TT"
+      ],
+      "Equipped Slot": 8,
+      "Item Name": "MAC-10",
+      "Paint Kit": 32,
+      "Paint Kit Name": "Silver",
+      "Seed": 1,
+      "Weapon ID": 17,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "TT"
+      ],
+      "Equipped Slot": 17,
+      "Item Name": "SG 553",
+      "Paint Kit": 247,
+      "Paint Kit Name": "Damascus Steel",
+      "Seed": 1,
+      "Weapon ID": 39,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT"
+      ],
+      "Equipped Slot": 17,
+      "Item Name": "AUG",
+      "Paint Kit": 886,
+      "Paint Kit Name": "Arctic Wolf",
+      "Seed": 1,
+      "Weapon ID": 8,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "TT"
+      ],
+      "Equipped Slot": 14,
+      "Item Name": "Galil AR",
+      "Paint Kit": 192,
+      "Paint Kit Name": "Shattered",
+      "Seed": 1,
+      "Weapon ID": 13,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT"
+      ],
+      "Equipped Slot": 14,
+      "Item Name": "FAMAS",
+      "Paint Kit": 22,
+      "Paint Kit Name": "Contrast Spray",
+      "Seed": 1,
+      "Weapon ID": 10,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 3,
+      "Item Name": "Dual Berettas",
+      "Paint Kit": 544,
+      "Paint Kit Name": "Ventilators",
+      "Seed": 1,
+      "Weapon ID": 2,
+      "Wear": 0.01
+    },
+    {
+      "Item Name": "CZ75-Auto",
+      "Paint Kit": 297,
+      "Paint Kit Name": "Tuxedo",
+      "Seed": 1,
+      "Weapon ID": 63,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "TT"
+      ],
+      "Equipped Slot": 5,
+      "Item Name": "Tec-9",
+      "Paint Kit": 17,
+      "Paint Kit Name": "Urban DDPAT",
+      "Seed": 1,
+      "Weapon ID": 30,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT"
+      ],
+      "Equipped Slot": 5,
+      "Item Name": "Five-SeveN",
+      "Paint Kit": 210,
+      "Paint Kit Name": "Anodized Gunmetal",
+      "Seed": 1,
+      "Weapon ID": 3,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 4,
+      "Item Name": "P250",
+      "Paint Kit": 207,
+      "Paint Kit Name": "Facets",
+      "Seed": 1,
+      "Weapon ID": 36,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "TT"
+      ],
+      "Equipped Slot": 2,
+      "Item Name": "Glock-18",
+      "Paint Kit": 230,
+      "Paint Kit Name": "Steel Disruption",
+      "Seed": 1,
+      "Weapon ID": 4,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT"
+      ],
+      "Equipped Slot": 2,
+      "Item Name": "P2000",
+      "Paint Kit": 357,
+      "Paint Kit Name": "Ivory",
+      "Seed": 1,
+      "Weapon ID": 32,
+      "Wear": 0.01
+    },
+    {
+      "Item Name": "USP-S",
+      "Paint Kit": 277,
+      "Paint Kit Name": "Stainless",
+      "Seed": 1,
+      "Weapon ID": 61,
+      "Wear": 0.01
+    },
+    {
+      "Item Name": "R8 Revolver",
+      "Paint Kit": 40,
+      "Paint Kit Name": "Night",
+      "Seed": 1,
+      "Weapon ID": 64,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 6,
+      "Item Name": "Desert Eagle",
+      "Paint Kit": 40,
+      "Paint Kit Name": "Night",
+      "Seed": 1,
+      "Weapon ID": 1,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "TT"
+      ],
+      "Equipped Slot": 19,
+      "Item Name": "G3SG1",
+      "Paint Kit": 606,
+      "Paint Kit Name": "Ventilator",
+      "Seed": 1,
+      "Weapon ID": 11,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT"
+      ],
+      "Equipped Slot": 19,
+      "Item Name": "SCAR-20",
+      "Paint Kit": 70,
+      "Paint Kit Name": "Carbon Fiber",
+      "Seed": 1,
+      "Weapon ID": 38,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 16,
+      "Item Name": "SSG 08",
+      "Paint Kit": 70,
+      "Paint Kit Name": "Carbon Fiber",
+      "Seed": 1,
+      "Weapon ID": 40,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 18,
+      "Item Name": "AWP",
+      "Paint Kit": 212,
+      "Paint Kit Name": "Graphite",
+      "Seed": 1,
+      "Weapon ID": 9,
+      "Wear": 0.01
+    },
+    {
+      "Item Name": "M4A1-S",
+      "Paint Kit": 587,
+      "Paint Kit Name": "Mecha Industries",
+      "Seed": 1,
+      "Weapon ID": 60,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT"
+      ],
+      "Equipped Slot": 15,
+      "Item Name": "M4A4",
+      "Paint Kit": 811,
+      "Paint Kit Name": "Magnesium",
+      "Seed": 1,
+      "Weapon ID": 16,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "TT"
+      ],
+      "Equipped Slot": 15,
+      "Item Name": "AK-47",
+      "Paint Kit": 1035,
+      "Paint Kit Name": "Slate",
+      "Seed": 1,
+      "Weapon ID": 7,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 41,
+      "Item Name": "Driver Gloves",
+      "Paint Kit": 10072,
+      "Paint Kit Name": "Black Tie",
+      "Seed": 1,
+      "Weapon ID": 5031,
+      "Wear": 0.01
+    },
+    {
+      "Equipped": [
+        "CT",
+        "TT"
+      ],
+      "Equipped Slot": 0,
+      "Item Name": "Karambit",
+      "Paint Kit": 98,
+      "Paint Kit Name": "Ultraviolet",
+      "Seed": 1,
+      "Weapon ID": 507,
+      "Wear": 0.01
+    }
+  ],
+  "Version": 4
+}

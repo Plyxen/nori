@@ -470,6 +470,25 @@
     "No shadows": true,
     "No blur": true,
     "Flash reduction": 100,
-    "Thirdperson AA": true
+    "Thirdperson AA": true,
+    "World": {
+      "Enabled": true,
+      "Color": [
+        0.3,
+        0.3,
+        0.3
+      ]
+    },
+    "Sky": {
+      "Enabled": true,
+      "Color": [
+        0.2,
+        0.2,
+        0.2
+      ]
+    },
+    "Fog": {
+      "Enabled": true
+    }
   }
 }

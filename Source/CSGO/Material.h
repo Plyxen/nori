@@ -34,7 +34,7 @@ struct Material : GameClass<Material, MaterialPOD> {
     VIRTUAL_METHOD(void, colorModulate, 28, (const std::tuple<float, float, float>& color), (std::get<0>(color), std::get<1>(color), std::get<2>(color)))
     VIRTUAL_METHOD(void, setMaterialVarFlag, 29, (MaterialVarFlag flag, bool on), (flag, on))
     VIRTUAL_METHOD(int, getReferenceCount, 56, (), ())
-    VIRTUAL_METHOD(bool, isPrecached, 70, (), ())
+    VIRTUAL_METHOD(bool, isPrecached, WIN32_LINUX(71, 70), (), ()) // Windows: 70 returns a pointer
 };
 
 }
