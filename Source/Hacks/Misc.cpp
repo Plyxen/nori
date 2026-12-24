@@ -27,6 +27,8 @@
 #include <imgui/imgui_stdlib.h>
 
 #include "CheatRevealer.h"
+#include "ClanTag.h"
+#include "HudTheme.h"
 #include "../Config.h"
 #include "../ConfigStructs.h"
 #include "../InputUtil.h"
@@ -123,7 +125,10 @@ struct MiscConfig {
     bool bunnyHop{ false };
     bool customClanTag{ false };
     bool clocktag{ false };
-    bool animatedClanTag{ false };
+    int clanTagAnimation{ 0 }; // clan_tag::Animation
+    float clanTagSpeed{ 0.4f }; // seconds per step
+    std::string clanTagFrames;
+    bool gameHudTheme{ false };
     bool fastDuck{ false };
     bool moonwalk{ false };
     bool edgejump{ false };
@@ -456,41 +461,31 @@ void Misc::slowwalk(csgo::UserCmd* cmd) noexcept
     }
 }
 
-void Misc::updateClanTag(bool tagChanged) noexcept
+void Misc::updateClanTag(bool unhooking) noexcept
 {
-    static std::string clanTag;
-
-    if (tagChanged) {
-        clanTag = miscConfig.clanTag;
-        if (!clanTag.empty() && clanTag.front() != ' ' && clanTag.back() != ' ')
-            clanTag.push_back(' ');
-        return;
-    }
-    
+    static std::string shown;
     static auto lastTime = 0.0f;
+    const auto now = memory.globalVars->realtime;
 
-    if (miscConfig.clocktag) {
-        if (memory.globalVars->realtime - lastTime < 1.0f)
-            return;
-
+    std::string tag;
+    if (unhooking) {
+    } else if (miscConfig.clocktag) {
         const auto time = std::time(nullptr);
         const auto localTime = std::localtime(&time);
         char s[11];
         s[0] = '\0';
         snprintf(s, sizeof(s), "[%02d:%02d:%02d]", localTime->tm_hour, localTime->tm_min, localTime->tm_sec);
-        lastTime = memory.globalVars->realtime;
-        setClanTag(s, s);
+        tag = s;
     } else if (miscConfig.customClanTag) {
-        if (memory.globalVars->realtime - lastTime < 0.6f)
-            return;
-
-        if (miscConfig.animatedClanTag && !clanTag.empty()) {
-            if (const auto offset = Helpers::utf8SeqLen(clanTag[0]); offset <= clanTag.length())
-                std::rotate(clanTag.begin(), clanTag.begin() + offset, clanTag.end());
-        }
-        lastTime = memory.globalVars->realtime;
-        setClanTag(clanTag.c_str(), clanTag.c_str());
+        tag = clan_tag::frame(clan_tag::Animation{ miscConfig.clanTagAnimation }, miscConfig.clanTag, miscConfig.clanTagFrames, static_cast<unsigned>(now / miscConfig.clanTagSpeed));
     }
+
+    // Send it when it changes, and once in a while because a new server doesn't know it yet
+    if (tag == shown && (tag.empty() || std::abs(now - lastTime) < 2.0f))
+        return;
+    shown = tag;
+    lastTime = now;
+    setClanTag(tag.c_str(), tag.c_str());
 }
 
 // The lists on the HUD look like the keybinds. The name of the window stays, its place is saved under it.
@@ -602,18 +597,41 @@ void Misc::cheatRevealerList() noexcept
     ImGui::End();
 }
 
-// Adds the names of the cheats to the rows of the game's own scoreboard. cheats is a JS object: player index -> cheat
-void Misc::updateScoreboard([[maybe_unused]] const std::string& cheats) noexcept
+void Misc::runHudScript([[maybe_unused]] const std::string& script) noexcept
 {
 #if IS_WIN32()
     const auto deathNotice = std::uintptr_t(memory.findHudElement(memory.hud, "CCSGO_HudDeathNotice"));
     if (!deathNotice)
         return;
     const auto panel = *reinterpret_cast<csgo::UIPanelPOD**>(*reinterpret_cast<std::uintptr_t*>(deathNotice - 20 + 88) + sizeof(std::uintptr_t));
-    if (!panel)
+    if (panel)
+        csgo::UIEngine::from(retSpoofGadgets->client, interfaces.getPanoramaUIEngine().accessUIEngine()).runScript(panel, script.c_str(), "panorama/layout/hud/hud.xml", 8, 10);
+#endif
+}
+
+// Gives the HUD of the game the look of the menu. New rows of the kill feed show up all the time, so it runs again and again.
+void Misc::updateGameHud(bool unhooking) noexcept
+{
+    static bool applied = false;
+    static float nextUpdate = 0.0f;
+    const bool wanted = miscConfig.gameHudTheme && !unhooking;
+    if (!wanted && !applied)
         return;
 
-    const auto script = "(function(){try{var cheats=" + cheats + R"(;
+    const auto time = memory.globalVars->realtime;
+    if (wanted && applied && time < nextUpdate && nextUpdate - time < 1.0f)
+        return;
+    nextUpdate = time + 0.2f;
+    applied = wanted;
+
+    static const std::string script{ hudThemeScript };
+    runHudScript(script + (wanted ? "(true);" : "(false);"));
+}
+
+// Adds the names of the cheats to the rows of the game's own scoreboard. cheats is a JS object: player index -> cheat
+void Misc::updateScoreboard(const std::string& cheats) noexcept
+{
+    runHudScript("(function(){try{var cheats=" + cheats + R"(;
         var root = $.GetContextPanel();
         while (root.GetParent()) root = root.GetParent();
         for (var i = 1; i <= 64; ++i) {
@@ -633,9 +651,7 @@ void Misc::updateScoreboard([[maybe_unused]] const std::string& cheats) noexcept
             }
             label.text = cheats[i];
         }
-    } catch (e) {}})();)";
-    csgo::UIEngine::from(retSpoofGadgets->client, interfaces.getPanoramaUIEngine().accessUIEngine()).runScript(panel, script.c_str(), "panorama/layout/hud/hud.xml", 8, 10);
-#endif
+    } catch (e) {}})();)");
 }
 
 static std::string cheatsInScoreboardNow = "{}";
@@ -3218,9 +3234,23 @@ void Misc::drawMainGUI() noexcept
     rice::beginGroup("Clan tag", 0);
     rice::toggle("Custom clantag", &miscConfig.customClanTag);
     rice::row("Text");
-    if (ImGui::InputText("##Clan tag", miscConfig.clanTag, sizeof(miscConfig.clanTag)))
-        updateClanTag(true);
-    rice::toggle("Animated clan tag", &miscConfig.animatedClanTag);
+    ImGui::InputText("##Clan tag", miscConfig.clanTag, sizeof(miscConfig.clanTag));
+    rice::row("Animation");
+    ImGui::Combo("##Clan tag animation", &miscConfig.clanTagAnimation, "None\0Scroll\0Typewriter\0Decode\0Wave\0Blink\0Own frames\0");
+    if (miscConfig.clanTagAnimation != 0) {
+        rice::row("Seconds per step");
+        ImGui::SliderFloat("##Clan tag speed", &miscConfig.clanTagSpeed, 0.2f, 2.0f, "%.1f");
+        miscConfig.clanTagSpeed = std::clamp(miscConfig.clanTagSpeed, 0.2f, 2.0f);
+    }
+    if (clan_tag::Animation{ miscConfig.clanTagAnimation } == clan_tag::Animation::OwnFrames) {
+        rice::label("One frame per line, up to 15 letters");
+        ImGui::InputTextMultiline("##Clan tag frames", &miscConfig.clanTagFrames, { -1.0f, 90.0f });
+    }
+    if (miscConfig.customClanTag) {
+        rice::row("Preview");
+        const auto preview = clan_tag::frame(clan_tag::Animation{ miscConfig.clanTagAnimation }, miscConfig.clanTag, miscConfig.clanTagFrames, static_cast<unsigned>(memory.globalVars->realtime / miscConfig.clanTagSpeed));
+        ImGui::TextUnformatted(preview.c_str());
+    }
     rice::toggle("Clock tag", &miscConfig.clocktag);
     rice::endGroup();
 
@@ -3366,6 +3396,9 @@ void Misc::drawInterfaceGUI() noexcept
     rice::endGroup();
 
     rice::beginGroup("Game HUD", 1);
+    rice::toggle("Theme the game HUD", &miscConfig.gameHudTheme);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Health, ammo, money, score, radar, kill feed and the open chat of the game look like this menu.\nColors that mean something stay, for example red at low health.");
     rice::toggle("Preserve Killfeed", &miscConfig.preserveKillfeed.enabled);
     ImGui::PushID("Preserve Killfeed");
     if (rice::gear())
@@ -3508,7 +3541,17 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Custom clan tag", m.customClanTag);
     read(j, "Clock tag", m.clocktag);
     read(j, "Clan tag", m.clanTag, sizeof(m.clanTag));
-    read(j, "Animated clan tag", m.animatedClanTag);
+    if (bool animated = false; !j.contains("Clan tag animation")) { // up to v0.9.26 it could only scroll
+        read(j, "Animated clan tag", animated);
+        if (animated)
+            m.clanTagAnimation = static_cast<int>(clan_tag::Animation::Scroll);
+    }
+    read(j, "Clan tag animation", m.clanTagAnimation);
+    m.clanTagAnimation = std::clamp(m.clanTagAnimation, 0, static_cast<int>(clan_tag::Animation::OwnFrames));
+    read(j, "Clan tag speed", m.clanTagSpeed);
+    m.clanTagSpeed = std::clamp(m.clanTagSpeed, 0.2f, 2.0f);
+    read<value_t::string>(j, "Clan tag frames", m.clanTagFrames);
+    read(j, "Game HUD theme", m.gameHudTheme);
     read(j, "Fast duck", m.fastDuck);
     read(j, "Moonwalk", m.moonwalk);
     read(j, "Edge Jump", m.edgejump);
@@ -3677,7 +3720,10 @@ static void to_json(json& j, const MiscConfig& o)
     if (o.clanTag[0])
         j["Clan tag"] = o.clanTag;
 
-    WRITE("Animated clan tag", animatedClanTag);
+    WRITE("Clan tag animation", clanTagAnimation);
+    WRITE("Clan tag speed", clanTagSpeed);
+    WRITE("Clan tag frames", clanTagFrames);
+    WRITE("Game HUD theme", gameHudTheme);
     WRITE("Fast duck", fastDuck);
     WRITE("Moonwalk", moonwalk);
     WRITE("Edge Jump", edgejump);

@@ -778,7 +778,7 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
 
                 if (ImGui::Selectable(names[i])) {
                     switch (i) {
-                    case 0: config.reset(); updateColors(config); config.getFeatures().misc.updateClanTag(true); break;
+                    case 0: config.reset(); updateColors(config); break;
                     case 1: config.resetAimbot(); break;
                     case 2: config.resetTriggerbot(); break;
                     case 3: config.getFeatures().backtrack.configure(configurator); break;
@@ -789,7 +789,7 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
                     case 8: config.getFeatures().visuals.resetConfig(); break;
                     case 9: config.getFeatures().sound.configure(configurator); break;
                     case 10: config.style = { }; updateColors(config); break;
-                    case 11: config.getFeatures().misc.resetConfig(); config.getFeatures().misc.updateClanTag(true); break;
+                    case 11: config.getFeatures().misc.resetConfig(); break;
                     }
                 }
             }
@@ -799,7 +799,6 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
             if (rice::button("Load selected", 25.0f)) {
                 config.load(currentConfig, incrementalLoad);
                 updateColors(config);
-                config.getFeatures().misc.updateClanTag(true);
             }
             if (rice::button("Save selected", 25.0f))
                 config.save(currentConfig);

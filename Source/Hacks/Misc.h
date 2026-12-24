@@ -72,7 +72,8 @@ public:
     // the safe place to step out from, if the key for it is held and it is time to
     [[nodiscard]] std::optional<csgo::Vector> backtrackPeekStart() const noexcept;
     void drawAutoPeek(ImDrawList* drawList) noexcept;
-    void updateClanTag(bool = false) noexcept;
+    void updateClanTag(bool unhooking = false) noexcept;
+    void updateGameHud(bool unhooking = false) noexcept;
     void spectatorList() noexcept;
     void cheatRevealerList() noexcept;
     void cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept;
@@ -188,6 +189,7 @@ private:
     EngineInterfaces engineInterfaces;
     OtherInterfaces interfaces;
     const Memory& memory;
+    void runHudScript(const std::string& script) noexcept;
     void updateScoreboard(const std::string& cheats) noexcept;
 
     ReturnAddress demoOrHLTV;
