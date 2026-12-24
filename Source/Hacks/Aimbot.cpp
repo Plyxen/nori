@@ -128,6 +128,18 @@ struct WorldFilter : csgo::TraceFilter {
     csgo::EntityPOD* world = nullptr;
 };
 
+// Much cheaper than a trace that also looks for players and props. False doesn't mean that the line is free.
+static bool mapInTheWay(const csgo::EngineTrace& engineTrace, const csgo::Vector& from, const csgo::Vector& to) noexcept
+{
+    struct MapFilter : csgo::TraceFilter {
+        using TraceFilter::TraceFilter;
+        int getTraceType() const override { return 1; } // TRACE_WORLD_ONLY
+    };
+    csgo::Trace trace;
+    engineTrace.traceRay({ from, to }, 0x400B, MapFilter{ nullptr }, trace);
+    return trace.fraction < 1.0f;
+}
+
 static float scaleDamage(float damage, int hitgroup, const csgo::Entity& entity, const csgo::Entity& weapon, const csgo::WeaponInfo& weaponData) noexcept
 {
     if (weapon.itemDefinitionIndex() == WeaponId::Taser)
@@ -552,8 +564,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         const float killWorth = 100.0f + 80.0f * std::clamp(weaponData->cycletime, 0.0f, 1.5f);
         bool found = false;
 
-        // Most enemies are behind walls. Until something of them can be hit, only the head and the chest are looked at on
-        // every tick, and the other points take turns.
+        // Most enemies are behind walls. Free lines are looked at on every tick. Until something of a player can be hit,
+        // walls are only tried on every tick for the head and the chest, and the other points take turns.
         auto& hittableTime = lastHittable[index][poseNumber];
         bool everyPoint = hittableTime > 0.0f && now >= hittableTime && now - hittableTime < 0.1f;
         constexpr int turns = 4;
@@ -570,12 +582,19 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             AimPoints points;
             const int pointCount = makePoints(*capsule, pose, eyePosition, cfg.multipoint, points);
             for (int i = 0; i < pointCount; ++i) {
-                if (!everyPoint && !important && ++pointNumber % turns != 0)
-                    continue;
+                const bool turn = everyPoint || important || ++pointNumber % turns == 0;
                 const auto& point = points[i];
                 const auto angle = calculateRelativeAngle(eyePosition, point.position, cmd->viewangles + viewPunch);
                 const float fov = std::hypot(angle.x, angle.y);
                 if (fov > cfg.fov || (!bestDamage && best.entity && fov >= best.fov))
+                    continue;
+
+                auto& blocked = blockedPoints[index][poseNumber][static_cast<std::size_t>(hitbox)][i];
+                const float usefulDamage = (std::max)(neededDamage, 1.0f);
+                if (blocked.sameLine(eyePosition, point.position, usefulDamage, now))
+                    continue;
+                const bool tryWalls = turn && !cfg.visibleOnly && !blocked.stillBlocked(eyePosition, point.position, usefulDamage, now);
+                if (!tryWalls && mapInTheWay(engineInterfaces.engineTrace(), eyePosition, point.position))
                     continue;
 
                 if (!cfg.ignoreSmoke && memory.lineGoesThroughSmoke(eyePosition, point.position, 1))
@@ -590,16 +609,12 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 const auto scanFrom = [&](const csgo::Vector& eyes, const WallScan& walls) noexcept {
                     return scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyes, point.position, pose.simulationTime >= 0.0f ? capsule->hitgroup : -1, worldFilter, cfg.friendlyFire, walls);
                 };
-                auto& blocked = blockedPoints[index][poseNumber][static_cast<std::size_t>(hitbox)][i];
-                const float usefulDamage = (std::max)(neededDamage, 1.0f);
-                if (blocked.sameLine(eyePosition, point.position, usefulDamage, now))
-                    continue;
                 wallBudget.knownPoint = now >= blocked.reachedTime && now - blocked.reachedTime < 0.05f && blocked.reachedTime > 0.0f;
-                auto scan = scanFrom(eyePosition, { usefulDamage, expectedHitgroup, !cfg.visibleOnly && !blocked.stillBlocked(eyePosition, point.position, usefulDamage, now), &wallBudget });
-                if (scan.throughWall && !scan.unfinished) {
+                auto scan = scanFrom(eyePosition, { usefulDamage, expectedHitgroup, tryWalls, &wallBudget });
+                if (tryWalls && scan.throughWall && !scan.unfinished) {
                     if (scan.damage >= usefulDamage)
                         blocked.reachedTime = now;
-                    else if (!blocked.stillBlocked(eyePosition, point.position, usefulDamage, now))
+                    else
                         blocked = { eyePosition, point.position, now, usefulDamage, 0.0f, scan.stoppedByWorld };
                 }
                 if (scan.throughWall && scan.damage >= health) {
