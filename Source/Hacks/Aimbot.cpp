@@ -559,6 +559,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     // step out can be enough to see that place, while they don't see us.
     const auto peekFrom = canFire && cfg.autoShot && localPlayer.get().isOnGround() ? misc.backtrackPeekStart() : std::nullopt;
     float shortestStep = std::numeric_limits<float>::max();
+    constexpr float almostTooOld = 0.025f; // the bullet needs a moment to the server, which then may not accept the oldest positions any more
     const auto findBacktrackSpot = [&](const csgo::Entity& entity, int index, const Pose& poseNow, const csgo::StudioHitboxSet& hitboxSet, const std::deque<Backtrack::Record>& records) noexcept {
         constexpr float stepSize = 2.0f, furthest = 24.0f; // further out the old position is gone before we can shoot
         const auto& trace = engineInterfaces.engineTrace();
@@ -584,10 +585,31 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         const auto hiddenFrom = [&](const csgo::Vector& eyes, const csgo::Vector& eyesThere) noexcept {
             return blocked(eyes, eyesThere) && blocked(eyes, eyesThere - csgo::Vector{ 0.0f, 0.0f, 18.0f });
         };
+        // The side of the head and the shoulder come around the corner before the eyes do
+        const auto bodyHiddenFrom = [&](const csgo::Vector& eyes, const csgo::Vector& eyesThere, float direction) noexcept {
+            const csgo::Vector down{ 0.0f, 0.0f, 1.0f };
+            return blocked(eyes, eyesThere + sideways * (direction * 9.0f)) && blocked(eyes, eyesThere + sideways * (direction * 13.0f) - down * 16.0f)
+                && blocked(eyes, eyesThere + sideways * (direction * 11.0f) - down * 30.0f) && hiddenFrom(eyes, eyesThere);
+        };
 
+        // The way out takes most of the time in which the old position can be hit. So while they are still out, already
+        // go as far as they can't see us, and only the last bit is left to do when they turn back.
+        const auto staysHidden = [&](const csgo::Vector& spot, float direction) noexcept {
+            for (const float later : { 0.0f, 0.1f, 0.2f }) {
+                if (!bodyHiddenFrom(theirEyes + entity.velocity() * later, spot + eyeHeight, direction))
+                    return false;
+            }
+            return true;
+        };
+
+        std::optional<csgo::Vector> waitingSpot, unsureSpot;
+        float waitingStep = std::numeric_limits<float>::max();
         for (const float direction : { -1.0f, 1.0f }) {
+            std::optional<csgo::Vector> lastHidden;
             for (float step = stepSize; step <= furthest && step < shortestStep; step += stepSize) {
                 const auto spot = *peekFrom + sideways * (direction * step);
+                if (staysHidden(spot, direction) && (step <= stepSize || lastHidden))
+                    lastHidden = spot;
                 const auto eyesThere = spot + eyeHeight;
                 if (blocked(*peekFrom + eyeHeight, eyesThere) || blocked(*peekFrom + csgo::Vector{ 0.0f, 0.0f, 20.0f }, spot + csgo::Vector{ 0.0f, 0.0f, 20.0f }))
                     break; // a wall
@@ -605,32 +627,52 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                         if (!hiddenFrom(theirEyes + entity.velocity() * (arrival * part), origin + (spot - origin) * walked + eyeHeight))
                             return true;
                     }
-                    return false;
+                    // Nor while we shoot and turn around. So this waits until they are on their way back, and then hits an old position.
+                    return !bodyHiddenFrom(theirEyes + entity.velocity() * (arrival + 0.1f), eyesThere, direction);
                 };
-                if (!cantShoot(arrival) && seenOnTheWay())
+                const bool seen = !cantShoot(arrival + 0.1f) && seenOnTheWay();
+                if (seen && (!lastHidden || step >= waitingStep))
                     continue;
 
-                const auto hittable = [&](const Pose& pose) noexcept {
+                enum class Line { None, Unsure, Good };
+                const auto lineTo = [&](const Pose& pose) noexcept {
+                    auto best = Line::None;
                     for (const auto hitbox : { Hitbox::Head, Hitbox::UpperChest, Hitbox::Belly }) {
                         const auto capsule = std::find(hitboxes.begin(), hitboxes.end(), hitbox) != hitboxes.end() ? pose.find(hitbox) : nullptr;
                         if (!capsule)
                             continue;
-                        const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyesThere, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire);
-                        if (scan.damage >= 1.0f && scan.damage >= neededDamage && !(scan.throughWall && cfg.visibleOnly))
-                            return true;
+                        const auto enoughFrom = [&](const csgo::Vector& from) noexcept {
+                            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, from, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire);
+                            return scan.damage >= 1.0f && scan.damage >= neededDamage && !(scan.throughWall && cfg.visibleOnly);
+                        };
+                        if (!enoughFrom(eyesThere))
+                            continue;
+                        if (enoughFrom(eyesThere - sideways * (direction * 3.0f)))
+                            return Line::Good;
+                        best = Line::Unsure;
                     }
-                    return false;
+                    return best;
                 };
 
                 // where they are now will be an old position as well
-                bool worthIt = hittable(poseNow);
-                for (const auto recordIndex : { records.size() * 2 / 3, records.size() / 3 }) {
-                    if (worthIt)
+                auto line = lineTo(poseNow);
+                for (const auto recordIndex : { records.size() * 2 / 3, records.size() / 2, records.size() / 3, records.size() / 6 }) {
+                    if (line == Line::Good)
                         break;
                     const auto& record = records[recordIndex];
-                    worthIt = backtrack.valid(engineInterfaces.getEngine(), memory, record.simulationTime - arrival) && hittable(makePose(record.matrix, const_cast<csgo::StudioHitboxSet&>(hitboxSet), record.simulationTime));
+                    if (backtrack.valid(engineInterfaces.getEngine(), memory, record.simulationTime - arrival - almostTooOld))
+                        line = (std::max)(line, lineTo(makePose(record.matrix, const_cast<csgo::StudioHitboxSet&>(hitboxSet), record.simulationTime)));
                 }
-                if (worthIt) {
+                // Where the line just comes free of the corner, a bullet that drifts a little gets stuck in it. So go on
+                // to where there is some room, and take this only if there is no such place.
+                if (line == Line::Unsure && !seen && !unsureSpot)
+                    unsureSpot = spot;
+                if (line != Line::Good)
+                    continue;
+                if (seen) {
+                    waitingStep = step;
+                    waitingSpot = lastHidden;
+                } else {
                     shortestStep = step;
                     oldPositionSpot = spot;
                     lastSpot = { spot, index, now };
@@ -642,6 +684,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         // Don't turn around halfway because of a moment in which their movement can't be predicted
         if (!oldPositionSpot && lastSpot.index == index && now >= lastSpot.time && now - lastSpot.time < 0.12f && (cantShoot(0.0f) || hiddenFrom(theirEyes, lastSpot.position + eyeHeight)))
             oldPositionSpot = lastSpot.position;
+        if (!oldPositionSpot && waitingSpot)
+            oldPositionSpot = waitingSpot;
+        if (!oldPositionSpot && unsureSpot)
+            oldPositionSpot = unsureSpot;
     };
 
     for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); i++) {
@@ -688,7 +734,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             continue;
         const auto engine = engineInterfaces.getEngine();
         bool found = false;
-        for (const auto recordIndex : { records->size() - 1, records->size() / 2 }) {
+        auto oldest = records->size() - 1;
+        while (oldest > records->size() / 2 && !backtrack.valid(engine, memory, (*records)[oldest].simulationTime - almostTooOld))
+            --oldest;
+        for (const auto recordIndex : { oldest, records->size() / 2 }) {
             const auto& record = (*records)[recordIndex];
             if (backtrack.valid(engine, memory, record.simulationTime) && scanPose(entity, i, makePose(record.matrix, *hitboxSet, record.simulationTime))) {
                 found = true;
