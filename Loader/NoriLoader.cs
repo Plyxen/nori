@@ -294,7 +294,14 @@ static class Program
         try
         {
             byte[] bytes = System.Text.Encoding.Unicode.GetBytes(dll + "\0");
-            IntPtr mem = VirtualAllocEx(h, IntPtr.Zero, (uint)bytes.Length, 0x3000, 0x04);
+            // now and then this fails with "not enough memory" although it works a moment later
+            IntPtr mem = IntPtr.Zero;
+            for (int attempt = 0; ; attempt++)
+            {
+                mem = VirtualAllocEx(h, IntPtr.Zero, (uint)bytes.Length, 0x3000, 0x04);
+                if (mem != IntPtr.Zero || attempt >= 10) break;
+                Thread.Sleep(500);
+            }
             if (mem == IntPtr.Zero) { err = "VirtualAllocEx error " + Marshal.GetLastWin32Error(); return false; }
             IntPtr written;
             if (!WriteProcessMemory(h, mem, bytes, (uint)bytes.Length, out written)) { err = "WriteProcessMemory error " + Marshal.GetLastWin32Error(); return false; }

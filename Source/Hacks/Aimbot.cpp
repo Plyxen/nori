@@ -431,7 +431,18 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 if (!cfg.ignoreSmoke && memory.lineGoesThroughSmoke(eyePosition, point.position, 1))
                     continue;
 
-                const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyePosition, point.position, pose.simulationTime >= 0.0f ? capsule->hitgroup : -1, worldFilter, cfg.friendlyFire);
+                const auto scanFrom = [&](const csgo::Vector& eyes) noexcept {
+                    return scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyes, point.position, pose.simulationTime >= 0.0f ? capsule->hitgroup : -1, worldFilter, cfg.friendlyFire);
+                };
+                auto scan = scanFrom(eyePosition);
+                if (scan.throughWall && scan.damage >= health) {
+                    // At the edge of a wall a small step decides how much of it the bullet goes through, so only count
+                    // on the kill if it is one from both sides as well
+                    const auto way = bullet_math::unit(point.position - eyePosition);
+                    const csgo::Vector sideways{ -way.y, way.x, 0.0f };
+                    for (const float step : { -2.5f, -1.0f, 1.0f, 2.5f })
+                        scan.damage = (std::min)(scan.damage, scanFrom(eyePosition + sideways * step).damage);
+                }
                 if (scan.damage < 1.0f || scan.damage < neededDamage || (scan.throughWall && cfg.visibleOnly))
                     continue;
 

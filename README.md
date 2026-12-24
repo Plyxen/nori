@@ -92,7 +92,7 @@ MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v
 
 The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /out:NoriLoader.exe NoriLoader.cs`
 
-For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.19` and attach the DLL (`Nori_v0920.dll`) and the configs. The loader takes the newest release by itself.
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.20` and attach the DLL (`Nori_v0920.dll`) and the configs. The loader takes the newest release by itself.
 
 ## Credits
 
