@@ -63,7 +63,8 @@ Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attac
 
 **Anti-aim**
 - **Desync** turns the body away from where you seem to look. Shots, grenades and using things always keep the real angles.
-- **Break lower body yaw** hides the side from resolvers that look at the lower body.
+- Side **Random** (used by `Nori HvH`) puts the body somewhere else in every packet: left, middle or right while standing, left or right while moving. There is no pattern to learn, and the lower body gives nothing away.
+- **Break lower body yaw** misleads resolvers that trust the lower body. With a fixed side, one that knows this trick can read the side from it, so use it with **Random**.
 - **Switch side when shot at** changes the side after every bullet that comes close.
 - **At targets** turns you to the enemy closest to your crosshair and stays with them if another one is about as close.
 - Side **Auto** keeps the head behind cover if only one side is covered.

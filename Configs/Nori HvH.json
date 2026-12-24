@@ -319,7 +319,7 @@
     "Yaw": 0,
     "At targets": true,
     "Desync": true,
-    "Desync side": 0,
+    "Desync side": 4,
     "Break lower body yaw": true,
     "Switch side when shot at": true
   },

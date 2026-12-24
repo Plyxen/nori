@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <random>
 
 #include <CSGO/Vector.h>
 #include "../InputUtil.h"
@@ -77,7 +78,8 @@ private:
         SIDE_LEFT,
         SIDE_RIGHT,
         SIDE_JITTER,
-        SIDE_AUTO
+        SIDE_AUTO,
+        SIDE_RANDOM
     };
 
     enum ManualYaw : int {
@@ -91,6 +93,7 @@ private:
     int lastTarget = 0; // entity index
     void watchShots(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept;
     [[nodiscard]] int chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw) noexcept;
+    [[nodiscard]] ServerBody::Place chooseBody(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw, float limit) noexcept;
 
     bool enabled = false;
     bool showDirection = false;
@@ -130,6 +133,9 @@ private:
     float spinAngle = 0.0f;
     int spinCommands = 0;
     bool jitterToggle = false;
+    bool newPacket = false; // this command is the first of one
+    std::minstd_rand random{ std::random_device{ }() };
+    ServerBody::Place randomBody;
     bool aaWindowOpen = false;
 
     float visualFakePitch{ 0.0f };
