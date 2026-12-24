@@ -402,6 +402,27 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     std::array<Pose, 3> sidePoses;
     const resolver::Player* resolved = nullptr; // set if the poses are known
 
+    // Of the bullets that would hit the body for enough damage, how many also get there? The rest are stopped or
+    // weakened by a wall, which matters at every corner.
+    const auto shareNotBlocked = [&](const csgo::Entity& entity, const csgo::Vector& point, const Pose& pose, float neededDamage, int samples) noexcept {
+        const auto forward = bullet_math::unit(point - eyePosition);
+        const bullet_math::Sideways sideways{ forward };
+        const float distance = (point - eyePosition).length();
+        const float damageThere = static_cast<float>(weaponData->damage) * std::pow(weaponData->rangeModifier, distance / 500.0f);
+        const auto parts = pose.parts();
+        int onBody = 0, arrived = 0;
+        for (int i = 0; i < samples; ++i) {
+            const auto& sample = bullet_math::spreadSamples()[i];
+            const auto way = bullet_math::unit(forward + sideways.right * (sample.inaccuracyX * inaccuracy + sample.spreadX * spread) + sideways.up * (sample.inaccuracyY * inaccuracy + sample.spreadY * spread));
+            const int hitgroup = bullet_math::hitgroupOnRay(eyePosition, way, parts);
+            if (hitgroup <= 0 || scaleDamage(damageThere, hitgroup, entity, activeWeapon, *weaponData) < neededDamage)
+                continue;
+            ++onBody;
+            arrived += scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyePosition, eyePosition + way * distance, hitgroup, worldFilter, cfg.friendlyFire).damage >= neededDamage ? 1 : 0;
+        }
+        return onBody ? static_cast<float>(arrived) / static_cast<float>(onBody) : 1.0f;
+    };
+
     const auto scanPose = [&](const csgo::Entity& entity, int index, const Pose& pose) noexcept {
         bullet_math::HitgroupChances hitgroupDamage{ }; // compared to each other, 0 is a miss
         for (int i = 1; i < static_cast<int>(hitgroupDamage.size()); ++i)
@@ -468,7 +489,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 float enough = 0.0f; // how many bullets do the wanted damage
                 for (std::size_t group = 1; group < chances.size(); ++group)
                     enough += hitgroupDamage[group] * damageScale >= neededDamage - 0.01f ? chances[group] : 0.0f;
-                const bool ready = cfg.hitChance <= 0 || enough * 100.0f + 3.0f >= static_cast<float>(cfg.hitChance); // checked again with more samples
+                bool ready = cfg.hitChance <= 0 || enough * 100.0f + 3.0f >= static_cast<float>(cfg.hitChance); // checked again with more samples
 
                 float value = worth(chances);
                 if (resolved) {
@@ -479,9 +500,17 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                             value += resolved->probability[resolver::Player::index(side)] * worth(chancesIn(sidePoses[resolver::Player::index(side)]));
                     }
                 }
-                const float score = value - fov * 0.05f;
-                if (bestDamage && best.entity && (ready != best.readyToShoot ? !ready : score <= best.score))
+                const auto notBetter = [&](float score) { return bestDamage && best.entity && (ready != best.readyToShoot ? !ready : score <= best.score); };
+                float score = value - fov * 0.05f;
+                if (notBetter(score))
                     continue;
+                if (canFire && ready && cfg.hitChance > 0) { // takes many traces, so only for points that are good otherwise
+                    const float share = shareNotBlocked(entity, point.position, pose, neededDamage, 12);
+                    ready = enough * share * 100.0f + 3.0f >= static_cast<float>(cfg.hitChance);
+                    score = value * share - fov * 0.05f;
+                    if (notBetter(score))
+                        continue;
+                }
 
                 best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, scan.hitgroup, neededDamage, sidePoses, resolved != nullptr, ready };
                 found = true;
@@ -747,6 +776,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             hitChance = 0.0f;
             for (int group = 1; group < static_cast<int>(chances.size()); ++group)
                 hitChance += damageTo(group) * damageScale >= best.neededDamage - 0.01f ? chances[group] * 100.0f : 0.0f;
+            if (hitChance >= static_cast<float>(cfg.hitChance))
+                hitChance *= shareNotBlocked(target, best.point.position, best.pose, best.neededDamage, 32);
         }
         if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance)) {
             holdingBack = cfg.waitForKill > 0 && bestDamage && !bodyOnly && !overrideDamage && headMayShowUp();
