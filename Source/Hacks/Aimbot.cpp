@@ -791,11 +791,13 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
     // Somebody with anti-aim turns around for a moment to shoot. Until the server has them turned back at the time it
     // goes back to for our bullet, their body isn't where it looks. With a slow weapon they can't use that time either.
+    // Two ticks more, because the pose we aim at is up to a frame older than that time and still has a part of the turn.
+    const float turnBackReserve = 2.0f * memory.globalVars->intervalPerTick;
     const auto turningBack = [&]() noexcept {
         if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f)
             return false;
         const auto resolved = misc.resolvedPlayer(best.index);
-        return resolved && resolved->turningBack(backtrack.targetTime(memory));
+        return resolved && resolved->turningBack(backtrack.targetTime(memory) - turnBackReserve);
     };
 
     // Would the head be a kill and big enough at this distance? If yes, wait a moment for it before shooting at the body.
