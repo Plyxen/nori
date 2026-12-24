@@ -322,7 +322,15 @@
       "Show fps": true,
       "Show ping": true,
       "Show time": true,
-      "Show keybinds": true
+      "Show keybinds": true,
+      "Pos": {
+        "X": 14.0,
+        "Y": 14.0
+      },
+      "Keybinds Pos": {
+        "X": 14.0,
+        "Y": 380.0
+      }
     },
     "Resolver": true,
     "Auto stop": true,
