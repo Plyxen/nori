@@ -253,6 +253,20 @@ static Pose makePose(const csgo::matrix3x4* bones, csgo::StudioHitboxSet& set, f
     return pose;
 }
 
+struct LastShot {
+    float ago = 1000.0f; // seconds
+    float cycletime = 0.0f;
+};
+
+static LastShot lastShotOf(const csgo::Entity& player, float now) noexcept
+{
+    const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
+    const auto data = weapon.getPOD() != nullptr && weapon.isGun() ? weapon.getWeaponData() : nullptr;
+    if (!data || weapon.lastShotTime() > now)
+        return { };
+    return { now - weapon.lastShotTime(), data->cycletime };
+}
+
 // Hitboxes of the "Bone" setting
 static std::vector<Hitbox> wantedHitboxes(int boneSetting) noexcept
 {
@@ -373,6 +387,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     auto& backtrack = config.getFeatures().backtrack;
     const bool bodyOnly = config.bodyAimKey.isDown();
     const bool overrideDamage = cfg.damageOverride > 0 && config.damageOverrideKey.isDown();
+    const bool killOnly = cfg.killshot || misc.backtrackPeekHeld(); // stepping out isn't worth it for less
     auto hitboxes = wantedHitboxes(cfg.bone);
     if (bodyOnly) {
         std::erase_if(hitboxes, [](Hitbox hitbox) { return hitbox == Hitbox::Head || hitbox == Hitbox::Neck; });
@@ -393,7 +408,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             hitgroupDamage[i] = scaleDamage(100.0f, i, entity, activeWeapon, *weaponData);
 
         const float health = static_cast<float>(entity.health());
-        const float neededDamage = cfg.killshot && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
+        const float neededDamage = killOnly && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
         // A kill is worth more than the health, as they can't shoot back. With a slow weapon it is worth even more:
         // until the next bullet they are gone or shoot first.
         const float killWorth = 100.0f + 80.0f * std::clamp(weaponData->cycletime, 0.0f, 1.5f);
@@ -483,7 +498,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
     const auto hittableAhead = [&](const csgo::Entity& entity, const Pose& pose) noexcept {
         const float health = static_cast<float>(entity.health());
-        const float neededDamage = cfg.killshot && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
+        const float neededDamage = killOnly && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
         const auto moved = entity.velocity() * timeAhead;
         for (const auto hitbox : { Hitbox::Head, Hitbox::UpperChest, Hitbox::Pelvis }) {
             const auto capsule = std::find(hitboxes.begin(), hitboxes.end(), hitbox) != hitboxes.end() ? pose.find(hitbox) : nullptr;
@@ -500,8 +515,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     // step out can be enough to see that place, while they don't see us.
     const auto peekFrom = canFire && cfg.autoShot && localPlayer.get().isOnGround() ? misc.backtrackPeekStart() : std::nullopt;
     float shortestStep = std::numeric_limits<float>::max();
-    const auto findBacktrackSpot = [&](const csgo::Entity& entity, const Pose& poseNow, const csgo::StudioHitboxSet& hitboxSet, const std::deque<Backtrack::Record>& records) noexcept {
-        constexpr float stepSize = 5.0f, furthest = 40.0f;
+    const auto findBacktrackSpot = [&](const csgo::Entity& entity, int index, const Pose& poseNow, const csgo::StudioHitboxSet& hitboxSet, const std::deque<Backtrack::Record>& records) noexcept {
+        constexpr float stepSize = 2.0f, furthest = 24.0f; // further out the old position is gone before we can shoot
         const auto& trace = engineInterfaces.engineTrace();
         const auto origin = localPlayer.get().getAbsOrigin();
         const auto eyeHeight = eyePosition - origin;
@@ -518,8 +533,13 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         };
 
         const float health = static_cast<float>(entity.health());
-        const float neededDamage = cfg.killshot && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
+        const float neededDamage = killOnly && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
         const auto theirEyes = entity.getAbsOrigin() + csgo::Vector{ 0.0f, 0.0f, 64.0f };
+        const auto theirShot = lastShotOf(entity, now);
+        const auto cantShoot = [&](float arrival) noexcept { return theirShot.cycletime - theirShot.ago > arrival + 0.15f; };
+        const auto hiddenFrom = [&](const csgo::Vector& eyes, const csgo::Vector& eyesThere) noexcept {
+            return blocked(eyes, eyesThere) && blocked(eyes, eyesThere - csgo::Vector{ 0.0f, 0.0f, 18.0f });
+        };
 
         for (const float direction : { -1.0f, 1.0f }) {
             for (float step = stepSize; step <= furthest && step < shortestStep; step += stepSize) {
@@ -533,12 +553,21 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 const auto theirEyesThen = theirEyes + entity.velocity() * arrival;
                 if (blocked(theirEyes, theirEyesThen) && entity.velocity().length2D() > 5.0f)
                     continue; // running against a wall, so we don't know where they will be
-                const auto chest = csgo::Vector{ 0.0f, 0.0f, 18.0f };
-                if (!blocked(theirEyesThen, eyesThere) || !blocked(theirEyesThen, eyesThere - chest))
+                // They shouldn't be able to see us at any moment on the way there
+                const auto seenOnTheWay = [&]() noexcept {
+                    for (const float part : { 0.35f, 0.7f, 1.0f }) {
+                        // half of the time for speeding up, half for slowing down
+                        const float walked = part < 0.5f ? 2.0f * part * part : 1.0f - 2.0f * (1.0f - part) * (1.0f - part);
+                        if (!hiddenFrom(theirEyes + entity.velocity() * (arrival * part), origin + (spot - origin) * walked + eyeHeight))
+                            return true;
+                    }
+                    return false;
+                };
+                if (!cantShoot(arrival) && seenOnTheWay())
                     continue;
 
                 const auto hittable = [&](const Pose& pose) noexcept {
-                    for (const auto hitbox : { Hitbox::Head, Hitbox::UpperChest, Hitbox::Pelvis }) {
+                    for (const auto hitbox : { Hitbox::Head, Hitbox::UpperChest, Hitbox::Belly }) {
                         const auto capsule = std::find(hitboxes.begin(), hitboxes.end(), hitbox) != hitboxes.end() ? pose.find(hitbox) : nullptr;
                         if (!capsule)
                             continue;
@@ -560,10 +589,15 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 if (worthIt) {
                     shortestStep = step;
                     oldPositionSpot = spot;
+                    lastSpot = { spot, index, now };
                     break;
                 }
             }
         }
+
+        // Don't turn around halfway because of a moment in which their movement can't be predicted
+        if (!oldPositionSpot && lastSpot.index == index && now >= lastSpot.time && now - lastSpot.time < 0.12f && (cantShoot(0.0f) || hiddenFrom(theirEyes, lastSpot.position + eyeHeight)))
+            oldPositionSpot = lastSpot.position;
     };
 
     for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); i++) {
@@ -618,7 +652,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             }
         }
         if (!found && peekFrom)
-            findBacktrackSpot(entity, pose, *hitboxSet, *records);
+            findBacktrackSpot(entity, i, pose, *hitboxSet, *records);
     }
 
     static csgo::Vector lastAngles{ };
@@ -653,10 +687,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const auto turningBack = [&]() noexcept {
         if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f)
             return false;
-        const auto weapon = csgo::Entity::from(retSpoofGadgets->client, csgo::Entity::from(retSpoofGadgets->client, best.entity).getActiveWeapon());
-        const auto data = weapon.getPOD() != nullptr && weapon.isGun() ? weapon.getWeaponData() : nullptr;
-        const float sinceShot = data ? now - weapon.lastShotTime() : -1.0f;
-        return sinceShot >= 0.0f && sinceShot < 0.1f && data->cycletime > 0.5f;
+        const auto shot = lastShotOf(csgo::Entity::from(retSpoofGadgets->client, best.entity), now);
+        return shot.ago < 0.1f && shot.cycletime > 0.5f;
     };
 
     // Would the head be a kill and big enough at this distance? If yes, wait a moment for it before shooting at the body.

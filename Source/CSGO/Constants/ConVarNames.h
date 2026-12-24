@@ -6,6 +6,7 @@ namespace csgo
 #define CONVAR_NAME(name) constexpr auto name = #name
 
 CONVAR_NAME(cl_updaterate);
+CONVAR_NAME(sv_minupdaterate);
 CONVAR_NAME(sv_maxupdaterate);
 CONVAR_NAME(cl_interp);
 CONVAR_NAME(cl_interp_ratio);

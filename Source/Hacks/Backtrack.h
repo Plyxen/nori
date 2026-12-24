@@ -61,6 +61,7 @@ private:
 
     struct Cvars {
         csgo::ConVar updateRate;
+        csgo::ConVar minUpdateRate;
         csgo::ConVar maxUpdateRate;
         csgo::ConVar interp;
         csgo::ConVar interpRatio;
@@ -75,5 +76,12 @@ private:
     int timeLimit;
     Cvars cvars;
     std::array<std::deque<Record>, 65> records;
+
+    // Updates we have received but don't see yet, as the game draws everybody a moment behind
+    struct Update {
+        csgo::Vector origin;
+        float simulationTime;
+    };
+    std::array<std::deque<Update>, 65> notDrawnYet;
     bool backtrackWindowOpen = false;
 };

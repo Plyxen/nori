@@ -37,6 +37,11 @@ private:
     bool aboutToShow = false;
     bool holdingBack = false;
     std::optional<csgo::Vector> oldPositionSpot;
+    struct {
+        csgo::Vector position{ };
+        int index = 0;
+        float time = 0.0f;
+    } lastSpot;
 
     // a shot at the body held back for one at the head
     float waitingSince = 0.0f;

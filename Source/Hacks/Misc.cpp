@@ -347,7 +347,7 @@ namespace {
     } autoPeekState;
 }
 
-static bool backtrackPeekHeld() noexcept
+bool Misc::backtrackPeekHeld() const noexcept
 {
     return miscConfig.backtrackPeek && miscConfig.backtrackPeekKey.isSet() && miscConfig.backtrackPeekKey.isDown();
 }
@@ -388,11 +388,15 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo:
         const auto way = (stepOut ? *backtrackSpot : autoPeekState.start) - player.getAbsOrigin();
         const float distance = way.length2D();
         if (distance >= (stepOut ? 1.0f : 4.0f)) {
-            // slow down for the last part, so it doesn't run past the place
-            const float speed = (std::min)(450.0f, distance * 12.0f);
+            // full speed, and push against it just in time to not run past the place
+            const auto velocity = player.velocity();
+            const float speedThere = (velocity.x * way.x + velocity.y * way.y) / distance;
+            const float tick = memory.globalVars->intervalPerTick;
+            const bool brake = speedThere > 0.0f && bullet_math::braking(speedThere, 0.0f, tick).distance + speedThere * tick >= distance;
             const float angle = Helpers::deg2rad(viewYaw) - std::atan2(way.y, way.x);
-            cmd->forwardmove = std::cos(angle) * speed;
-            cmd->sidemove = std::sin(angle) * speed;
+            const float push = brake ? -(std::min)(450.0f, speedThere) : 450.0f;
+            cmd->forwardmove = std::cos(angle) * push;
+            cmd->sidemove = std::sin(angle) * push;
             cmd->buttons &= ~(csgo::UserCmd::IN_JUMP | csgo::UserCmd::IN_SPEED);
         } else if (autoPeekState.returning) {
             // no use to walk out again before the weapon is ready
@@ -3225,7 +3229,7 @@ void Misc::drawMainGUI() noexcept
     ImGui::hotkeyBeside("Auto peek key", miscConfig.autoPeekKey);
     rice::toggle("Backtrack peek", &miscConfig.backtrackPeek);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Stand close to your corner and hold the key. When an enemy shows up and goes back, you step out just far enough to shoot where they were,\nif they can't see you there, and run back. Needs Backtrack, Auto shot and a corner within 40 units.");
+        ImGui::SetTooltip("Stand right at your corner and hold the key. When an enemy shows up and goes back, you step out just far enough to shoot where they were,\nif they can't see you there, and run back. While you hold it, only head shots and shots that kill are taken.\nNeeds Backtrack and Auto shot.");
     ImGui::hotkeyBeside("Backtrack peek key", miscConfig.backtrackPeekKey);
     rice::toggle("Fake crouch", &miscConfig.fakeCrouch);
     if (ImGui::IsItemHovered())

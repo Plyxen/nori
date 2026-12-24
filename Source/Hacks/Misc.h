@@ -68,6 +68,7 @@ public:
     // call after everything that may shoot or change the movement; viewYaw is the one the movement is relative to
     // backtrackSpot: where an old position of somebody can be hit from, aiming: the aimbot has a target already
     void autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo::Vector>& backtrackSpot, bool aiming) noexcept;
+    [[nodiscard]] bool backtrackPeekHeld() const noexcept;
     // the safe place to step out from, if the key for it is held and it is time to
     [[nodiscard]] std::optional<csgo::Vector> backtrackPeekStart() const noexcept;
     void drawAutoPeek(ImDrawList* drawList) noexcept;
