@@ -440,8 +440,12 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     // on the kill if it is one from both sides as well
                     const auto way = bullet_math::unit(point.position - eyePosition);
                     const csgo::Vector sideways{ -way.y, way.x, 0.0f };
-                    for (const float step : { -2.5f, -1.0f, 1.0f, 2.5f })
-                        scan.damage = (std::min)(scan.damage, scanFrom(eyePosition + sideways * step).damage);
+                    for (const float step : { -2.5f, -1.0f, 1.0f, 2.5f }) {
+                        if (scanFrom(eyePosition + sideways * step).damage < health) {
+                            scan.damage = (std::max)(health - 1.0f, 1.0f); // still a good hit
+                            break;
+                        }
+                    }
                 }
                 if (scan.damage < 1.0f || scan.damage < neededDamage || (scan.throughWall && cfg.visibleOnly))
                     continue;
