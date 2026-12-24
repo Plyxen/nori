@@ -7,6 +7,10 @@ CS:GO legacy (1.38.8.1) internal build — rice UI theme, Windows 32-bit csgo.ex
 1. Download [`NoriLoader.exe`](Loader/NoriLoader.exe) from the `Loader` folder of this repo.
 2. Double-click `NoriLoader.exe`: checks GitHub Releases for the newest `Nori_v*.dll`, downloads it as `Nori.dll` when the release tag changed (`current.txt`), waits for `csgo.exe` and injects it.
 3. In-game: INSERT opens the menu (rice UI). Configs are saved in `Documents\Nori`; make one on the Configs page. One named `default.json` is loaded at startup.
+4. Ready-made configs are in the [`Configs`](Configs) folder (also attached to the release). Put them into `Documents\Nori` and load one on the Configs page:
+   - `Nori HvH`: aimbot, resolver, backtrack and desync anti-aim
+   - `Nori Rage`: the same without anti-aim
+   - `Nori Legit`: small field of view, smooth aim, only visible enemies, no automatic shots
 
 ## Build
 

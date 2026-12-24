@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <optional>
 #include <string>
@@ -9,6 +10,7 @@
 #include <CSGO/Vector.h>
 
 #include "BulletMath.h"
+#include "ResolverLogic.h"
 
 // Matches the server's answers (bullet impacts, damage) to the shots the aimbot fired.
 // The impact of a bullet that hits arrives before the damage, so a shot only counts as a miss a moment later.
@@ -24,6 +26,7 @@ struct Shot {
     float resolverOffset = 0.0f;
     std::string details;
     std::vector<bullet_math::Capsule> body; // the target's hitboxes as we saw them, the head is the first one
+    std::array<std::vector<bullet_math::BodyPart>, 3> sidePoses; // the target with the body turned to each side, may be empty
 
     float impactTime = -1.0f;
     float missDistance = 0.0f;   // how far the bullet's line passes from the aim point
@@ -31,6 +34,7 @@ struct Shot {
     bool throughHead = false;    // the bullet's line passes through the head
     bool throughBody = false;    // ... or another hitbox
     bool hit = false;
+    std::array<bullet_math::HitgroupChances, 3> expectedHitgroups{ }; // of the bullet in sidePoses
 
     [[nodiscard]] float aimDistance() const noexcept { return (aimPoint - eyePosition).length(); }
 
@@ -40,6 +44,25 @@ struct Shot {
         if (body.empty() || (!throughHead && !throughBody))
             return false;
         return head ? !throughHead : !throughBody;
+    }
+
+    // How well the result of the shot fits to each side of the resolver. hitgroup: 0 if it missed
+    [[nodiscard]] resolver::Sides resolverFits(int hitgroup) const noexcept
+    {
+        resolver::Sides result{ 0.5f, 0.5f, 0.5f };
+        if (!sidePoses[0].empty()) {
+            for (std::size_t i = 0; i < result.size(); ++i)
+                result[i] = resolver::likelihood(expectedHitgroups[i], hitgroup);
+        } else if (throughHead || throughBody) {
+            // nothing to compare with, but it either went as expected or not
+            const bool asExpected = hitgroup != 0 && !hitUnexpectedPart(hitgroup == 1);
+            auto& assumed = result[resolver::Player::index(resolverOffset > 0.0f ? 1 : resolverOffset < 0.0f ? -1 : 0)];
+            if (!asExpected)
+                assumed = 0.15f;
+            else if (hitgroup == 1) // the chest and stomach are nearly in the same place for every side
+                assumed = 0.85f;
+        }
+        return result;
     }
 };
 
@@ -99,6 +122,8 @@ public:
         shot->impactTime = time;
 
         const auto direction = bullet_math::unit(position - shot->eyePosition);
+        for (std::size_t i = 0; i < shot->sidePoses.size(); ++i)
+            shot->expectedHitgroups[i] = bullet_math::hitgroupChances(shot->eyePosition, shot->eyePosition + direction, bullet_math::positionError / (std::max)(shot->aimDistance(), 1.0f), 0.0f, shot->sidePoses[i], bullet_math::spreadSampleCount);
         for (std::size_t i = 0; i < shot->body.size(); ++i) {
             if (bullet_math::rayHitsCapsule(shot->eyePosition, direction, shot->body[i]))
                 (i == 0 ? shot->throughHead : shot->throughBody) = true;

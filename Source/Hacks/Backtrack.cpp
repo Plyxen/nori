@@ -138,11 +138,16 @@ void Backtrack::run(const ClientInterfaces& clientInterfaces, const EngineInterf
             if (!valid(engineInterfaces.getEngine(), memory, record.simulationTime))
                 continue;
 
-            auto angle = Aimbot::calculateRelativeAngle(localPlayerEyePosition, record.origin, cmd->viewangles + (recoilBasedFov ? aimPunch : csgo::Vector{ }));
-            auto fov = std::hypotf(angle.x, angle.y);
-            if (fov < bestFov) {
-                bestFov = fov;
-                bestRecord = i;
+            // how close the crosshair is to the body, from the feet to the head
+            constexpr int headBone = 8, steps = 8;
+            const auto feetToHead = record.matrix[headBone].origin() - record.origin;
+            for (int step = 1; step <= steps; ++step) {
+                const auto angle = Aimbot::calculateRelativeAngle(localPlayerEyePosition, record.origin + feetToHead * (static_cast<float>(step) / steps), cmd->viewangles + (recoilBasedFov ? aimPunch : csgo::Vector{ }));
+                const auto fov = std::hypotf(angle.x, angle.y);
+                if (fov < bestFov) {
+                    bestFov = fov;
+                    bestRecord = static_cast<int>(i);
+                }
             }
         }
     }

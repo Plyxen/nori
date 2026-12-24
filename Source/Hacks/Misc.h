@@ -1,11 +1,13 @@
 #pragma once
 
+#include <array>
 #include <vector>
 
 #include <CSGO/Vector.h>
 
 #include "../JsonForward.h"
 #include "BulletMath.h"
+#include "ResolverLogic.h"
 #include "../Memory.h"
 #include <InventoryChanger/InventoryChanger.h>
 #include <Platform/Macros/IsPlatform.h>
@@ -47,6 +49,7 @@ public:
         float hitChance = -1.0f; // -1 if it was not calculated
         float fov = 0.0f;
         std::vector<bullet_math::Capsule> body{ }; // the target's hitboxes
+        std::array<std::vector<bullet_math::BodyPart>, 3> sidePoses{ }; // see resolver::Sides
         int weaponIndex = 0; // the settings used, see weaponConfigNames
     };
 
@@ -88,8 +91,8 @@ public:
     void fakeCrouch(csgo::UserCmd* cmd) noexcept;
     void runResolver(csgo::FrameStage stage) noexcept;
     float resolverOffset(int entityIndex) noexcept;
-    void resolverOnMiss(int entityIndex, float offset) noexcept;
-    void resolverOnHit(int entityIndex, float offset) noexcept;
+    // null if there is nothing to resolve
+    const resolver::Player* resolvedPlayer(int entityIndex) const noexcept;
     void resetResolver() noexcept;
     void drawAccuracyGUI(Config& config, int weaponIndex) noexcept;
     void drawFakeLagGUI() noexcept;
