@@ -76,7 +76,7 @@ private:
         beamInfo.end.y = event.getFloat("y");
         beamInfo.end.z = event.getFloat("z");
 
-        beamInfo.modelName = "sprites/physbeam.vmt";
+        beamInfo.modelName = "sprites/white.vmt"; // the other beam textures tint the color
         beamInfo.modelIndex = -1;
         beamInfo.haloName = nullptr;
         beamInfo.haloIndex = -1;
@@ -94,8 +94,8 @@ private:
         beamInfo.speed = 0.2f;
         beamInfo.startFrame = 0;
         beamInfo.frameRate = 0.0f;
-        beamInfo.width = 2.0f;
-        beamInfo.endWidth = 2.0f;
+        beamInfo.width = 0.4f;
+        beamInfo.endWidth = 0.4f;
         beamInfo.flags = 0x40;
         beamInfo.fadeLength = 20.0f;
 
