@@ -73,7 +73,7 @@ Everything stays on your PC.
 | File | What is in it |
 |---|---|
 | `Documents\Nori\*.json` | your configs |
-| `Documents\nori_players.json` | player profiles: Steam ID, name, anti-aim setups, shots, kills. Delete them with **Forget everybody** in the options of Player profiles |
+| `Documents\nori_players.json` | player profiles: Steam ID, name, anti-aim setups, shots, kills, and how often the signs for the side of their body were right. Delete them with **Forget everybody** in the options of Player profiles |
 | `shotlog.txt` next to the DLL | every shot, with the reason if it missed, and your settings |
 
 The last two have names of other players in them, so don't post them publicly.

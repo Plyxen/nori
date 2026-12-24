@@ -40,6 +40,48 @@ struct Setup {
     int uses = 0; // in how many matches, or how often they changed to it
 };
 
+// How often a sign was right about somebody
+struct SignCount {
+    int agreed = 0;  // the body was on the side the sign named
+    int against = 0; // it was not
+};
+
+struct SignCounts {
+    SignCount lowerBody;
+    SignCount hidden;
+    SignCount viewJump;
+
+    [[nodiscard]] bool empty() const noexcept
+    {
+        return lowerBody.agreed + lowerBody.against + hidden.agreed + hidden.against + viewJump.agreed + viewJump.against == 0;
+    }
+};
+
+// Counts the result of a shot for the signs seen before it. Only signs that named the side we shot at are counted:
+// a hit there says the sign was right and a miss that it was wrong. A shot at another side could only ever say
+// "wrong" (if it hits), so counting it would make every sign look worse than it is.
+// aimedSide: where the resolver had the body. fits: how well the result fits to each side. True if something was counted.
+inline bool count(SignCounts& counts, const resolver::Signs& signs, int aimedSide, const resolver::Sides& fits) noexcept
+{
+    const int said = resolver::verdict(fits, aimedSide);
+    if (said == 0)
+        return false;
+
+    constexpr int most = 1'000'000;
+    bool counted = false;
+    const auto add = [&](SignCount& sign, int side) {
+        if (side != aimedSide)
+            return;
+        int& number = said > 0 ? sign.agreed : sign.against;
+        number = (std::min)(number + 1, most);
+        counted = true;
+    };
+    add(counts.lowerBody, signs.lowerBody);
+    add(counts.hidden, signs.hidden);
+    add(counts.viewJump, signs.jumpSide());
+    return counted;
+}
+
 struct Profile {
     std::string name;
     std::string cheat;          // the last one the cheat revealer recognised
@@ -51,6 +93,7 @@ struct Profile {
     int heads = 0;
     int kills = 0;              // we killed them
     int deaths = 0;             // they killed us
+    SignCounts signs;           // not used for anything yet, only counted
     std::vector<Setup> setups;
 };
 
@@ -63,6 +106,10 @@ using Profiles = std::unordered_map<std::uint64_t, Profile>;
 {
     for (int* count : { &profile.matches, &profile.shots, &profile.hits, &profile.heads, &profile.kills, &profile.deaths })
         *count = std::clamp(*count, 0, 1'000'000);
+    for (SignCount* sign : { &profile.signs.lowerBody, &profile.signs.hidden, &profile.signs.viewJump }) {
+        sign->agreed = std::clamp(sign->agreed, 0, 1'000'000);
+        sign->against = std::clamp(sign->against, 0, 1'000'000);
+    }
 
     if (profile.setups.size() > mostSetups)
         profile.setups.resize(mostSetups);

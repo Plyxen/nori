@@ -74,6 +74,30 @@ struct Habits {
     int results = 0; // how many of our shots told us something
 };
 
+// What could be seen of somebody before a shot. It goes into the shot log and is counted with the shot's result,
+// to find out what each sign is worth. Sides as everywhere: 1 left of the view, -1 right, 0 if the sign says nothing.
+struct Signs {
+    int lowerBody = 0;     // where the first guess puts the body because of the lower body
+    int hidden = 0;        // the side a wall hides from us
+    float viewJump = 0.0f; // how far the view turned in their last update, in degrees, to the left is positive
+
+    // only a turn as large as jitter is a sign
+    [[nodiscard]] int jumpSide() const noexcept { return viewJump >= 12.0f ? 1 : viewJump <= -12.0f ? -1 : 0; }
+};
+
+// What the result of a shot says about a body on this side: 1 it was there, -1 it was not, 0 nothing.
+// fits: how well the result fits to each side, as for Player::shotResult()
+[[nodiscard]] inline int verdict(const Sides& fits, int side) noexcept
+{
+    if (side != 1 && side != -1)
+        return 0;
+    const float there = fits[static_cast<std::size_t>(side + 1)];
+    const float elsewhere = (std::max)(fits[1], fits[static_cast<std::size_t>(1 - side)]);
+    if (!(there > 0.0f) || !(elsewhere > 0.0f)) // also false for NaN
+        return 0;
+    return there >= 2.0f * elsewhere ? 1 : elsewhere >= 2.0f * there ? -1 : 0;
+}
+
 struct Player {
     float simulationTime = 0.0f;
     std::uint32_t heldBack = 0; // one bit per update, set if commands were held back
@@ -119,6 +143,7 @@ struct Player {
             updates = 0;
             watched = { };
             shooting = false;
+            seen = { };
             return;
         }
 
@@ -141,6 +166,7 @@ struct Player {
         if (!active) {
             side = usualSide = 0;
             shooting = false;
+            seen = { };
             return;
         }
 
@@ -155,7 +181,10 @@ struct Player {
                 toldSide = told;
                 toldAt = simulationTime;
             }
-            guess = guessFrom(input, simulationTime - toldAt < 5.0f && simulationTime >= toldAt ? toldSide : 0);
+            const int toldNow = simulationTime - toldAt < 5.0f && simulationTime >= toldAt ? toldSide : 0;
+            guess = guessFrom(input, toldNow);
+            // the turn back from their shot is no sign
+            seen = { toldNow, input.hiddenSide, wasShooting ? 0.0f : angleDelta(input.eyeYaw, lastEyeYaw) };
             if (lookingAway) {
                 lookedAwayAt = simulationTime;
                 lookedAwayYaw = input.eyeYaw;
@@ -233,6 +262,13 @@ struct Player {
     // from this time, without what we knew before
     [[nodiscard]] int newResults() const noexcept { return results; }
 
+    // What we saw of them in the last update in which they didn't shoot. Only for the log and for counting.
+    [[nodiscard]] Signs signs() const noexcept { return seen; }
+    // how often we shot at them since we met them or since they changed their settings
+    [[nodiscard]] int shotsFired() const noexcept { return shotCount; }
+    // how many results about them we started with, 0 for somebody new
+    [[nodiscard]] int resultsFromBefore() const noexcept { return resultsBefore; }
+
     [[nodiscard]] Habits habits() const noexcept
     {
         Habits habits;
@@ -287,6 +323,7 @@ private:
     bool shooting = false; // in the last update
     int toldSide = 0; // by the lower body
     float toldAt = -100.0f;
+    Signs seen;
 
     struct Watched {
         int updates = 0;

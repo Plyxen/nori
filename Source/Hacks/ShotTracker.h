@@ -26,6 +26,8 @@ struct Shot {
     float resolverOffset = 0.0f;
     bool record = false; // at an old position of the player
     std::optional<int> recordSide; // the side the body was assumed on back then, if it is still the same one
+    std::optional<resolver::Signs> signs; // what could be seen of them when we fired, not for an old position
+    int resolverSide = 0;                 // where the resolver had the body then
     std::string details;
     std::vector<bullet_math::Capsule> body; // the target's hitboxes as we saw them, the head is the first one
     std::array<std::vector<bullet_math::BodyPart>, 3> sidePoses; // the target with the body turned to each side, may be empty
