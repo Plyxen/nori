@@ -170,6 +170,8 @@ struct MiscConfig {
     KeyBind slowwalkKey;
     bool autoPeek{ false };
     KeyBind autoPeekKey;
+    bool backtrackPeek{ false };
+    KeyBind backtrackPeekKey;
     ColorToggleThickness noscopeCrosshair;
     ColorToggleThickness recoilCrosshair;
 
@@ -345,9 +347,22 @@ namespace {
     } autoPeekState;
 }
 
-void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw) noexcept
+static bool backtrackPeekHeld() noexcept
 {
-    if (!miscConfig.autoPeek || !miscConfig.autoPeekKey.isSet() || !miscConfig.autoPeekKey.isDown() || !localPlayer || !localPlayer.get().isAlive()) {
+    return miscConfig.backtrackPeek && miscConfig.backtrackPeekKey.isSet() && miscConfig.backtrackPeekKey.isDown();
+}
+
+std::optional<csgo::Vector> Misc::backtrackPeekStart() const noexcept
+{
+    if (!backtrackPeekHeld() || !autoPeekState.active || autoPeekState.returning)
+        return { };
+    return autoPeekState.start;
+}
+
+void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo::Vector>& backtrackSpot, bool aiming) noexcept
+{
+    const bool normalPeek = miscConfig.autoPeek && miscConfig.autoPeekKey.isSet() && miscConfig.autoPeekKey.isDown();
+    if ((!normalPeek && !backtrackPeekHeld()) || !localPlayer || !localPlayer.get().isAlive()) {
         autoPeekState = { };
         return;
     }
@@ -367,10 +382,12 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw) noexcept
     const bool canFire = weapon.getPOD() != nullptr && weapon.isGun() && weapon.clip() && weapon.nextPrimaryAttack() <= now && player.nextAttack() <= now;
     const bool wantsToMove = cmd->buttons & (csgo::UserCmd::IN_FORWARD | csgo::UserCmd::IN_BACK | csgo::UserCmd::IN_MOVELEFT | csgo::UserCmd::IN_MOVERIGHT);
 
-    if (autoPeekState.returning || !wantsToMove) {
-        const auto way = autoPeekState.start - player.getAbsOrigin();
+    const bool stepOut = !autoPeekState.returning && !wantsToMove && backtrackPeekHeld() && backtrackSpot.has_value();
+    const bool stayToShoot = !autoPeekState.returning && backtrackPeekHeld() && aiming; // auto stop has the movement
+    if (autoPeekState.returning || (!wantsToMove && !stayToShoot)) {
+        const auto way = (stepOut ? *backtrackSpot : autoPeekState.start) - player.getAbsOrigin();
         const float distance = way.length2D();
-        if (distance >= 4.0f) {
+        if (distance >= (stepOut ? 1.0f : 4.0f)) {
             // slow down for the last part, so it doesn't run past the place
             const float speed = (std::min)(450.0f, distance * 12.0f);
             const float angle = Helpers::deg2rad(viewYaw) - std::atan2(way.y, way.x);
@@ -850,6 +867,9 @@ void Misc::watermark(const Config& config) noexcept
 
     if (miscConfig.autoPeek && miscConfig.autoPeekKey.isSet())
         rows.push_back({ "Auto Peek", miscConfig.autoPeekKey.toString() });
+
+    if (miscConfig.backtrackPeek && miscConfig.backtrackPeekKey.isSet())
+        rows.push_back({ "Backtrack Peek", miscConfig.backtrackPeekKey.toString() });
 
     if (config.damageOverrideKey.isSet() && std::any_of(config.aimbot.begin(), config.aimbot.end(), [](const auto& entry) { return entry.enabled && entry.damageOverride > 0; }))
         rows.push_back({ "Damage override", config.damageOverrideKey.isDown() ? "ON" : config.damageOverrideKey.toString() });
@@ -3203,6 +3223,10 @@ void Misc::drawMainGUI() noexcept
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Hold the key where you are safe, then walk out. After you shoot, or when you let go of the movement keys, you run back to that place.\nYou stay there until the weapon can fire again.");
     ImGui::hotkeyBeside("Auto peek key", miscConfig.autoPeekKey);
+    rice::toggle("Backtrack peek", &miscConfig.backtrackPeek);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Stand close to your corner and hold the key. When an enemy shows up and goes back, you step out just far enough to shoot where they were,\nif they can't see you there, and run back. Needs Backtrack, Auto shot and a corner within 40 units.");
+    ImGui::hotkeyBeside("Backtrack peek key", miscConfig.backtrackPeekKey);
     rice::toggle("Fake crouch", &miscConfig.fakeCrouch);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Fake duck: while the key is held (or always when unbound) you bob between standing and crouching, but others only see you crouched. Works on the ground and replaces fake lag while active.");
@@ -3537,6 +3561,8 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Slowwalk key", m.slowwalkKey);
     read(j, "Auto peek", m.autoPeek);
     read(j, "Auto peek key", m.autoPeekKey);
+    read(j, "Backtrack peek", m.backtrackPeek);
+    read(j, "Backtrack peek key", m.backtrackPeekKey);
     read<value_t::object>(j, "Noscope crosshair", m.noscopeCrosshair);
     read<value_t::object>(j, "Recoil crosshair", m.recoilCrosshair);
     read(j, "Auto pistol", m.autoPistol);
@@ -3704,6 +3730,8 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Slowwalk key", slowwalkKey);
     WRITE("Auto peek", autoPeek);
     WRITE("Auto peek key", autoPeekKey);
+    WRITE("Backtrack peek", backtrackPeek);
+    WRITE("Backtrack peek key", backtrackPeekKey);
     WRITE("Noscope crosshair", noscopeCrosshair);
     WRITE("Recoil crosshair", recoilCrosshair);
     WRITE("Auto pistol", autoPistol);

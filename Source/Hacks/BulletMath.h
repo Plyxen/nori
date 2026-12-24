@@ -127,6 +127,13 @@ struct Braking {
     return result;
 }
 
+// How long a small step takes from standing until we are slow enough again to shoot
+[[nodiscard]] inline float timeToStep(float distance) noexcept
+{
+    constexpr float acceleration = 700.0f; // a bit less than while speeding up, as the last part is for slowing down
+    return distance > 0.0f ? 2.0f * std::sqrt(distance / (2.0f * acceleration)) : 0.0f;
+}
+
 // Offsets of a bullet from the aim direction, spread evenly over what the game can roll: it picks a random
 // distance and a random angle for the inaccuracy, and another pair for the spread.
 struct SpreadSample {

@@ -2,7 +2,9 @@
 #include <array>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -307,6 +309,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 {
     aboutToShow = false;
     holdingBack = false;
+    oldPositionSpot.reset();
     const float now = memory.globalVars->serverTime();
     if (!localPlayer || !localPlayer.get().isAlive() || localPlayer.get().nextAttack() > now || localPlayer.get().isDefusing() || localPlayer.get().waitForNoAttack())
         return false;
@@ -493,6 +496,76 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         return false;
     };
 
+    // The server lets us hit people where they were up to 0.2 seconds ago. If they went back behind the corner, a small
+    // step out can be enough to see that place, while they don't see us.
+    const auto peekFrom = canFire && cfg.autoShot && localPlayer.get().isOnGround() ? misc.backtrackPeekStart() : std::nullopt;
+    float shortestStep = std::numeric_limits<float>::max();
+    const auto findBacktrackSpot = [&](const csgo::Entity& entity, const Pose& poseNow, const csgo::StudioHitboxSet& hitboxSet, const std::deque<Backtrack::Record>& records) noexcept {
+        constexpr float stepSize = 5.0f, furthest = 40.0f;
+        const auto& trace = engineInterfaces.engineTrace();
+        const auto origin = localPlayer.get().getAbsOrigin();
+        const auto eyeHeight = eyePosition - origin;
+        const auto way = entity.getAbsOrigin() - *peekFrom;
+        const float distance = way.length2D();
+        if (distance < 50.0f)
+            return;
+        const csgo::Vector sideways{ -way.y / distance, way.x / distance, 0.0f };
+
+        const auto blocked = [&](const csgo::Vector& from, const csgo::Vector& to) noexcept {
+            csgo::Trace result;
+            trace.traceRay({ from, to }, 0x46004003, worldFilter, result);
+            return result.fraction < 0.99f;
+        };
+
+        const float health = static_cast<float>(entity.health());
+        const float neededDamage = cfg.killshot && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
+        const auto theirEyes = entity.getAbsOrigin() + csgo::Vector{ 0.0f, 0.0f, 64.0f };
+
+        for (const float direction : { -1.0f, 1.0f }) {
+            for (float step = stepSize; step <= furthest && step < shortestStep; step += stepSize) {
+                const auto spot = *peekFrom + sideways * (direction * step);
+                const auto eyesThere = spot + eyeHeight;
+                if (blocked(*peekFrom + eyeHeight, eyesThere) || blocked(*peekFrom + csgo::Vector{ 0.0f, 0.0f, 20.0f }, spot + csgo::Vector{ 0.0f, 0.0f, 20.0f }))
+                    break; // a wall
+
+                // by the time we are there they have moved on
+                const float arrival = bullet_math::timeToStep((spot - origin).length2D());
+                const auto theirEyesThen = theirEyes + entity.velocity() * arrival;
+                if (blocked(theirEyes, theirEyesThen) && entity.velocity().length2D() > 5.0f)
+                    continue; // running against a wall, so we don't know where they will be
+                const auto chest = csgo::Vector{ 0.0f, 0.0f, 18.0f };
+                if (!blocked(theirEyesThen, eyesThere) || !blocked(theirEyesThen, eyesThere - chest))
+                    continue;
+
+                const auto hittable = [&](const Pose& pose) noexcept {
+                    for (const auto hitbox : { Hitbox::Head, Hitbox::UpperChest, Hitbox::Pelvis }) {
+                        const auto capsule = std::find(hitboxes.begin(), hitboxes.end(), hitbox) != hitboxes.end() ? pose.find(hitbox) : nullptr;
+                        if (!capsule)
+                            continue;
+                        const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyesThere, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire);
+                        if (scan.damage >= 1.0f && scan.damage >= neededDamage && !(scan.throughWall && cfg.visibleOnly))
+                            return true;
+                    }
+                    return false;
+                };
+
+                // where they are now will be an old position as well
+                bool worthIt = hittable(poseNow);
+                for (const auto recordIndex : { records.size() * 2 / 3, records.size() / 3 }) {
+                    if (worthIt)
+                        break;
+                    const auto& record = records[recordIndex];
+                    worthIt = backtrack.valid(engineInterfaces.getEngine(), memory, record.simulationTime - arrival) && hittable(makePose(record.matrix, const_cast<csgo::StudioHitboxSet&>(hitboxSet), record.simulationTime));
+                }
+                if (worthIt) {
+                    shortestStep = step;
+                    oldPositionSpot = spot;
+                    break;
+                }
+            }
+        }
+    };
+
     for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); i++) {
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive()
@@ -536,11 +609,16 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         if (!records || records->size() <= 3)
             continue;
         const auto engine = engineInterfaces.getEngine();
+        bool found = false;
         for (const auto recordIndex : { records->size() - 1, records->size() / 2 }) {
             const auto& record = (*records)[recordIndex];
-            if (backtrack.valid(engine, memory, record.simulationTime) && scanPose(entity, i, makePose(record.matrix, *hitboxSet, record.simulationTime)))
+            if (backtrack.valid(engine, memory, record.simulationTime) && scanPose(entity, i, makePose(record.matrix, *hitboxSet, record.simulationTime))) {
+                found = true;
                 break;
+            }
         }
+        if (!found && peekFrom)
+            findBacktrackSpot(entity, pose, *hitboxSet, *records);
     }
 
     static csgo::Vector lastAngles{ };

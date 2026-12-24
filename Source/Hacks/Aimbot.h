@@ -1,5 +1,8 @@
 #pragma once
 
+#include <optional>
+
+#include <CSGO/Vector.h>
 #include <Config.h>
 #include "../Memory.h"
 
@@ -26,9 +29,14 @@ public:
     // A shot is held back until the head shows up. Standing still would keep it covered.
     [[nodiscard]] bool waitingForHead() const noexcept { return holdingBack; }
 
+    // Where to stand to hit an old position of an enemy who can't see that place any more. Set by run() while the key
+    // for it is held.
+    [[nodiscard]] const std::optional<csgo::Vector>& backtrackSpot() const noexcept { return oldPositionSpot; }
+
 private:
     bool aboutToShow = false;
     bool holdingBack = false;
+    std::optional<csgo::Vector> oldPositionSpot;
 
     // a shot at the body held back for one at the head
     float waitingSince = 0.0f;
