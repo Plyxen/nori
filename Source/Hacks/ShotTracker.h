@@ -24,6 +24,7 @@ struct Shot {
     csgo::Vector aimPoint{ };
     float aimError = 0.0f; // how far beside the aim point the crosshair was, in units
     float resolverOffset = 0.0f;
+    bool record = false; // at an old position of the player
     std::string details;
     std::vector<bullet_math::Capsule> body; // the target's hitboxes as we saw them, the head is the first one
     std::array<std::vector<bullet_math::BodyPart>, 3> sidePoses; // the target with the body turned to each side, may be empty
@@ -50,6 +51,8 @@ struct Shot {
     [[nodiscard]] resolver::Sides resolverFits(int hitgroup) const noexcept
     {
         resolver::Sides result{ 0.5f, 0.5f, 0.5f };
+        if (record) // the body was where it was back then, that says nothing about the side now
+            return result;
         if (!sidePoses[0].empty()) {
             for (std::size_t i = 0; i < result.size(); ++i)
                 result[i] = resolver::likelihood(expectedHitgroups[i], hitgroup);
@@ -154,7 +157,7 @@ public:
         while (!shots.empty()) {
             const auto& shot = shots.front();
             const bool answered = shot.impactTime >= 0.0f;
-            if (time >= shot.fireTime && time - (answered ? shot.impactTime : shot.fireTime) < (answered ? 0.1f : 1.5f))
+            if (time >= shot.fireTime && time - (answered ? shot.impactTime : shot.fireTime) < (answered ? 0.1f : 1.0f)) // less than between two scout shots, or its answer goes to the wrong one
                 break;
             const bool missed = answered && !shot.hit && time >= shot.fireTime;
             auto finished = std::move(shots.front());

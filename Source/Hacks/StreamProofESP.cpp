@@ -326,7 +326,8 @@ static void renderPlayerBox(const Memory& memory, const Config& configGlobal, co
     FontPush font{ configGlobal, config.font.name, playerData.distanceToLocal };
 
     if (config.name.enabled) {
-        const auto nameSize = renderText(memory, playerData.distanceToLocal, config.textCullDistance, config.name.asColor4(), playerData.name.c_str(), { (bbox.min.x + bbox.max.x) / 2, bbox.min.y - 2 });
+        const auto name = playerData.cheat ? playerData.name + " [" + playerData.cheat + "]" : playerData.name;
+        const auto nameSize = renderText(memory, playerData.distanceToLocal, config.textCullDistance, config.name.asColor4(), name.c_str(), { (bbox.min.x + bbox.max.x) / 2, bbox.min.y - 2 });
         offsetMins.y -= nameSize.y + 2;
     }
 

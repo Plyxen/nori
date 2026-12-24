@@ -267,6 +267,7 @@ struct Entity : GameClass<Entity, EntityPOD> {
     NETVAR2(armor, "CCSPlayer", "m_ArmorValue", int)
     NETVAR2(eyeAngles, "CCSPlayer", "m_angEyeAngles", Vector)
     NETVAR2(isScoped, "CCSPlayer", "m_bIsScoped", bool)
+    NETVAR2(resumeZoom, "CCSPlayer", "m_bResumeZoom", bool)
     NETVAR2(isDefusing, "CCSPlayer", "m_bIsDefusing", bool)
     NETVAR_OFFSET2(flashDuration, "CCSPlayer", "m_flFlashMaxAlpha", -8, float)
     NETVAR2(flashMaxAlpha, "CCSPlayer", "m_flFlashMaxAlpha", float)

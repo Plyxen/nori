@@ -305,6 +305,8 @@ void Aimbot::updateInput(const Config& config) noexcept
 
 bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Config& config, const Memory& memory, csgo::UserCmd* cmd) noexcept
 {
+    aboutToShow = false;
+    holdingBack = false;
     const float now = memory.globalVars->serverTime();
     if (!localPlayer || !localPlayer.get().isAlive() || localPlayer.get().nextAttack() > now || localPlayer.get().isDefusing() || localPlayer.get().waitForNoAttack())
         return false;
@@ -350,13 +352,17 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         return false;
 
     const bool needsScope = activeWeapon.isSniperRifle() && !localPlayer.get().isScoped();
-    const bool willScope = needsScope && cfg.autoScope;
+    // After a scoped shot the game zooms in again by itself when the next bullet is ready. Pressing the button in the
+    // same moment zooms out instead, and then the scope can't be used for 0.3 seconds.
+    const bool scopeReturns = needsScope && localPlayer.get().resumeZoom() && now - activeWeapon.nextPrimaryAttack() < 0.2f;
+    const bool willScope = needsScope && cfg.autoScope && !scopeReturns;
     if (needsScope && cfg.scopedOnly && !willScope)
         return false;
 
     const auto eyePosition = localPlayer.get().getEyePosition();
     const float spread = activeWeapon.getSpread();
-    const auto aimPunch = activeWeapon.requiresRecoilControl() ? localPlayer.get().getAimPunch() : csgo::Vector{ };
+    // for weapons without recoil too, as getting hit also moves the aim
+    const auto aimPunch = localPlayer.get().getAimPunch();
     // Without silent aim the player's view follows the target. Recoil is taken off the shot only,
     // otherwise the crosshair would slide down during a spray, so the view is compared without it.
     const auto viewPunch = cfg.silent ? aimPunch : csgo::Vector{ };
@@ -385,6 +391,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
         const float health = static_cast<float>(entity.health());
         const float neededDamage = cfg.killshot && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
+        // A kill is worth more than the health, as they can't shoot back. With a slow weapon it is worth even more:
+        // until the next bullet they are gone or shoot first.
+        const float killWorth = 100.0f + 80.0f * std::clamp(weaponData->cycletime, 0.0f, 1.5f);
         bool found = false;
 
         for (const auto hitbox : hitboxes) {
@@ -417,7 +426,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     float result = 0.0f;
                     for (std::size_t group = 1; group < chances.size(); ++group) {
                         const float damage = hitgroupDamage[group] * damageScale;
-                        result += chances[group] * ((std::min)(damage, health) / health * 100.0f + (damage >= health ? 100.0f : 0.0f));
+                        result += chances[group] * ((std::min)(damage, health) / health * 100.0f + (damage >= health ? killWorth : 0.0f));
                     }
                     return result;
                 };
@@ -450,6 +459,40 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         return found;
     };
 
+    // Where will we be when we are slow enough to shoot? If somebody can be hit from there, it is time to slow down.
+    const auto velocity = localPlayer.get().velocity();
+    const float speed = velocity.length2D();
+    const bool lookAhead = misc.earlyStopEnabled() && canFire && cfg.autoShot && speed > 20.0f && localPlayer.get().isOnGround();
+    csgo::Vector eyeAhead{ };
+    float timeAhead = 0.0f;
+    if (lookAhead) {
+        const float tick = memory.globalVars->intervalPerTick;
+        const float limit = bullet_math::accurateSpeed(localPlayer.get().isScoped() ? weaponData->maxSpeedAlt : weaponData->maxSpeed);
+        const auto stop = bullet_math::braking(speed, limit, tick);
+        // two more ticks of the current speed, and keep looking a little ahead once we are slow
+        const float distance = (std::max)(stop.distance + speed * tick * 2.0f, 12.0f);
+        timeAhead = stop.time + tick * 2.0f;
+        const auto there = eyePosition + csgo::Vector{ velocity.x, velocity.y, 0.0f } * (distance / speed);
+        csgo::Trace trace;
+        engineInterfaces.engineTrace().traceRay({ eyePosition, there }, 0x46004003, worldFilter, trace);
+        eyeAhead = eyePosition + (there - eyePosition) * trace.fraction;
+    }
+
+    const auto hittableAhead = [&](const csgo::Entity& entity, const Pose& pose) noexcept {
+        const float health = static_cast<float>(entity.health());
+        const float neededDamage = cfg.killshot && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
+        const auto moved = entity.velocity() * timeAhead;
+        for (const auto hitbox : { Hitbox::Head, Hitbox::UpperChest, Hitbox::Pelvis }) {
+            const auto capsule = std::find(hitboxes.begin(), hitboxes.end(), hitbox) != hitboxes.end() ? pose.find(hitbox) : nullptr;
+            if (!capsule)
+                continue;
+            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyeAhead, capsule->center() + moved, capsule->hitgroup, worldFilter, cfg.friendlyFire);
+            if (scan.damage >= 1.0f && scan.damage >= neededDamage && !(scan.throughWall && cfg.visibleOnly))
+                return true;
+        }
+        return false;
+    };
+
     for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); i++) {
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive()
@@ -471,7 +514,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         if (resolved) {
             const float limit = entity.getMaxDesyncAngle();
             for (const int side : { -1, 0, 1 }) {
-                if (entity.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, std::remainder(entity.eyeAngles().y + side * limit, 360.0f))) {
+                if (entity.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, resolved->bodyYaw(side, entity.eyeAngles().y, limit))) {
                     sidePoses[resolver::Player::index(side)] = makePose(bones, *hitboxSet, -1.0f);
                 } else {
                     resolved = nullptr;
@@ -482,6 +525,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
         if (scanPose(entity, i, pose))
             continue;
+
+        if (lookAhead && !aboutToShow)
+            aboutToShow = hittableAhead(entity, pose);
 
         resolved = nullptr; // the poses are the ones of now, not of the records
 
@@ -500,8 +546,11 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     static csgo::Vector lastAngles{ };
     static int lastCommand{ };
 
-    if (!best.entity)
+    if (!best.entity) {
+        if (aboutToShow && willScope)
+            cmd->buttons |= csgo::UserCmd::IN_ATTACK2;
         return false;
+    }
 
     const auto anglesBefore = cmd->viewangles;
     if (lastCommand == cmd->commandNumber - 1 && lastAngles.notNull() && cfg.silent)
@@ -521,8 +570,47 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         cmd->viewangles -= aimPunch;
     }
 
+    // Somebody with anti-aim turns around for a moment to shoot, and we see it a bit late. Until it is over their body
+    // isn't where it looks. With a slow weapon they can't use that time either.
+    const auto turningBack = [&]() noexcept {
+        if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f)
+            return false;
+        const auto weapon = csgo::Entity::from(retSpoofGadgets->client, csgo::Entity::from(retSpoofGadgets->client, best.entity).getActiveWeapon());
+        const auto data = weapon.getPOD() != nullptr && weapon.isGun() ? weapon.getWeaponData() : nullptr;
+        const float sinceShot = data ? now - weapon.lastShotTime() : -1.0f;
+        return sinceShot >= 0.0f && sinceShot < 0.1f && data->cycletime > 0.5f;
+    };
+
+    // Would the head be a kill and big enough at this distance? If yes, wait a moment for it before shooting at the body.
+    const auto headMayShowUp = [&]() noexcept {
+        const auto target = csgo::Entity::from(retSpoofGadgets->client, best.entity);
+        const float health = static_cast<float>(target.health());
+        const auto head = best.pose.find(Hitbox::Head);
+        const float damageHere = best.damage / (std::max)(scaleDamage(100.0f, best.hitgroup, target, activeWeapon, *weaponData), 1.0f);
+        if (best.pose.simulationTime >= 0.0f) // an old position is gone sooner than the head shows up
+            return false;
+        if (!head || best.damage >= health || scaleDamage(100.0f, HitGroup::Head, target, activeWeapon, *weaponData) * damageHere < health)
+            return false;
+
+        // slowing down and the scope need a moment, which is worth waiting for as well
+        const auto player = localPlayer.get();
+        const bool settling = player.isScoped() && player.isOnGround();
+        const float soon = settling ? (std::min)(inaccuracy, weaponData->inaccuracyStandAlt) : inaccuracy;
+        const float uncertainty = soon + bullet_math::positionError / (std::max)((head->center() - eyePosition).length(), 1.0f);
+        const auto chances = bullet_math::hitgroupChances(eyePosition, head->center(), uncertainty, spread, std::span{ head, 1 }, bullet_math::spreadSampleCount);
+        if (chances[HitGroup::Head] * 100.0f < static_cast<float>(cfg.hitChance))
+            return false;
+
+        if (now - lastWaited > 0.5f || now < waitingSince) // two targets in turn don't start it again
+            waitingSince = now;
+        lastWaited = now;
+        return now - waitingSince < cfg.waitForKill / 1000.0f;
+    };
+
     float hitChance = -1.0f;
-    if (canFire && willScope) {
+    if (canFire && scopeReturns && cfg.autoScope) {
+        // nothing to do yet
+    } else if (canFire && willScope) {
         cmd->buttons |= csgo::UserCmd::IN_ATTACK2;
     } else if (canFire && cfg.autoShot && !clamped && inaccuracy <= cfg.maxShotInaccuracy) {
         if (cfg.hitChance > 0) {
@@ -535,8 +623,11 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             for (int group = 1; group < static_cast<int>(chances.size()); ++group)
                 hitChance += damageTo(group) * damageScale >= best.neededDamage - 0.01f ? chances[group] * 100.0f : 0.0f;
         }
-        if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance))
-            cmd->buttons |= csgo::UserCmd::IN_ATTACK;
+        if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance)) {
+            holdingBack = cfg.waitForKill > 0 && bestDamage && !bodyOnly && !overrideDamage && headMayShowUp();
+            if (!holdingBack && !turningBack())
+                cmd->buttons |= csgo::UserCmd::IN_ATTACK;
+        }
     }
 
     if (clamped)
@@ -557,6 +648,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     info.target = best.index;
     info.point = best.point.position;
     info.resolverOffset = misc.resolverOffset(best.index);
+    info.record = best.pose.simulationTime >= 0.0f;
     info.hitbox = best.point.hitbox;
     info.damage = best.damage;
     info.hitChance = hitChance;

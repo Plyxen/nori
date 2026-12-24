@@ -24,6 +24,9 @@ using LineGoesThroughSmoke = bool (CDECL_CONV*)(Vector from, Vector to, short);
 
 struct GameEventDescriptor;
 struct GameEventManagerPOD;
+struct ClientVoiceMessage;
+using ClientVoiceMessageFunction = void* (THISCALL_CONV*)(ClientVoiceMessage* thisptr);
+
 using GetEventDescriptor = GameEventDescriptor* (THISCALL_CONV*)(GameEventManagerPOD* thisptr, const char* name, int* cookie);
 
 using GlowObjectAntiCheatCheck = void (THISCALL_CONV*)(void*);

@@ -1,0 +1,291 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "ResolverLogic.h"
+
+// What we remember about other players from one match to the next, by their Steam ID. It is only kept on this PC.
+namespace player_profiles
+{
+
+// What somebody's body does. Two configs can look the same and only differ in this.
+enum class Habit { Unclear, Left, Right, Switches };
+
+[[nodiscard]] inline Habit habitOf(const resolver::Habits& habits) noexcept
+{
+    if (habits.results < 3)
+        return Habit::Unclear;
+    if (habits.switching > 0.6f)
+        return Habit::Switches;
+    if (habits.sides[resolver::Player::index(1)] > 0.55f)
+        return Habit::Left;
+    if (habits.sides[resolver::Player::index(-1)] > 0.55f)
+        return Habit::Right;
+    return Habit::Unclear;
+}
+
+// One of the configs somebody uses
+struct Setup {
+    resolver::Look look;
+    resolver::Habits habits;
+    std::int64_t lastSeen = 0;
+    int uses = 0; // in how many matches, or how often they changed to it
+};
+
+struct Profile {
+    std::string name;
+    std::string cheat;          // the last one the cheat revealer recognised
+    std::int64_t lastSeen = 0;  // seconds since 1970
+    int matches = 0;
+    bool antiAim = false;
+    int shots = 0;              // ours at them
+    int hits = 0;
+    int heads = 0;
+    int kills = 0;              // we killed them
+    int deaths = 0;             // they killed us
+    std::vector<Setup> setups;
+};
+
+constexpr std::size_t mostSetups = 8;
+
+using Profiles = std::unordered_map<std::uint64_t, Profile>;
+
+// The file can be edited by hand or broken, the resolver should never see such numbers
+[[nodiscard]] inline Profile checked(Profile profile) noexcept
+{
+    for (int* count : { &profile.matches, &profile.shots, &profile.hits, &profile.heads, &profile.kills, &profile.deaths })
+        *count = std::clamp(*count, 0, 1'000'000);
+
+    if (profile.setups.size() > mostSetups)
+        profile.setups.resize(mostSetups);
+    for (auto& setup : profile.setups) {
+        auto& habits = setup.habits;
+        float total = 0.0f;
+        bool valid = habits.switching >= 0.0f && habits.switching <= 1.0f;
+        for (const float side : habits.sides) {
+            valid = valid && side >= 0.0f && side <= 1.0f; // false for NaN
+            total += side;
+        }
+        if (!valid || total < 0.9f || total > 1.1f)
+            habits = { };
+        habits.results = std::clamp(habits.results, 0, 1000);
+        setup.uses = std::clamp(setup.uses, 0, 1'000'000);
+        for (float* value : { &setup.look.pitch, &setup.look.jitter, &setup.look.held, &setup.look.bodyBreak }) {
+            if (!std::isfinite(*value))
+                *value = -1.0f;
+        }
+    }
+    return profile;
+}
+
+// Makes room on servers with thousands of players. First go the ones we know nothing about, then the ones we haven't seen
+// for the longest time. Whoever was here in the last hours stays.
+inline void forgetOldest(Profiles& profiles, std::size_t limit) noexcept
+{
+    if (profiles.size() <= limit)
+        return;
+
+    std::int64_t newest = 0;
+    for (const auto& [id, profile] : profiles)
+        newest = (std::max)(newest, profile.lastSeen);
+
+    struct Worth {
+        bool known;
+        std::int64_t lastSeen;
+        std::uint64_t id;
+    };
+    std::vector<Worth> order;
+    order.reserve(profiles.size());
+    for (const auto& [id, profile] : profiles) {
+        const bool known = profile.shots > 0 || profile.deaths > 0 || !profile.cheat.empty() || newest - profile.lastSeen < 6 * 3600
+            || std::any_of(profile.setups.begin(), profile.setups.end(), [](const Setup& setup) { return habitOf(setup.habits) != Habit::Unclear; });
+        order.push_back({ known, profile.lastSeen, id });
+    }
+    const auto firstToGo = order.begin() + static_cast<std::ptrdiff_t>(limit);
+    std::nth_element(order.begin(), firstToGo, order.end(), [](const Worth& a, const Worth& b) { return a.known != b.known ? a.known : a.lastSeen > b.lastSeen; });
+    for (auto it = firstToGo; it != order.end(); ++it)
+        profiles.erase(it->id);
+}
+
+// What to expect from somebody who looks like this: all the setups which look the same, the ones used most and last count more
+[[nodiscard]] inline resolver::Habits expected(const Profile& profile, const resolver::Look& look) noexcept
+{
+    std::int64_t newest = 0;
+    for (const auto& setup : profile.setups) {
+        if (setup.look.similar(look) && habitOf(setup.habits) != Habit::Unclear)
+            newest = (std::max)(newest, setup.lastSeen);
+    }
+
+    resolver::Habits result;
+    result.sides = { };
+    float total = 0.0f, results = 0.0f;
+    for (const auto& setup : profile.setups) {
+        if (!setup.look.similar(look) || habitOf(setup.habits) == Habit::Unclear)
+            continue;
+        const float weight = static_cast<float>(std::clamp(setup.uses, 1, 10)) * (setup.lastSeen == newest ? 2.0f : 1.0f);
+        for (std::size_t i = 0; i < result.sides.size(); ++i)
+            result.sides[i] += setup.habits.sides[i] * weight;
+        result.switching += setup.habits.switching * weight;
+        results += static_cast<float>(setup.habits.results) * weight;
+        total += weight;
+    }
+    if (total <= 0.0f)
+        return { };
+    for (auto& side : result.sides)
+        side /= total;
+    result.switching /= total;
+    result.results = static_cast<int>(results / total);
+    return result;
+}
+
+// For the first moments, until we have seen how they look today: the setup they used last
+[[nodiscard]] inline resolver::Habits lastUsed(const Profile& profile) noexcept
+{
+    const Setup* last = nullptr;
+    for (const auto& setup : profile.setups) {
+        if (habitOf(setup.habits) != Habit::Unclear && (!last || setup.lastSeen > last->lastSeen))
+            last = &setup;
+    }
+    return last ? last->habits : resolver::Habits{ };
+}
+
+// Follows which setup somebody uses at the moment
+struct Watcher {
+    int current = -1;       // index of the setup, -1 if not known
+    int looks = 0;
+    bool known = false;     // did we see how they look?
+    bool doubtful = false;  // the last look was a different one
+    resolver::Look look;
+    resolver::Look newLook;
+
+    [[nodiscard]] resolver::Habits habits(const Profile& profile) const noexcept
+    {
+        return current >= 0 && current < static_cast<int>(profile.setups.size()) ? profile.setups[current].habits : expected(profile, look);
+    }
+
+    // Call after every update of the resolver. True if they changed their settings.
+    bool update(resolver::Player& player, const Profile& profile) noexcept
+    {
+        if (player.looks == looks)
+            return false;
+        looks = player.looks;
+
+        if (!known) {
+            known = true;
+            look = player.look;
+            if (player.newResults() == 0)
+                player.startOver(expected(profile, look));
+            return false;
+        }
+        if (player.look.similar(look)) {
+            doubtful = false;
+            look.bodyBreak = (std::max)(look.bodyBreak, player.look.bodyBreak);
+            return false;
+        }
+        if (!doubtful || !player.look.similar(newLook)) { // a single strange moment is no new config
+            doubtful = true;
+            newLook = player.look;
+            return false;
+        }
+        doubtful = false;
+        look = newLook;
+        current = -1;
+        player.startOver(expected(profile, look));
+        return true;
+    }
+};
+
+// Where a new setup goes: instead of the one they haven't used for the longest time if there are too many
+inline std::vector<Setup>::iterator addSetup(Profile& profile, const Setup& setup) noexcept
+{
+    if (profile.setups.size() < mostSetups) {
+        profile.setups.push_back(setup);
+        return std::prev(profile.setups.end());
+    }
+    // first the ones we know no side of
+    const auto oldest = std::min_element(profile.setups.begin(), profile.setups.end(), [](const Setup& a, const Setup& b) {
+        const bool aKnown = habitOf(a.habits) != Habit::Unclear, bKnown = habitOf(b.habits) != Habit::Unclear;
+        return aKnown != bKnown ? bKnown : a.lastSeen < b.lastSeen;
+    });
+    *oldest = setup;
+    return oldest;
+}
+
+// Keeps a look before we know their side, teammates are never shot at. True if it is new.
+inline bool rememberLook(Profile& profile, const resolver::Look& look, std::int64_t now) noexcept
+{
+    if (std::any_of(profile.setups.begin(), profile.setups.end(), [&](const Setup& setup) { return setup.look.similar(look); }))
+        return false;
+    addSetup(profile, { look, { }, now, 1 });
+    return true;
+}
+
+// Keeps what we learned with the setup it belongs to. A new habit is a new setup, so the old one isn't lost.
+// newResults: how many shots this comes from. current is the setup they used until now, -1 for none, and is set to the one they use now. True if that is another one.
+inline bool remember(Profile& profile, const resolver::Look& look, const resolver::Habits& habits, int newResults, std::int64_t now, int& current) noexcept
+{
+    const auto habit = habitOf(habits);
+    if (habit == Habit::Unclear || newResults < 3)
+        return false;
+
+    auto found = std::find_if(profile.setups.begin(), profile.setups.end(), [&](const Setup& setup) { return setup.look.similar(look) && habitOf(setup.habits) == habit; });
+    if (found == profile.setups.end()) { // maybe we only knew how it looks
+        found = std::find_if(profile.setups.begin(), profile.setups.end(), [&](const Setup& setup) { return setup.look.similar(look) && habitOf(setup.habits) == Habit::Unclear; });
+        if (found != profile.setups.end())
+            found->habits = habits;
+    }
+    if (found == profile.setups.end()) {
+        // a few unlucky shots look like another habit as well
+        if (newResults < 8 && std::any_of(profile.setups.begin(), profile.setups.end(), [&](const Setup& setup) { return setup.look.similar(look); }))
+            return false;
+        found = addSetup(profile, { look, habits });
+        current = -1;
+    } else {
+        // slowly, the last shots before they change something don't fit to it any more
+        for (std::size_t i = 0; i < habits.sides.size(); ++i)
+            found->habits.sides[i] += (habits.sides[i] - found->habits.sides[i]) * 0.25f;
+        found->habits.switching += (habits.switching - found->habits.switching) * 0.25f;
+        found->habits.results = (std::max)(found->habits.results, habits.results);
+        found->look.bodyBreak = (std::max)(found->look.bodyBreak, look.bodyBreak);
+    }
+
+    found->lastSeen = now;
+    const int index = static_cast<int>(found - profile.setups.begin());
+    const bool changed = index != current;
+    if (changed)
+        ++found->uses;
+    current = index;
+    return changed;
+}
+
+[[nodiscard]] inline const char* nameOf(Habit habit) noexcept
+{
+    switch (habit) {
+    case Habit::Left: return "stays left";
+    case Habit::Right: return "stays right";
+    case Habit::Switches: return "switches when shot at";
+    default: return "side not known yet";
+    }
+}
+
+// For the menu and the log
+[[nodiscard]] inline std::string describe(const resolver::Look& look) noexcept
+{
+    std::string text = look.pitch > 60.0f ? "looks down" : look.pitch < -60.0f ? "looks up" : "looks ahead";
+    if (look.jitter > 12.0f)
+        text += ", jitter " + std::to_string(static_cast<int>(look.jitter + 0.5f));
+    text += ", holds " + std::to_string(static_cast<int>(look.held + 0.5f)) + " ticks";
+    if (look.bodyBreak > 0.5f)
+        text += ", breaks lower body";
+    return text;
+}
+
+}

@@ -1,23 +1,98 @@
 # Nori
 
-CS:GO legacy (1.38.8.1) internal build — rice UI theme, Windows 32-bit csgo.exe.
+Internal build for CS:GO legacy (1.38.8.1, 32-bit `csgo.exe`), based on [Osiris](https://github.com/danielkrupinski/Osiris), with its own menu, resolver, anti-aim and aimbot.
 
-## For your friend (loader + updater in one exe)
+It is meant for legacy community servers without VAC. Loading it on a server with VAC can get the account banned.
 
-1. Download [`NoriLoader.exe`](Loader/NoriLoader.exe) from the `Loader` folder of this repo.
-2. Double-click `NoriLoader.exe`: checks GitHub Releases for the newest `Nori_v*.dll`, downloads it as `Nori.dll` when the release tag changed (`current.txt`), waits for `csgo.exe` and injects it.
-3. In-game: INSERT opens the menu (rice UI). Configs are saved in `Documents\Nori`; make one on the Configs page. One named `default.json` is loaded at startup.
-4. Ready-made configs are in the [`Configs`](Configs) folder (also attached to the release). Put them into `Documents\Nori` and load one on the Configs page:
-   - `Nori HvH`: aimbot, resolver, backtrack and desync anti-aim
-   - `Nori Rage`: the same without anti-aim
-   - `Nori Legit`: small field of view, smooth aim, only visible enemies, no automatic shots
+- [Install](#install)
+- [Configs](#configs)
+- [HvH setup](#hvh-setup)
+- [What the main features do](#what-the-main-features-do)
+- [Files Nori saves](#files-nori-saves)
+- [Something goes wrong](#something-goes-wrong)
+- [Build](#build)
+
+## Install
+
+1. Download [`NoriLoader.exe`](Loader/NoriLoader.exe) from the `Loader` folder.
+2. Start it. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases), downloads it as `Nori.dll` if it is new, waits for the game and loads it.
+3. In the game, `INSERT` opens the menu.
+
+To load another version, unhook Nori in the menu or close the game first.
+
+## Configs
+
+Configs are saved in `Documents\Nori`. Make, load and save them on the **Configs** page of the menu. One named `default.json` is loaded at startup.
+
+Ready-made ones are in the [`Configs`](Configs) folder and attached to every release. Put them into `Documents\Nori` and load one in the menu:
+
+| Config | For | What it uses |
+|---|---|---|
+| `Nori HvH` | playing against other cheats | aimbot, resolver, backtrack, desync anti-aim |
+| `Nori Rage` | playing against people without anti-aim | the same without anti-aim |
+| `Nori Legit` | looking normal | small field of view, smooth aim, only visible enemies, no automatic shots |
+
+## HvH setup
+
+1. Load `Nori HvH`.
+2. Set the keys, a config can't choose them for you:
+   - **Main > Movement > Auto peek**: hold it where you are safe and walk out. After a shot you run back.
+   - **Aimbot > Damage > Override**: a lower min damage while you hold the key.
+   - The body aim key in the same group: no head and neck while you hold it.
+3. The config is tuned for the scout (SSG 08). It waits a moment for the head instead of shooting at the body, because a body shot leaves the enemy alive. If you want faster but weaker shots, set **Wait for kill** to 0.
+4. Leave **Player profiles** and **Event log** on. The more often you meet somebody, the better the resolver knows them.
+
+## What the main features do
+
+**Aimbot**
+- **Best damage** picks the point that is worth most: how much it takes, whether it kills and how likely it is to hit.
+- **Wait for kill** holds back a shot that doesn't kill for up to this many milliseconds, if the head may show up.
+- **Hit chance** is how many of 100 bullets have to hit for at least the min damage before it shoots.
+- **Auto stop** brakes for a shot, and **Early stop** does so shortly before an enemy comes into view.
+
+**Resolver** (Aimbot > Accuracy)
+- Works out which side an enemy keeps their body on, from what the game shows and from every hit and miss. Also finds out who switches sides when shot at.
+- **Player profiles** (Interface > Windows) remember this for each player, with up to 8 anti-aim setups. If somebody changes their config, it goes on with what it knows about the new setup.
+
+**Anti-aim**
+- **Desync** turns the body away from where you seem to look. Shots, grenades and using things always keep the real angles.
+- **Break lower body yaw** hides the side from resolvers that look at the lower body.
+- **Switch side when shot at** changes the side after every bullet that comes close.
+- Side **Auto** keeps the head behind cover if only one side is covered.
+
+**Interface > Windows**
+- **Cheat revealer** shows which cheat others use, in a list, the scoreboard and the ESP. It knows GameSense, Primordial, Fatality, Onetap, Pandora and ev0lve if they share their ESP, and Nori. It doesn't know Neverlose.
+- **Show others I use Nori** is off by default. The server can see it as well.
+
+## Files Nori saves
+
+Everything stays on your PC.
+
+| File | What is in it |
+|---|---|
+| `Documents\Nori\*.json` | your configs |
+| `Documents\nori_players.json` | player profiles: Steam ID, name, anti-aim setups, shots, kills. Delete them with **Forget everybody** in the options of Player profiles |
+| `shotlog.txt` next to the DLL | every shot, with the reason if it missed, and your settings |
+
+The last two have names of other players in them, so don't post them publicly.
+
+## Something goes wrong
+
+Please send `shotlog.txt` from the folder of the DLL (or `Documents\nori_shotlog.txt` if that folder can't be written to), say which version you use and what you did.
 
 ## Build
 
-Open `Osiris.sln` (VS2022, x86 Release, toolset v143) or:
-```
-MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v094 -m
-```
-Loader: `csc /optimize+ /platform:x86 /out:NoriLoader.exe NoriLoader.cs` (in Loader/)
+Open `Osiris.sln` with Visual Studio 2022 (Release, x86, toolset v143), or:
 
-Releases: attach the built DLL as `Nori_v<version>.dll` on a new tag (e.g. `v0.9.4`); the loader picks the newest release automatically.
+```
+MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0919 -m
+```
+
+The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /out:NoriLoader.exe NoriLoader.cs`
+
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.19` and attach the DLL (`Nori_v0919.dll`) and the configs. The loader takes the newest release by itself.
+
+## Credits
+
+- [Osiris](https://github.com/danielkrupinski/Osiris) by Daniel Krupiński, [MIT License](LICENSE)
+- [voice-listener.lua](https://github.com/tickcount/voice-listener.lua) for what the voice messages of other cheats mean. Only the facts were used, not the code.
