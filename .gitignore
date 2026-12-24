@@ -6,6 +6,8 @@ Source/Release/
 *.tmp
 Loader/current.txt
 Loader/Osiris.dll
+Loader/Nori.dll
+Loader/shotlog.txt
 Loader/token.txt
 share/
 CsgoChatTranslator*

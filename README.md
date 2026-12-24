@@ -24,7 +24,7 @@ To load another version, unhook Nori in the menu or close the game first.
 
 Configs are saved in `Documents\Nori`. Make, load and save them on the **Configs** page of the menu. One named `default.json` is loaded at startup.
 
-Ready-made ones are in the [`Configs`](Configs) folder and attached to every release. Put them into `Documents\Nori` and load one in the menu:
+Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attached to the releases as `Nori_HvH.json`, `Nori_Rage.json` and `Nori_Legit.json`. Put them into `Documents\Nori` and load one in the menu:
 
 | Config | For | What it uses |
 |---|---|---|
@@ -82,7 +82,7 @@ Please send `shotlog.txt` from the folder of the DLL (or `Documents\nori_shotlog
 
 ## Build
 
-Open `Osiris.sln` with Visual Studio 2022 (Release, x86, toolset v143), or:
+Open `Osiris.sln` with Visual Studio 2022 (Release, x86). The project file names toolset v142: if that one isn't installed, let Visual Studio retarget the project to v143, or build from the command line, where the toolset is given:
 
 ```
 MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0919 -m
