@@ -570,6 +570,17 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         cmd->viewangles -= aimPunch;
     }
 
+    // Somebody with anti-aim turns around for a moment to shoot, and we see it a bit late. Until it is over their body
+    // isn't where it looks. With a slow weapon they can't use that time either.
+    const auto turningBack = [&]() noexcept {
+        if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f)
+            return false;
+        const auto weapon = csgo::Entity::from(retSpoofGadgets->client, csgo::Entity::from(retSpoofGadgets->client, best.entity).getActiveWeapon());
+        const auto data = weapon.getPOD() != nullptr && weapon.isGun() ? weapon.getWeaponData() : nullptr;
+        const float sinceShot = data ? now - weapon.lastShotTime() : -1.0f;
+        return sinceShot >= 0.0f && sinceShot < 0.1f && data->cycletime > 0.5f;
+    };
+
     // Would the head be a kill and big enough at this distance? If yes, wait a moment for it before shooting at the body.
     const auto headMayShowUp = [&]() noexcept {
         const auto target = csgo::Entity::from(retSpoofGadgets->client, best.entity);
@@ -614,7 +625,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         }
         if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance)) {
             holdingBack = cfg.waitForKill > 0 && bestDamage && !bodyOnly && !overrideDamage && headMayShowUp();
-            if (!holdingBack)
+            if (!holdingBack && !turningBack())
                 cmd->buttons |= csgo::UserCmd::IN_ATTACK;
         }
     }
