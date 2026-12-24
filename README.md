@@ -28,7 +28,7 @@ Skins are not part of a config. They have their own files in `Documents\Nori\Ski
 
 **Use theme colors for the visuals** (Configs > Style) gives ESP, chams, glow, tracers and the HUD of the loaded config the colors of the menu. Save the config to keep them.
 
-**Theme the game HUD** (Interface > Game HUD) gives health, ammo, money, score, radar and kill feed of the game the same look. No game files are changed.
+**Theme the game HUD** (Interface > Game HUD) gives health, ammo, money, score, radar, kill feed, scoreboard and the panels after a round or a death the same look. No game files are changed.
 
 **Clan tag** (Miscellaneous > Main) can scroll, type itself, decode, wave, blink or show your own frames, one per line.
 
@@ -96,12 +96,12 @@ Please send `shotlog.txt` from the folder of the DLL (or `Documents\nori_shotlog
 Open `Osiris.sln` with Visual Studio 2022 (Release, x86). The project file names toolset v142: if that one isn't installed, let Visual Studio retarget the project to v143, or build from the command line, where the toolset is given:
 
 ```
-MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0926 -m
+MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0927 -m
 ```
 
 The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /out:NoriLoader.exe NoriLoader.cs`
 
-For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.26` and attach the DLL (`Nori_v0926.dll`) and the configs. The loader takes the newest release by itself.
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.27` and attach the DLL (`Nori_v0927.dll`) and the configs. The loader takes the newest release by itself.
 
 ## Credits
 

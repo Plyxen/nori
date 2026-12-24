@@ -438,10 +438,9 @@ void Visuals::removeShadows() noexcept
     const auto setting = csgo::ConVar::from(retSpoofGadgets->client, shadows);
     static bool removed = false;
     if (noShadows) {
-        if (setting.getInt() != 0) {
+        if (setting.getInt() != 0)
             setting.setValue(0);
-            removed = true;
-        }
+        removed = true; // also if an earlier copy has set it, players can't do it themselves
     } else if (removed) {
         setting.setValue(1);
         removed = false;
