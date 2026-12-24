@@ -81,6 +81,7 @@ public:
     json toJson() noexcept;
     void fromJson(const json& j) noexcept;
     void resetConfig() noexcept;
+    void useThemeColors() noexcept;
 
     template <typename Configurator>
     void configure(Configurator& configurator)

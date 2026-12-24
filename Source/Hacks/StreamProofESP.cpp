@@ -73,10 +73,10 @@ public:
 
 static ImDrawList* drawList;
 
-static void addLineWithShadow(const ImVec2& p1, const ImVec2& p2, ImU32 col) noexcept
+// what is around lines and under text, as dark as the panels of the menu
+static ImU32 shadowOf(ImU32 color) noexcept
 {
-    drawList->AddLine(p1 + ImVec2{ 1.0f, 1.0f }, p2 + ImVec2{ 1.0f, 1.0f }, col & IM_COL32_A_MASK);
-    drawList->AddLine(p1, p2, col);
+    return rice::grey(18, static_cast<int>((color >> IM_COL32_A_SHIFT) & 0xFF) * 4 / 5);
 }
 
 // convex hull using Graham's scan
@@ -105,13 +105,6 @@ static std::pair<std::array<ImVec2, 8>, std::size_t> convexHull(std::array<ImVec
     return std::make_pair(hull, count);
 }
 
-static void addRectFilled(const ImVec2& p1, const ImVec2& p2, ImU32 col, bool shadow) noexcept
-{
-    if (shadow)
-        drawList->AddRectFilled(p1 + ImVec2{ 1.0f, 1.0f }, p2 + ImVec2{ 1.0f, 1.0f }, col & IM_COL32_A_MASK);
-    drawList->AddRectFilled(p1, p2, col);
-}
-
 static void renderBox(const Memory& memory, const BoundingBox& bbox, const Box& config) noexcept
 {
     if (!config.enabled)
@@ -125,7 +118,7 @@ static void renderBox(const Memory& memory, const BoundingBox& bbox, const Box& 
         if (config.fill.enabled)
             drawList->AddRectFilled(bbox.min + ImVec2{ 1.0f, 1.0f }, bbox.max - ImVec2{ 1.0f, 1.0f }, fillColor, config.rounding, ImDrawFlags_RoundCornersAll);
         else
-            drawList->AddRect(bbox.min + ImVec2{ 1.0f, 1.0f }, bbox.max + ImVec2{ 1.0f, 1.0f }, color & IM_COL32_A_MASK, config.rounding, ImDrawFlags_RoundCornersAll);
+            drawList->AddRect(bbox.min, bbox.max, shadowOf(color), config.rounding, ImDrawFlags_RoundCornersAll, 3.0f);
         drawList->AddRect(bbox.min, bbox.max, color, config.rounding, ImDrawFlags_RoundCornersAll);
         break;
     case Box::_2dCorners: {
@@ -133,22 +126,23 @@ static void renderBox(const Memory& memory, const BoundingBox& bbox, const Box& 
             drawList->AddRectFilled(bbox.min + ImVec2{ 1.0f, 1.0f }, bbox.max - ImVec2{ 1.0f, 1.0f }, fillColor, config.rounding, ImDrawFlags_RoundCornersAll);
         }
 
-        const bool wantsShadow = !config.fill.enabled;
+        const ImVec2 min = bbox.min;
+        const ImVec2 max = bbox.max;
+        const auto width = IM_FLOOR((max.x - min.x) * 0.25f);
+        const auto height = IM_FLOOR((max.y - min.y) * 0.25f);
 
-        const auto quarterWidth = IM_FLOOR((bbox.max.x - bbox.min.x) * 0.25f);
-        const auto quarterHeight = IM_FLOOR((bbox.max.y - bbox.min.y) * 0.25f);
-
-        addRectFilled(bbox.min, { bbox.min.x + 1.0f, bbox.min.y + quarterHeight }, color, wantsShadow);
-        addRectFilled(bbox.min, { bbox.min.x + quarterWidth, bbox.min.y + 1.0f }, color, wantsShadow);
-
-        addRectFilled({ bbox.max.x, bbox.min.y }, { bbox.max.x - quarterWidth, bbox.min.y + 1.0f }, color, wantsShadow);
-        addRectFilled({ bbox.max.x - 1.0f, bbox.min.y }, { bbox.max.x, bbox.min.y + quarterHeight }, color, wantsShadow);
-
-        addRectFilled({ bbox.min.x, bbox.max.y }, { bbox.min.x + 1.0f, bbox.max.y - quarterHeight }, color, wantsShadow);
-        addRectFilled({ bbox.min.x, bbox.max.y - 1.0f }, { bbox.min.x + quarterWidth, bbox.max.y }, color, wantsShadow);
-
-        addRectFilled(bbox.max, { bbox.max.x - quarterWidth, bbox.max.y - 1.0f }, color, wantsShadow);
-        addRectFilled(bbox.max, { bbox.max.x - 1.0f, bbox.max.y - quarterHeight }, color, wantsShadow);
+        const std::pair<ImVec2, ImVec2> lines[]{
+            { min, { min.x + width, min.y + 1.0f } }, { min, { min.x + 1.0f, min.y + height } },
+            { { max.x - width, min.y }, { max.x, min.y + 1.0f } }, { { max.x - 1.0f, min.y }, { max.x, min.y + height } },
+            { { min.x, max.y - 1.0f }, { min.x + width, max.y } }, { { min.x, max.y - height }, { min.x + 1.0f, max.y } },
+            { { max.x - width, max.y - 1.0f }, max }, { { max.x - 1.0f, max.y - height }, max }
+        };
+        if (!config.fill.enabled) {
+            for (const auto& [from, to] : lines)
+                drawList->AddRectFilled(from - ImVec2{ 1.0f, 1.0f }, to + ImVec2{ 1.0f, 1.0f }, shadowOf(color));
+        }
+        for (const auto& [from, to] : lines)
+            drawList->AddRectFilled(from, to, color);
         break;
     }
     case Box::_3d:
@@ -160,7 +154,7 @@ static void renderBox(const Memory& memory, const BoundingBox& bbox, const Box& 
             for (int i = 0; i < 8; ++i) {
                 for (int j = 1; j <= 4; j <<= 1) {
                     if (!(i & j))
-                        drawList->AddLine(bbox.vertices[i] + ImVec2{ 1.0f, 1.0f }, bbox.vertices[i + j] + ImVec2{ 1.0f, 1.0f }, color & IM_COL32_A_MASK);
+                        drawList->AddLine(bbox.vertices[i] + ImVec2{ 1.0f, 1.0f }, bbox.vertices[i + j] + ImVec2{ 1.0f, 1.0f }, shadowOf(color));
                 }
             }
         }
@@ -181,8 +175,8 @@ static void renderBox(const Memory& memory, const BoundingBox& bbox, const Box& 
             for (int i = 0; i < 8; ++i) {
                 for (int j = 1; j <= 4; j <<= 1) {
                     if (!(i & j)) {
-                        drawList->AddLine(bbox.vertices[i] + ImVec2{ 1.0f, 1.0f }, ImVec2{ bbox.vertices[i].x * 0.75f + bbox.vertices[i + j].x * 0.25f, bbox.vertices[i].y * 0.75f + bbox.vertices[i + j].y * 0.25f } + ImVec2{ 1.0f, 1.0f }, color & IM_COL32_A_MASK);
-                        drawList->AddLine(ImVec2{ bbox.vertices[i].x * 0.25f + bbox.vertices[i + j].x * 0.75f, bbox.vertices[i].y * 0.25f + bbox.vertices[i + j].y * 0.75f } + ImVec2{ 1.0f, 1.0f }, bbox.vertices[i + j] + ImVec2{ 1.0f, 1.0f }, color & IM_COL32_A_MASK);
+                        drawList->AddLine(bbox.vertices[i] + ImVec2{ 1.0f, 1.0f }, ImVec2{ bbox.vertices[i].x * 0.75f + bbox.vertices[i + j].x * 0.25f, bbox.vertices[i].y * 0.75f + bbox.vertices[i + j].y * 0.25f } + ImVec2{ 1.0f, 1.0f }, shadowOf(color));
+                        drawList->AddLine(ImVec2{ bbox.vertices[i].x * 0.25f + bbox.vertices[i + j].x * 0.75f, bbox.vertices[i].y * 0.25f + bbox.vertices[i + j].y * 0.75f } + ImVec2{ 1.0f, 1.0f }, bbox.vertices[i + j] + ImVec2{ 1.0f, 1.0f }, shadowOf(color));
                     }
                 }
             }
@@ -211,7 +205,7 @@ static ImVec2 renderText(const Memory& memory, float distance, float cullDistanc
     const auto verticalOffset = adjustHeight ? textSize.y : 0.0f;
 
     const auto color = Helpers::calculateColor(memory.globalVars->realtime, textCfg);
-    drawList->AddText({ pos.x - horizontalOffset + 1.0f, pos.y - verticalOffset + 1.0f }, color & IM_COL32_A_MASK, text);
+    drawList->AddText({ pos.x - horizontalOffset + 1.0f, pos.y - verticalOffset + 1.0f }, shadowOf(color), text);
     drawList->AddText({ pos.x - horizontalOffset, pos.y - verticalOffset }, color, text);
 
     return textSize;
@@ -283,28 +277,25 @@ static void drawHealthBar(const Memory& memory, const HealthBar& config, const I
     if (!config.enabled)
         return;
 
-    constexpr float width = 3.0f;
+    constexpr float width = 2.0f;
+    const ImVec2 end = pos + ImVec2{ width, height };
 
-    drawList->PushClipRect(pos + ImVec2{ 0.0f, (100 - health) / 100.0f * height }, pos + ImVec2{ width + 1.0f, height + 1.0f });
+    // the whole length stays visible, so the missing health is too
+    drawList->AddRectFilled(pos - ImVec2{ 1.0f, 1.0f }, end + ImVec2{ 1.0f, 1.0f }, shadowOf(Helpers::calculateColor(0, 0, 0, 255)));
+    drawList->PushClipRect(pos + ImVec2{ 0.0f, std::clamp((100 - health) / 100.0f, 0.0f, 1.0f) * height }, end, true);
 
     if (config.type == HealthBar::Gradient) {
-        const auto green = Helpers::calculateColor(0, 255, 0, 255);
-        const auto yellow = Helpers::calculateColor(255, 255, 0, 255);
-        const auto red = Helpers::calculateColor(255, 0, 0, 255);
+        const auto withAlpha = [](ImU32 color) noexcept { return (color & ~IM_COL32_A_MASK) | (Helpers::calculateColor(0, 0, 0, 255) & IM_COL32_A_MASK); };
+        const auto green = withAlpha(rice::green);
+        const auto yellow = withAlpha(rice::yellow);
+        const auto red = withAlpha(rice::red);
+        const float middle = ImFloor(pos.y + height / 2.0f);
 
-        ImVec2 min = pos;
-        ImVec2 max = min + ImVec2{ width, height / 2.0f };
-
-        drawList->AddRectFilled(min + ImVec2{ 1.0f, 1.0f }, pos + ImVec2{ width + 1.0f, height + 1.0f }, Helpers::calculateColor(0, 0, 0, 255));
-
-        drawList->AddRectFilledMultiColor(ImFloor(min), ImFloor(max), green, green, yellow, yellow);
-        min.y += height / 2.0f;
-        max.y += height / 2.0f;
-        drawList->AddRectFilledMultiColor(ImFloor(min), ImFloor(max), yellow, yellow, red, red);
+        drawList->AddRectFilledMultiColor(pos, { end.x, middle }, green, green, yellow, yellow);
+        drawList->AddRectFilledMultiColor({ pos.x, middle }, end, yellow, yellow, red, red);
     } else {
         const auto color = config.type == HealthBar::HealthBased ? Helpers::healthColor(std::clamp(health / 100.0f, 0.0f, 1.0f)) : Helpers::calculateColor(memory.globalVars->realtime, config.asColor4());
-        drawList->AddRectFilled(pos + ImVec2{ 1.0f, 1.0f }, pos + ImVec2{ width + 1.0f, height + 1.0f }, color & IM_COL32_A_MASK);
-        drawList->AddRectFilled(pos, pos + ImVec2{ width, height }, color);
+        drawList->AddRectFilled(pos, end, color);
     }
 
     drawList->PopClipRect();
@@ -338,7 +329,7 @@ static void renderPlayerBox(const Memory& memory, const Config& configGlobal, co
         const auto color = Helpers::calculateColor(memory.globalVars->realtime, config.flashDuration.asColor4());
         constexpr float pi = std::numbers::pi_v<float>;
         drawList->PathArcTo(flashDurationPos + ImVec2{ 1.0f, 1.0f }, radius, pi / 2 - (playerData.flashDuration / 255.0f * pi), pi / 2 + (playerData.flashDuration / 255.0f * pi), 40);
-        drawList->PathStroke(color & IM_COL32_A_MASK, false, 0.9f + radius * 0.1f);
+        drawList->PathStroke(shadowOf(color), false, 0.9f + radius * 0.1f);
 
         drawList->PathArcTo(flashDurationPos, radius, pi / 2 - (playerData.flashDuration / 255.0f * pi), pi / 2 + (playerData.flashDuration / 255.0f * pi), 40);
         drawList->PathStroke(color, false, 0.9f + radius * 0.1f);
@@ -349,7 +340,7 @@ static void renderPlayerBox(const Memory& memory, const Config& configGlobal, co
     float belowY = bbox.max.y + 1.0f;
 
     if (config.weapon.enabled && !playerData.activeWeapon.empty()) {
-        const auto weaponTextSize = renderText(memory, playerData.distanceToLocal, config.textCullDistance, config.weapon.asColor4(), playerData.activeWeapon.c_str(), { (bbox.min.x + bbox.max.x) / 2, belowY }, true, false);
+        const auto weaponTextSize = renderText(memory, playerData.distanceToLocal, config.textCullDistance, config.weapon.asColor4(), rice::lower(playerData.activeWeapon.c_str()).c_str(), { (bbox.min.x + bbox.max.x) / 2, belowY }, true, false);
         belowY += weaponTextSize.y + 1.0f;
         offsetMaxs.y += weaponTextSize.y + 2.0f;
     }
@@ -378,7 +369,7 @@ static void renderWeaponBox(const Memory& memory, const Config& configGlobal, co
     FontPush font{ configGlobal, config.font.name, weaponData.distanceToLocal };
 
     if (config.name.enabled && !weaponData.displayName.empty()) {
-        renderText(memory, weaponData.distanceToLocal, config.textCullDistance, config.name.asColor4(), weaponData.displayName.c_str(), { (bbox.min.x + bbox.max.x) / 2, bbox.min.y - 2 });
+        renderText(memory, weaponData.distanceToLocal, config.textCullDistance, config.name.asColor4(), rice::lower(weaponData.displayName.c_str()).c_str(), { (bbox.min.x + bbox.max.x) / 2, bbox.min.y - 2 });
     }
 
     if (config.ammo.enabled && weaponData.clip != -1) {
@@ -400,7 +391,7 @@ static void renderEntityBox(const Memory& memory, const Config& configGlobal, co
     FontPush font{ configGlobal, config.font.name, entityData.distanceToLocal };
 
     if (config.name.enabled)
-        renderText(memory, entityData.distanceToLocal, config.textCullDistance, config.name.asColor4(), name, { (bbox.min.x + bbox.max.x) / 2, bbox.min.y - 5 });
+        renderText(memory, entityData.distanceToLocal, config.textCullDistance, config.name.asColor4(), rice::lower(name).c_str(), { (bbox.min.x + bbox.max.x) / 2, bbox.min.y - 5 });
 }
 
 static void drawProjectileTrajectory(const Memory& memory, const Trail& config, const std::vector<std::pair<float, csgo::Vector>>& trajectory) noexcept
@@ -426,7 +417,7 @@ static void drawProjectileTrajectory(const Memory& memory, const Trail& config, 
     }
 
     if (config.type == Trail::Line) {
-        drawList->AddPolyline(shadowPoints.data(), shadowPoints.size(), color & IM_COL32_A_MASK, false, config.thickness);
+        drawList->AddPolyline(shadowPoints.data(), shadowPoints.size(), shadowOf(color), false, config.thickness);
         drawList->AddPolyline(points.data(), points.size(), color, false, config.thickness);
     }
 }
@@ -454,7 +445,7 @@ static void drawPlayerSkeleton(const Memory& memory, const ColorToggleThickness&
     }
 
     for (const auto& [bonePoint, parentPoint] : shadowPoints)
-        drawList->AddLine(bonePoint, parentPoint, color & IM_COL32_A_MASK, config.thickness);
+        drawList->AddLine(bonePoint, parentPoint, shadowOf(color), config.thickness);
 
     for (const auto& [bonePoint, parentPoint] : points)
         drawList->AddLine(bonePoint, parentPoint, color, config.thickness);

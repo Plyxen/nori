@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <sstream>
 #include <string>
@@ -11,17 +12,40 @@
 
 enum class WeaponId : short;
 
+// The colors of the menu for what is drawn in the game, see RiceTheme.h
+using ThemeColor = std::array<float, 4>;
+
+namespace theme
+{
+    [[nodiscard]] constexpr ThemeColor rgb(int r, int g, int b, float alpha = 1.0f) noexcept { return { r / 255.0f, g / 255.0f, b / 255.0f, alpha }; }
+    [[nodiscard]] constexpr ThemeColor grey(int value) noexcept { return rgb(value, value, value); }
+
+    constexpr ThemeColor strong = grey(235);
+    constexpr ThemeColor text = grey(214);
+    constexpr ThemeColor dim = grey(163);
+    constexpr ThemeColor faint = grey(128);
+    constexpr ThemeColor red = rgb(222, 127, 137);
+    constexpr ThemeColor green = rgb(114, 187, 142);
+}
+
 #pragma pack(push, 1)
 struct Color4 {
-    std::array<float, 4> color{ 1.0f, 1.0f, 1.0f, 1.0f };
+    ThemeColor color = theme::text;
     float rainbowSpeed = 0.6f;
     bool rainbow = false;
+
+    // stays as see-through as it was
+    void recolor(const ThemeColor& newColor) noexcept
+    {
+        std::copy_n(newColor.begin(), 3, color.begin());
+        rainbow = false;
+    }
 
     template <typename Configurator>
     void configure(Configurator& configurator)
     {
         configurator("Color", color)
-            .def({ 1.0f, 1.0f, 1.0f, 1.0f })
+            .def(theme::text)
             .loadString([this](std::string str) {
                 if (str.length() == 7 && str[0] == '#') {
                     const auto color_ = std::strtol(str.c_str() + 1, nullptr, 16);
@@ -51,7 +75,7 @@ struct Color3 {
 
 struct ColorToggle3 : private Color3 {
     ColorToggle3() = default;
-    ColorToggle3(float r, float g, float b) : Color3{ { r, g, b } } {}
+    explicit ColorToggle3(const ThemeColor& color) : Color3{ { color[0], color[1], color[2] } } {}
 
     bool enabled = false;
 
@@ -61,7 +85,7 @@ struct ColorToggle3 : private Color3 {
 
 struct ColorToggle : private Color4 {
     ColorToggle() = default;
-    ColorToggle(float r, float g, float b, float a) : Color4{ { r, g, b, a } } {}
+    explicit ColorToggle(const ThemeColor& color) : Color4{ color } {}
 
     bool enabled = false;
 
@@ -111,7 +135,7 @@ struct Box : ColorToggleRounding {
 
     int type = _2d;
     std::array<float, 3> scale{ 0.25f, 0.25f, 0.25f };
-    ColorToggle fill{ 1.0f, 1.0f, 1.0f, 0.4f };
+    ColorToggle fill{ theme::rgb(214, 214, 214, 0.4f) };
 };
 
 struct Shared {
@@ -119,7 +143,7 @@ struct Shared {
     Font font;
     Snapline snapline;
     Box box;
-    ColorToggle name;
+    ColorToggle name{ theme::strong };
     float textCullDistance = 0.0f;
 };
 
@@ -140,7 +164,7 @@ struct Player : Shared {
     }
 
     ColorToggle weapon;
-    ColorToggle distance;
+    ColorToggle distance{ theme::dim };
     ColorToggle flashDuration;
     bool audibleOnly = false;
     bool spottedOnly = false;
@@ -152,7 +176,7 @@ struct Player : Shared {
 };
 
 struct Weapon : Shared {
-    ColorToggle ammo;
+    ColorToggle ammo{ theme::dim };
 
     using Shared::operator=;
 };

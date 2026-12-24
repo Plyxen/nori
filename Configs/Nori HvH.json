@@ -373,23 +373,23 @@
       "All": {
         "Enabled": true,
         "Box": {
-          "Color": "#ff3b3b",
+          "Color": "#ebebeb",
           "Alpha": 1.0,
           "Enabled": true,
           "Type": 1
         },
         "Name": {
-          "Color": "#ffffff",
+          "Color": "#ebebeb",
           "Alpha": 1.0,
           "Enabled": true
         },
         "Weapon": {
-          "Color": "#ffd27d",
+          "Color": "#d6d6d6",
           "Alpha": 1.0,
           "Enabled": true
         },
         "Distance": {
-          "Color": "#cfd8e3",
+          "Color": "#a3a3a3",
           "Alpha": 1.0,
           "Enabled": true
         },
@@ -397,7 +397,7 @@
           "Enabled": true
         },
         "Skeleton": {
-          "Color": "#ffffff",
+          "Color": "#ebebeb",
           "Alpha": 0.6,
           "Enabled": true
         }
@@ -407,7 +407,7 @@
       "All": {
         "Enabled": true,
         "Name": {
-          "Color": "#bfe1ff",
+          "Color": "#ebebeb",
           "Alpha": 1.0,
           "Enabled": true
         }
@@ -422,7 +422,7 @@
           "Ignore-Z": true,
           "Material": "Flat",
           "Color": {
-            "Color": "#b04dff",
+            "Color": "#a3a3a3",
             "Alpha": 0.6
           }
         },
@@ -445,7 +445,7 @@
           "Ignore-Z": true,
           "Material": "Flat",
           "Color": {
-            "Color": "#00c8ff",
+            "Color": "#808080",
             "Alpha": 0.4
           }
         },

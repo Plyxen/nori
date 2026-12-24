@@ -71,6 +71,8 @@ public:
         configurator("Hold Key", holdKey);
     }
 
+    void useThemeColors() noexcept;
+
 private:
     void renderPlayer(Backtrack& backtrack, const csgo::Entity& player) noexcept;
     void renderWeapons() noexcept;

@@ -309,3 +309,15 @@ void Glow::resetConfig() noexcept
     glowToggleKey = {};
     glowHoldKey = {};
 }
+
+void Glow::useThemeColors() noexcept
+{
+    for (auto& [name, glow] : playerGlowConfig) {
+        const auto& color = name == "Allies" ? theme::faint : name == "Planting" ? theme::red : name == "Defusing" ? theme::green : theme::strong;
+        glow.all.recolor(color);
+        glow.visible.recolor(color);
+        glow.occluded.recolor(name == "Enemies" ? theme::dim : color);
+    }
+    for (auto& [name, glow] : glowConfig)
+        glow.recolor(name == "Planted C4" ? theme::red : theme::dim);
+}

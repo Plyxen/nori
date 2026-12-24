@@ -75,12 +75,7 @@ GUI::GUI() noexcept
     cfg.SizePixels = 15.0f;
 
 #if IS_WIN32()
-    if (PWSTR pathToFonts; SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Fonts, 0, nullptr, &pathToFonts))) {
-        const std::filesystem::path path{ pathToFonts };
-        CoTaskMemFree(pathToFonts);
-
-        fonts.normal15px = rice::addFonts(path, 15.0f, Helpers::getFontGlyphRanges());
-    }
+    fonts.normal15px = rice::addFonts(15.0f, Helpers::getFontGlyphRanges());
 #else
     fonts.normal15px = addFontFromVFONT("csgo/panorama/fonts/notosans-regular.vfont", 15.0f, Helpers::getFontGlyphRanges());
 #endif
@@ -574,12 +569,81 @@ void GUI::drawStyleGroup(Config& config, int column) noexcept
     if (ImGui::Combo("##Menu colors", &config.style.menuColors, "Rice\0Light\0Classic\0Custom\0"))
         updateColors(config);
 
+    if (rice::button("Use theme colors for the visuals", 25.0f))
+        config.useThemeColors();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Recolors ESP, chams, glow, tracers and the HUD of the loaded config.\nSave the config to keep it.");
+
     if (config.style.menuColors == 3) {
         ImGuiStyle& style = ImGui::GetStyle();
         for (int i = 0; i < ImGuiCol_COUNT; i++)
             ImGuiCustom::colorPicker(ImGui::GetStyleColorName(i), (float*)&style.Colors[i], &style.Colors[i].w);
     }
     rice::endGroup();
+}
+
+// On the page with the configs and above the list of skins
+void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory, Config& config) noexcept
+{
+    static std::u8string selected{ u8"default.json" }; // loaded at startup
+    static std::u8string newName;
+
+    timeToNextSkinRefresh -= ImGui::GetIO().DeltaTime;
+    if (timeToNextSkinRefresh <= 0.0f) {
+        config.listSkins();
+        timeToNextSkinRefresh = 0.5f;
+    }
+
+    const auto& skins = config.getSkins();
+    const bool found = std::ranges::find(skins, selected) != skins.end();
+
+    const auto buttonWidth = [](const char* text) noexcept { return ImGui::CalcTextSize(text).x + ImGui::GetStyle().FramePadding.x * 2.0f; };
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float space = (std::min)(ImGui::GetContentRegionAvail().x, 520.0f);
+
+    ImGui::PushID("skin files");
+    ImGui::SetNextItemWidth(found ? space - buttonWidth("Load") - buttonWidth("Save") - buttonWidth("Delete") - spacing * 3.0f : space);
+    if (ImGui::BeginCombo("##files", found ? reinterpret_cast<const char*>(selected.c_str()) : "choose skins")) {
+        for (const auto& name : skins) {
+            if (ImGui::Selectable(reinterpret_cast<const char*>(name.c_str()), name == selected))
+                selected = name;
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Skins work with every config. default.json is loaded when the game starts.");
+
+    if (found) {
+        ImGui::SameLine();
+        if (ImGui::Button("Load")) {
+            config.loadSkins(memory, selected);
+            config.getFeatures().inventoryChanger.scheduleHudUpdate();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Save"))
+            config.saveSkins(interfaces, memory, selected);
+        ImGui::SameLine();
+        if (ImGui::Button("Delete"))
+            config.removeSkins(selected);
+    }
+
+    ImGui::SetNextItemWidth(space - buttonWidth("Create") - buttonWidth("Remove all") - spacing * 2.0f);
+    ImGui::InputTextWithHint("##name", "name for new skins", &newName);
+    ImGui::SameLine();
+    if (ImGui::Button("Create") && !newName.empty()) {
+        config.addSkins(interfaces, memory, newName);
+        selected = newName;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Saves the skins you have now under this name.");
+    ImGui::SameLine();
+    if (ImGui::Button("Remove all")) {
+        config.getFeatures().inventoryChanger.reset(memory);
+        config.getFeatures().inventoryChanger.scheduleHudUpdate();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Empties your inventory. The file stays as it is until you save.");
+    ImGui::PopID();
 }
 
 void GUI::renderStyleWindow(Config& config, bool contentOnly) noexcept
@@ -658,7 +722,7 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
             config.openConfigDir();
 
         if (rice::button("Create config", 25.0f)) {
-            config.add(interfaces, memory, buffer.c_str());
+            config.add(buffer.c_str());
             selected = buffer;
         }
 
@@ -666,7 +730,7 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
             ImGui::OpenPopup("Config to reset");
 
         if (ImGui::BeginPopup("Config to reset")) {
-            static constexpr const char* names[]{ "Whole", "Aimbot", "Triggerbot", "Backtrack", "Anti-aim", "Glow", "Chams", "ESP", "Visuals", "Inventory Changer", "Sound", "Style", "Misc" };
+            static constexpr const char* names[]{ "Whole", "Aimbot", "Triggerbot", "Backtrack", "Anti-aim", "Glow", "Chams", "ESP", "Visuals", "Sound", "Style", "Misc" };
             for (int i = 0; i < IM_ARRAYSIZE(names); i++) {
                 if (i == 1) ImGui::Separator();
 
@@ -674,7 +738,7 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
 
                 if (ImGui::Selectable(names[i])) {
                     switch (i) {
-                    case 0: config.reset(interfaces, memory); updateColors(config); config.getFeatures().misc.updateClanTag(true); config.getFeatures().inventoryChanger.scheduleHudUpdate(); break;
+                    case 0: config.reset(); updateColors(config); config.getFeatures().misc.updateClanTag(true); break;
                     case 1: config.resetAimbot(); break;
                     case 2: config.resetTriggerbot(); break;
                     case 3: config.getFeatures().backtrack.configure(configurator); break;
@@ -683,10 +747,9 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
                     case 6: config.getFeatures().chams.configure(configurator); break;
                     case 7: config.streamProofESP = { }; break;
                     case 8: config.getFeatures().visuals.resetConfig(); break;
-                    case 9: config.getFeatures().inventoryChanger.reset(memory); config.getFeatures().inventoryChanger.scheduleHudUpdate(); break;
-                    case 10: config.getFeatures().sound.configure(configurator); break;
-                    case 11: config.style = { }; updateColors(config); break;
-                    case 12: config.getFeatures().misc.resetConfig(); config.getFeatures().misc.updateClanTag(true); break;
+                    case 9: config.getFeatures().sound.configure(configurator); break;
+                    case 10: config.style = { }; updateColors(config); break;
+                    case 11: config.getFeatures().misc.resetConfig(); config.getFeatures().misc.updateClanTag(true); break;
                     }
                 }
             }
@@ -694,13 +757,12 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
         }
         if (currentConfig != -1) {
             if (rice::button("Load selected", 25.0f)) {
-                config.load(interfaces, memory, currentConfig, incrementalLoad);
+                config.load(currentConfig, incrementalLoad);
                 updateColors(config);
-                config.getFeatures().inventoryChanger.scheduleHudUpdate();
                 config.getFeatures().misc.updateClanTag(true);
             }
             if (rice::button("Save selected", 25.0f))
-                config.save(interfaces, memory, currentConfig);
+                config.save(currentConfig);
             if (rice::button("Delete selected", 25.0f)) {
                 config.remove(currentConfig);
 
@@ -711,6 +773,10 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
                 selected = buffer;
             }
         }
+        rice::endGroup();
+
+        rice::beginGroup("Skins", 1);
+        drawSkinFiles(interfaces, memory, config);
         rice::endGroup();
 
         if (contentOnly)
@@ -771,7 +837,11 @@ void GUI::renderGuiStyle2(const EngineInterfaces& engineInterfaces, const Client
         case 6: features.visuals.drawViewGUI(); break;
         case 7: features.misc.drawMainGUI(); break;
         case 8: features.misc.drawInterfaceGUI(); break;
-        case 9: features.inventoryChanger.drawGUI(memory, true); break;
+        case 9:
+            drawSkinFiles(interfaces, memory, config);
+            ImGui::Separator();
+            features.inventoryChanger.drawGUI(memory, true);
+            break;
         case 10: features.sound.drawGUI(true); break;
         case 11: renderConfigWindow(interfaces, memory, config, true); break;
         }

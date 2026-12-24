@@ -372,10 +372,10 @@ void AntiAim::drawVisuals(ImDrawList* drawList, const ClientInterfaces& clientIn
 
     float diff = std::fmod(visualFakeYaw - visualRealYaw + 540.0f, 360.0f) - 180.0f;
     char buffer[64];
-    std::snprintf(buffer, sizeof(buffer), "AA %+.0f", diff);
+    std::snprintf(buffer, sizeof(buffer), "aa %+.0f", diff);
     const ImVec2 textSize = ImGui::CalcTextSize(buffer);
     drawList->AddText(ImVec2{ fakeScreen.x - textSize.x * 0.5f, fakeScreen.y + 6.0f }, fakeColor, buffer);
-    drawList->AddText(ImVec2{ headScreen.x - textSize.x * 0.5f, headScreen.y - textSize.y - 6.0f }, IM_COL32(163, 163, 163, 220), desync ? "BODY" : "REAL");
+    drawList->AddText(ImVec2{ headScreen.x - textSize.x * 0.5f, headScreen.y - textSize.y - 6.0f }, IM_COL32(163, 163, 163, 220), desync ? "body" : "real");
 }
 
 void AntiAim::menuBarItem() noexcept

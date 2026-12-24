@@ -26,6 +26,7 @@
 #include "imgui/imgui.h"
 
 #include "Config.h"
+#include "RiceTheme.h"
 #include "WeaponConfigNames.h"
 #include "Hacks/Backtrack.h"
 #include "Hacks/Glow.h"
@@ -86,7 +87,54 @@ int CALLBACK fontCallback(const LOGFONTW* lpelfe, const TEXTMETRICW*, DWORD, LPA
     return path;
 }
 
-Config::Config(Features& features, const OtherInterfaces& interfaces, const Memory& memory) noexcept : path{ buildConfigsFolderPath() }, features{ features }
+// what a file is called while it is being written
+constexpr std::u8string_view unfinishedSave{ u8".saving" };
+
+// not an object if there is no such file or it could not be parsed
+[[nodiscard]] static json readFile(const std::filesystem::path& file) noexcept
+{
+    std::ifstream in{ file };
+    return in.good() ? json::parse(in, nullptr, false, true) : json{ };
+}
+
+static void writeFile(const std::filesystem::path& target, const json& j) noexcept
+{
+    // Text typed by the user may not be valid UTF-8. Writing it directly ended the game, after the file had been emptied.
+    const auto text = j.dump(2, ' ', false, json::error_handler_t::replace);
+
+    // Written beside the file and then moved over it: when the write fails, the old file is still there.
+    auto beside = target;
+    beside += unfinishedSave;
+
+    bool written = false;
+    if (std::ofstream out{ beside }; out.good()) {
+        out << text;
+        out.flush();
+        written = out.good();
+    }
+
+    std::error_code ec;
+    if (written)
+        std::filesystem::rename(beside, target, ec);
+    if (!written || ec)
+        std::filesystem::remove(beside, ec);
+}
+
+[[nodiscard]] static std::vector<std::u8string> listFiles(const std::filesystem::path& folder) noexcept
+{
+    std::vector<std::u8string> names;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator{ folder, ec }) {
+        if (std::error_code error; !entry.is_directory(error))
+            names.push_back(entry.path().filename().u8string());
+    }
+
+    // left behind if the game was closed in the middle of a save
+    std::erase_if(names, [](const std::u8string& name) { return name.ends_with(unfinishedSave); });
+    return names;
+}
+
+Config::Config(Features& features, const Memory& memory) noexcept : path{ buildConfigsFolderPath() }, skinsPath{ path / "Skins" }, features{ features }
 {
     listConfigs();
 
@@ -102,8 +150,16 @@ Config::Config(Features& features, const OtherInterfaces& interfaces, const Memo
     std::sort(std::next(systemFonts.begin()), systemFonts.end());
 
     // after the font list is filled, so the saved ESP fonts are found in it
-    load(interfaces, memory, u8"default.json", false);
+    load(u8"default.json", false);
     logSettings();
+
+    if (std::error_code ec; !configs.empty() && !std::filesystem::exists(skinsPath, ec)) {
+        for (const auto& name : configs)
+            keepOldSkins(name, readFile(path / name));
+        std::filesystem::create_directory(skinsPath, ec);
+    }
+    listSkins();
+    loadSkins(memory, u8"default.json");
 }
 
 static void from_json(const json& j, ColorToggleRounding& ctr)
@@ -288,9 +344,6 @@ static void from_json(const json& j, Config::Style& s)
     }
 }
 
-// what a config is called while it is being written
-constexpr std::u8string_view unfinishedSave{ u8".saving" };
-
 // Settings equal to their default are not saved. These defaults were true in the files saved
 // before "Version" was added, so a missing value in such a file means true.
 static void restoreOldDefaults(json& j) noexcept
@@ -318,28 +371,23 @@ static void restoreOldDefaults(json& j) noexcept
     setMissing("Triggerbot", { "Scoped only" });
 }
 
-void Config::load(const OtherInterfaces& interfaces, const Memory& memory, size_t id, bool incremental) noexcept
+void Config::load(size_t id, bool incremental) noexcept
 {
-    load(interfaces, memory, configs[id].c_str(), incremental);
+    keepOldSkins(configs[id], readFile(path / configs[id]));
+    load(configs[id].c_str(), incremental);
     logSettings();
 }
 
-void Config::load(const OtherInterfaces& interfaces, const Memory& memory, const char8_t* name, bool incremental) noexcept
+void Config::load(const char8_t* name, bool incremental) noexcept
 {
-    json j;
-
-    if (std::ifstream in{ path / name }; in.good()) {
-        j = json::parse(in, nullptr, false, true);
-        if (!j.is_object()) // also when it could not be parsed
-            return;
-    } else {
+    json j = readFile(path / name);
+    if (!j.is_object())
         return;
-    }
 
     restoreOldDefaults(j);
 
     if (!incremental)
-        reset(interfaces, memory);
+        reset();
 
     read(j, "Aimbot", aimbot);
     read(j, "Aimbot On key", aimbotOnKey);
@@ -366,7 +414,6 @@ void Config::load(const OtherInterfaces& interfaces, const Memory& memory, const
     features.chams.configure(chamsConfigurator);
     features.glow.fromJson(j["Glow"]);
     features.visuals.fromJson(j["Visuals"]);
-    fromJson(j["Inventory Changer"], features.inventoryChanger);
     LoadConfigurator soundConfigurator{ j["Sound"] };
     features.sound.configure(soundConfigurator);
     features.misc.fromJson(j["Misc"]);
@@ -617,36 +664,17 @@ void Config::logSettings() noexcept
     Misc::writeToLog(loggedSettings);
 }
 
-void Config::save(const OtherInterfaces& interfaces, const Memory& memory, size_t id) noexcept
+void Config::save(size_t id) noexcept
 {
     json j = gameplaySettings(*this);
     j["Style"] = style;
-    j["Inventory Changer"] = toJson(interfaces, memory, features.inventoryChanger);
 
     removeEmptyObjects(j);
 
     createConfigDir();
 
-    // Text typed by the user may not be valid UTF-8. Writing it directly ended the game, after the file had been emptied.
-    const auto text = j.dump(2, ' ', false, json::error_handler_t::replace);
-
-    // Written beside the config and then moved over it: when the write fails, the old config is still there.
-    const auto target = path / configs[id];
-    auto beside = target;
-    beside += unfinishedSave;
-
-    bool written = false;
-    if (std::ofstream out{ beside }; out.good()) {
-        out << text;
-        out.flush();
-        written = out.good();
-    }
-
-    std::error_code ec;
-    if (written)
-        std::filesystem::rename(beside, target, ec);
-    if (!written || ec)
-        std::filesystem::remove(beside, ec);
+    keepOldSkins(configs[id], readFile(path / configs[id]));
+    writeFile(path / configs[id], j);
 
     loadedConfig = configs[id];
 }
@@ -661,11 +689,11 @@ void Config::save(const OtherInterfaces& interfaces, const Memory& memory, size_
     return std::ranges::none_of(name, [notAllowed](char8_t c) { return c < 0x20 || notAllowed.find(c) != notAllowed.npos; });
 }
 
-void Config::add(const OtherInterfaces& interfaces, const Memory& memory, const char8_t* name) noexcept
+void Config::add(const char8_t* name) noexcept
 {
     if (usableName(name) && std::ranges::find(configs, name) == configs.cend()) {
         configs.emplace_back(name);
-        save(interfaces, memory, configs.size() - 1);
+        save(configs.size() - 1);
     }
 }
 
@@ -712,7 +740,7 @@ void Config::resetTriggerbot() noexcept
     triggerbotHoldKey = { };
 }
 
-void Config::reset(const OtherInterfaces& interfaces, const Memory& memory) noexcept
+void Config::reset() noexcept
 {
     resetAimbot();
     resetTriggerbot();
@@ -725,7 +753,6 @@ void Config::reset(const OtherInterfaces& interfaces, const Memory& memory) noex
     features.chams.configure(configurator);
     features.glow.resetConfig();
     features.visuals.resetConfig();
-    features.inventoryChanger.reset(memory);
     features.sound.configure(configurator);
     features.misc.resetConfig();
     loadedConfig.clear();
@@ -733,16 +760,110 @@ void Config::reset(const OtherInterfaces& interfaces, const Memory& memory) noex
 
 void Config::listConfigs() noexcept
 {
-    configs.clear();
+    configs = listFiles(path);
+}
+
+void Config::listSkins() noexcept
+{
+    skins = listFiles(skinsPath);
+}
+
+void Config::loadSkins(const Memory& memory, const std::u8string& name) noexcept
+{
+    const json j = readFile(skinsPath / name);
+    if (!j.is_object())
+        return;
+
+    features.inventoryChanger.reset(memory);
+    fromJson(j, features.inventoryChanger);
+}
+
+void Config::saveSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept
+{
+    json j = toJson(interfaces, memory, features.inventoryChanger);
+    removeEmptyObjects(j);
 
     std::error_code ec;
-    std::transform(std::filesystem::directory_iterator{ path, ec },
-                   std::filesystem::directory_iterator{ },
-                   std::back_inserter(configs),
-                   [](const auto& entry) { return entry.path().filename().u8string(); });
+    std::filesystem::create_directories(skinsPath, ec);
+    writeFile(skinsPath / name, j);
+}
 
-    // left behind if the game was closed in the middle of a save
-    std::erase_if(configs, [](const std::u8string& name) { return name.ends_with(unfinishedSave); });
+void Config::addSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept
+{
+    if (std::error_code ec; !usableName(name) || std::filesystem::exists(skinsPath / name, ec))
+        return;
+
+    saveSkins(interfaces, memory, name);
+    listSkins();
+}
+
+void Config::removeSkins(const std::u8string& name) noexcept
+{
+    std::error_code ec;
+    std::filesystem::remove(skinsPath / name, ec);
+    listSkins();
+}
+
+// Up to v0.9.24 the skins were part of a config. They get a file with the name of the config, so none are lost.
+void Config::keepOldSkins(const std::u8string& name, const json& config) const noexcept
+{
+    if (!config.is_object())
+        return;
+
+    const auto old = config.find("Inventory Changer");
+    if (old == config.end() || !old->is_object() || (!old->contains("Items") && !old->contains("Pick'Em")))
+        return;
+
+    std::error_code ec;
+    if (std::filesystem::exists(skinsPath / name, ec))
+        return;
+    std::filesystem::create_directories(skinsPath, ec);
+    writeFile(skinsPath / name, *old);
+}
+
+void Config::useThemeColors() noexcept
+{
+    const auto useDefaults = [](Shared& item, const Shared& defaults, const ThemeColor& shapes) noexcept {
+        item.snapline.asColorToggle().asColor4().recolor(shapes);
+        item.box.asColor4().recolor(shapes);
+        item.box.fill.asColor4().recolor(shapes);
+        item.name.asColor4().recolor(defaults.name.asColor4().color);
+    };
+
+    const auto usePlayerDefaults = [&useDefaults](auto& players, const ThemeColor& shapes) noexcept {
+        const Player defaults;
+        for (auto& [_, player] : players) {
+            useDefaults(player, defaults, shapes);
+            player.weapon.asColor4().recolor(defaults.weapon.asColor4().color);
+            player.distance.asColor4().recolor(defaults.distance.asColor4().color);
+            player.flashDuration.asColor4().recolor(defaults.flashDuration.asColor4().color);
+            player.healthBar.asColor4().recolor(defaults.healthBar.asColor4().color);
+            player.skeleton.asColorToggle().asColor4().recolor(shapes);
+            player.headBox.asColor4().recolor(shapes);
+            player.headBox.fill.asColor4().recolor(shapes);
+        }
+    };
+    usePlayerDefaults(streamProofESP.enemies, theme::strong);
+    usePlayerDefaults(streamProofESP.allies, theme::faint);
+
+    for (auto& [_, weapon] : streamProofESP.weapons) {
+        useDefaults(weapon, Weapon{}, theme::dim);
+        weapon.ammo.asColor4().recolor(Weapon{}.ammo.asColor4().color);
+    }
+    for (auto& [_, projectile] : streamProofESP.projectiles) {
+        useDefaults(projectile, Projectile{}, theme::text);
+        for (auto* const trail : { &projectile.trails.localPlayer, &projectile.trails.allies, &projectile.trails.enemies })
+            trail->asColorToggle().asColor4().recolor(theme::text);
+    }
+    for (auto* const entities : { &streamProofESP.lootCrates, &streamProofESP.otherEntities }) {
+        for (auto& [_, entity] : *entities)
+            useDefaults(entity, Shared{}, theme::dim);
+    }
+
+    features.chams.useThemeColors();
+    features.glow.useThemeColors();
+    features.visuals.useThemeColors();
+    features.misc.useThemeColors();
 }
 
 void Config::createConfigDir() const noexcept
@@ -816,14 +937,16 @@ bool Config::loadScheduledFonts() noexcept
 
                 Font newFont;
 
-                cfg.SizePixels = 13.0f;
-                newFont.big = ImGui::GetIO().Fonts->AddFontDefault(&cfg);
-
-                cfg.SizePixels = 10.0f;
-                newFont.medium = ImGui::GetIO().Fonts->AddFontDefault(&cfg);
-
-                cfg.SizePixels = 8.0f;
-                newFont.tiny = ImGui::GetIO().Fonts->AddFontDefault(&cfg);
+                // the font of the menu, or the one built into ImGui if there is none
+                const auto add = [&cfg](float size, float builtInSize) noexcept {
+                    if (ImFont* const font = rice::addFonts(size, Helpers::getFontGlyphRanges()))
+                        return font;
+                    cfg.SizePixels = builtInSize;
+                    return ImGui::GetIO().Fonts->AddFontDefault(&cfg);
+                };
+                newFont.big = add(14.0f, 13.0f);
+                newFont.medium = add(12.0f, 10.0f);
+                newFont.tiny = add(11.0f, 8.0f);
 
                 fonts.emplace(fontName, newFont);
                 result = true;

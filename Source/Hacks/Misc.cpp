@@ -97,7 +97,7 @@ struct PreserveKillfeed {
 };
 
 struct OffscreenEnemies : ColorToggle {
-    OffscreenEnemies() : ColorToggle{ 1.0f, 0.26f, 0.21f, 1.0f } {}
+    OffscreenEnemies() : ColorToggle{ theme::red } {}
     HealthBar healthBar;
 };
 
@@ -197,7 +197,7 @@ struct MiscConfig {
         bool showTime = true;
         bool showBinds = true;
         float opacity = 0.80f;
-        Color4 accent{ std::array<float, 4>{ 0.84f, 0.84f, 0.84f, 1.0f } };
+        Color4 accent;
         ImVec2 pos{ 14.0f, 14.0f };
         ImVec2 bindsPos{ 14.0f, 52.0f };
     };
@@ -206,7 +206,7 @@ struct MiscConfig {
     std::string killMessageString{ "Gotcha!" };
     int banColor{ 6 };
     std::string banText{ "Cheater has been permanently banned from official CS:GO servers." };
-    ColorToggle3 bombTimer{ 1.0f, 0.55f, 0.0f };
+    ColorToggle3 bombTimer{ theme::text };
     KeyBind prepareRevolverKey;
     int hitSound{ 0 };
     int quickHealthshotKey{ 0 };
@@ -493,6 +493,19 @@ void Misc::updateClanTag(bool tagChanged) noexcept
     }
 }
 
+// The lists on the HUD look like the keybinds. The name of the window stays, its place is saved under it.
+static void beginHudWindow(const char* name, const char* title, ImGuiWindowFlags flags = 0) noexcept
+{
+    flags |= ImGuiWindowFlags_NoTitleBar;
+    if (!gui->isOpen())
+        flags |= ImGuiWindowFlags_NoInputs;
+
+    ImGui::SetNextWindowBgAlpha(std::clamp(miscConfig.watermark.opacity, 0.0f, 1.0f));
+    ImGui::Begin(name, nullptr, flags);
+    if (title)
+        rice::hudTitle(title);
+}
+
 void Misc::spectatorList() noexcept
 {
     if (!miscConfig.spectatorList.enabled)
@@ -515,21 +528,7 @@ void Misc::spectatorList() noexcept
         miscConfig.spectatorList.size = {};
     }
 
-    ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoCollapse;
-    if (!gui->isOpen())
-        windowFlags |= ImGuiWindowFlags_NoInputs;
-    if (miscConfig.spectatorList.noTitleBar)
-        windowFlags |= ImGuiWindowFlags_NoTitleBar;
-
-    if (!gui->isOpen())
-        ImGui::PushStyleColor(ImGuiCol_TitleBg, ImGui::GetColorU32(ImGuiCol_TitleBgActive));
-
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, { 0.5f, 0.5f });
-    ImGui::Begin("Spectator list", nullptr, windowFlags);
-    ImGui::PopStyleVar();
-
-    if (!gui->isOpen())
-        ImGui::PopStyleColor();
+    beginHudWindow("Spectator list", miscConfig.spectatorList.noTitleBar ? nullptr : "spectators");
 
     for (const auto& observer : observers) {
         if (!observer.targetIsLocalPlayer)
@@ -581,18 +580,12 @@ void Misc::cheatRevealerList() noexcept
     if (std::ranges::none_of(players, [](const auto& player) { return player.cheat != nullptr; }) && !gui->isOpen())
         return;
 
-    ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
-    if (!gui->isOpen())
-        windowFlags |= ImGuiWindowFlags_NoInputs;
-
     if (miscConfig.cheatRevealerPos != ImVec2{}) {
         ImGui::SetNextWindowPos(miscConfig.cheatRevealerPos);
         miscConfig.cheatRevealerPos = {};
     }
     ImGui::SetNextWindowSizeConstraints({ 180.0f, 0.0f }, { 400.0f, 600.0f });
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, { 0.5f, 0.5f });
-    ImGui::Begin("Cheat users", nullptr, windowFlags);
-    ImGui::PopStyleVar();
+    beginHudWindow("Cheat users", "cheat users", ImGuiWindowFlags_AlwaysAutoResize);
 
     bool anybody = false;
     for (const auto& player : players) {
@@ -992,9 +985,7 @@ void Misc::drawBombTimer() noexcept
     if (plantedC4.blowTime == 0.0f && !gui->isOpen())
         return;
 
-    if (!gui->isOpen()) {
-        ImGui::SetNextWindowBgAlpha(0.8f);
-    }
+    ImGui::SetNextWindowBgAlpha(std::clamp(miscConfig.watermark.opacity, 0.0f, 1.0f));
 
     static float windowWidth = 200.0f;
     ImGui::SetNextWindowPos({ (ImGui::GetIO().DisplaySize.x - 200.0f) / 2.0f, 60.0f }, ImGuiCond_Once);
@@ -1006,8 +997,11 @@ void Misc::drawBombTimer() noexcept
     ImGui::SetNextWindowSizeConstraints({ 0, -1 }, { FLT_MAX, -1 });
     ImGui::Begin("Bomb Timer", nullptr, ImGuiWindowFlags_NoTitleBar | (gui->isOpen() ? 0 : ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration));
 
-    std::ostringstream ss; ss << "Bomb on " << (!plantedC4.bombsite ? 'A' : 'B') << " : " << std::fixed << std::showpoint << std::setprecision(3) << (std::max)(plantedC4.blowTime - memory.globalVars->currenttime, 0.0f) << " s";
-    ImGui::textUnformattedCentered(ss.str().c_str());
+    rice::hudTitle(!plantedC4.bombsite ? "bomb on a" : "bomb on b");
+    char timeLeft[32];
+    std::snprintf(timeLeft, sizeof(timeLeft), "%.1f s", (std::max)(plantedC4.blowTime - memory.globalVars->currenttime, 0.0f));
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(timeLeft).x);
+    ImGui::TextUnformatted(timeLeft);
 
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, Helpers::calculateColor(memory.globalVars->realtime, miscConfig.bombTimer.asColor3()));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, rice::hover);
@@ -1019,14 +1013,14 @@ void Misc::drawBombTimer() noexcept
         if (plantedC4.defuserHandle == GameData::local().handle) {
             if (canDefuse) {
                 ImGui::PushStyleColor(ImGuiCol_Text, rice::green);
-                ImGui::textUnformattedCentered("You can defuse!");
+                ImGui::textUnformattedCentered("you can defuse");
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Text, rice::red);
-                ImGui::textUnformattedCentered("You can not defuse!");
+                ImGui::textUnformattedCentered("no time to defuse");
             }
             ImGui::PopStyleColor();
         } else if (const auto defusingPlayer = GameData::playerByHandle(plantedC4.defuserHandle)) {
-            std::ostringstream ss; ss << defusingPlayer->name << " is defusing: " << std::fixed << std::showpoint << std::setprecision(3) << (std::max)(plantedC4.defuseCountDown - memory.globalVars->currenttime, 0.0f) << " s";
+            std::ostringstream ss; ss << defusingPlayer->name << " is defusing: " << std::fixed << std::showpoint << std::setprecision(1) << (std::max)(plantedC4.defuseCountDown - memory.globalVars->currenttime, 0.0f) << " s";
             ImGui::textUnformattedCentered(ss.str().c_str());
 
             ImGui::PushStyleColor(ImGuiCol_PlotHistogram, canDefuse ? rice::green : rice::red);
@@ -1287,15 +1281,16 @@ void Misc::drawGrenadeWarnings(ImDrawList* drawList) noexcept
         }
 
         const bool inRange = distance < (warning.fire ? fireRadius : explosionRadius);
-        const ImU32 color = inRange ? IM_COL32(235, 70, 60, 255) : IM_COL32(230, 180, 80, 255);
+        const ImU32 color = inRange ? rice::red : rice::yellow;
         const float timeLeft = (std::max)(warning.detonationTime - memory.globalVars->currenttime, 0.0f);
 
-        drawList->AddCircleFilled(pos, circleRadius, rice::grey(18, 200), 32);
+        drawList->AddCircleFilled(pos, circleRadius, rice::grey(18, 204), 32);
+        drawList->AddCircle(pos, circleRadius, rice::border, 32);
         constexpr float pi = std::numbers::pi_v<float>;
         drawList->PathArcTo(pos, circleRadius, -pi / 2, -pi / 2 + 2 * pi * std::clamp(timeLeft / warning.fuse, 0.0f, 1.0f), 32);
         drawList->PathStroke(color, false, 2.5f);
 
-        const char* label = warning.fire ? "FIRE" : "HE";
+        const char* label = warning.fire ? "fire" : "he";
         const auto labelSize = ImGui::CalcTextSize(label);
         drawList->AddText(ImFloor(pos - labelSize / 2), color, label);
 
@@ -2385,18 +2380,12 @@ void Misc::profileList() noexcept
     if (profileRows.empty() && !gui->isOpen())
         return;
 
-    ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
-    if (!gui->isOpen())
-        windowFlags |= ImGuiWindowFlags_NoInputs;
-
     if (miscConfig.playerProfilesPos != ImVec2{}) {
         ImGui::SetNextWindowPos(miscConfig.playerProfilesPos);
         miscConfig.playerProfilesPos = {};
     }
     ImGui::SetNextWindowSizeConstraints({ 180.0f, 0.0f }, { 600.0f, 600.0f });
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, { 0.5f, 0.5f });
-    ImGui::Begin("Player profiles", nullptr, windowFlags);
-    ImGui::PopStyleVar();
+    beginHudWindow("Player profiles", "player profiles", ImGuiWindowFlags_AlwaysAutoResize);
     for (const auto& row : profileRows) {
         ImGui::TextUnformatted(row.name.c_str());
         ImGui::SameLine();
@@ -2695,15 +2684,7 @@ void Misc::purchaseList(const csgo::GameEvent* event) noexcept
 
         ImGui::SetNextWindowSize({ 200.0f, 200.0f }, ImGuiCond_Once);
 
-        ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoCollapse;
-        if (!gui->isOpen())
-            windowFlags |= ImGuiWindowFlags_NoInputs;
-        if (miscConfig.purchaseList.noTitleBar)
-            windowFlags |= ImGuiWindowFlags_NoTitleBar;
-
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, { 0.5f, 0.5f });
-        ImGui::Begin("Purchases", nullptr, windowFlags);
-        ImGui::PopStyleVar();
+        beginHudWindow("Purchases", miscConfig.purchaseList.noTitleBar ? nullptr : "purchases");
 
         if (miscConfig.purchaseList.mode == PurchaseList::Details) {
             GameData::Lock lock;
@@ -2943,35 +2924,6 @@ void Misc::onVoteFailed() noexcept
         csgo::HudChat::from(retSpoofGadgets->client, memory.clientMode->hudChat).printf(0, " \x0C\u2022Nori\u2022\x01 Vote\x07 FAILED");
 }
 
-// ImGui::ShadeVertsLinearColorGradientKeepAlpha() modified to do interpolation in HSV
-static void shadeVertsHSVColorGradientKeepAlpha(ImDrawList* draw_list, int vert_start_idx, int vert_end_idx, ImVec2 gradient_p0, ImVec2 gradient_p1, ImU32 col0, ImU32 col1)
-{
-    ImVec2 gradient_extent = gradient_p1 - gradient_p0;
-    float gradient_inv_length2 = 1.0f / ImLengthSqr(gradient_extent);
-    ImDrawVert* vert_start = draw_list->VtxBuffer.Data + vert_start_idx;
-    ImDrawVert* vert_end = draw_list->VtxBuffer.Data + vert_end_idx;
-
-    ImVec4 col0HSV = ImGui::ColorConvertU32ToFloat4(col0);
-    ImVec4 col1HSV = ImGui::ColorConvertU32ToFloat4(col1);
-    ImGui::ColorConvertRGBtoHSV(col0HSV.x, col0HSV.y, col0HSV.z, col0HSV.x, col0HSV.y, col0HSV.z);
-    ImGui::ColorConvertRGBtoHSV(col1HSV.x, col1HSV.y, col1HSV.z, col1HSV.x, col1HSV.y, col1HSV.z);
-    ImVec4 colDelta = col1HSV - col0HSV;
-
-    for (ImDrawVert* vert = vert_start; vert < vert_end; vert++)
-    {
-        float d = ImDot(vert->pos - gradient_p0, gradient_extent);
-        float t = ImClamp(d * gradient_inv_length2, 0.0f, 1.0f);
-
-        float h = col0HSV.x + colDelta.x * t;
-        float s = col0HSV.y + colDelta.y * t;
-        float v = col0HSV.z + colDelta.z * t;
-
-        ImVec4 rgb;
-        ImGui::ColorConvertHSVtoRGB(h, s, v, rgb.x, rgb.y, rgb.z);
-        vert->col = (ImGui::ColorConvertFloat4ToU32(rgb) & ~IM_COL32_A_MASK) | (vert->col & IM_COL32_A_MASK);
-    }
-}
-
 void Misc::drawOffscreenEnemies(ImDrawList* drawList) noexcept
 {
     if (!miscConfig.offscreenEnemies.enabled)
@@ -3046,7 +2998,7 @@ void Misc::drawOffscreenEnemies(ImDrawList* drawList) noexcept
             const int vertEndIdx = drawList->VtxBuffer.Size;
 
             if (miscConfig.offscreenEnemies.healthBar.type == HealthBar::Gradient)
-                shadeVertsHSVColorGradientKeepAlpha(drawList, vertStartIdx, vertEndIdx, pos - ImVec2{ 0.0f, radius }, pos + ImVec2{ 0.0f, radius }, IM_COL32(0, 255, 0, 255), IM_COL32(255, 0, 0, 255));
+                ImGui::ShadeVertsLinearColorGradientKeepAlpha(drawList, vertStartIdx, vertEndIdx, pos - ImVec2{ 0.0f, radius }, pos + ImVec2{ 0.0f, radius }, rice::green, rice::red);
         }
     }
 }
@@ -3803,6 +3755,16 @@ json Misc::toJson() noexcept
 void Misc::fromJson(const json& j) noexcept
 {
     from_json(j, miscConfig);
+}
+
+void Misc::useThemeColors() noexcept
+{
+    miscConfig.watermark.accent.recolor(theme::text);
+    miscConfig.noscopeCrosshair.asColorToggle().asColor4().recolor(theme::text);
+    miscConfig.recoilCrosshair.asColorToggle().asColor4().recolor(theme::text);
+    miscConfig.offscreenEnemies.asColor4().recolor(theme::red);
+    miscConfig.offscreenEnemies.healthBar.asColor4().recolor(theme::text);
+    miscConfig.bombTimer.asColor3() = ColorToggle3{ theme::text }.asColor3();
 }
 
 void Misc::resetConfig() noexcept

@@ -63,7 +63,7 @@ struct VisualsConfig {
     float hitEffectTime{ 0.6f };
     int hitMarker{ 0 };
     float hitMarkerTime{ 0.6f };
-    ColorToggle molotovHull{ 1.0f, 0.27f, 0.0f, 0.3f };
+    ColorToggle molotovHull{ theme::rgb(222, 127, 137, 0.3f) };
 } visualsConfig;
 
 static void from_json(const json& j, VisualsConfig& v)
@@ -480,12 +480,13 @@ void Visuals::hitMarker(const csgo::GameEvent* event, ImDrawList* drawList) noex
 
     switch (visualsConfig.hitMarker) {
     case 1:
-        const auto& mid = ImGui::GetIO().DisplaySize / 2.0f;
-        constexpr auto color = IM_COL32(255, 255, 255, 255);
-        drawList->AddLine({ mid.x - 10, mid.y - 10 }, { mid.x - 4, mid.y - 4 }, color);
-        drawList->AddLine({ mid.x + 10.5f, mid.y - 10.5f }, { mid.x + 4.5f, mid.y - 4.5f }, color);
-        drawList->AddLine({ mid.x + 10.5f, mid.y + 10.5f }, { mid.x + 4.5f, mid.y + 4.5f }, color);
-        drawList->AddLine({ mid.x - 10, mid.y + 10 }, { mid.x - 4, mid.y + 4 }, color);
+        const ImVec2 mid = ImGui::GetIO().DisplaySize / 2.0f;
+        const float timeLeft = lastHitTime + visualsConfig.hitMarkerTime - memory.globalVars->realtime;
+        const float alpha = std::clamp(timeLeft / (visualsConfig.hitMarkerTime * 0.5f), 0.0f, 1.0f); // fades out over the second half
+        for (const auto& [color, thickness] : { std::pair{ rice::grey(18, static_cast<int>(200 * alpha)), 3.5f }, std::pair{ rice::grey(235, static_cast<int>(255 * alpha)), 1.5f } }) {
+            for (const auto& direction : { ImVec2{ -1.0f, -1.0f }, ImVec2{ 1.0f, -1.0f }, ImVec2{ 1.0f, 1.0f }, ImVec2{ -1.0f, 1.0f } })
+                drawList->AddLine(mid + direction * 4.0f, mid + direction * 10.0f, color, thickness);
+        }
         break;
     }
 }
@@ -794,6 +795,12 @@ void Visuals::fromJson(const json& j) noexcept
 
     LoadConfigurator configurator{ j };
     configure(configurator);
+}
+
+void Visuals::useThemeColors() noexcept
+{
+    bulletTracers.color.recolor(theme::text);
+    visualsConfig.molotovHull.asColor4().recolor(theme::red);
 }
 
 void Visuals::resetConfig() noexcept
