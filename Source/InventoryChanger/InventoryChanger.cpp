@@ -195,8 +195,43 @@ static void removeStatTrakAttributes(const csgo::EconItemViewPOD& itemView) noex
     constexpr auto killEaterScoreType = 81;
 
     auto& attributes = itemView.attributes();
-    while (attributes.size > 0 && attributes.memory && (attributes[attributes.size - 1].definitionIndex == killEater || attributes[attributes.size - 1].definitionIndex == killEaterScoreType))
-        --attributes.size;
+    if (!attributes.memory)
+        return;
+
+    auto kept = 0;
+    for (int i = 0; i < attributes.size; ++i) {
+        if (attributes[i].definitionIndex == killEater || attributes[i].definitionIndex == killEaterScoreType)
+            continue;
+        if (kept != i)
+            attributes[kept] = attributes[i];
+        ++kept;
+    }
+    attributes.size = kept;
+}
+
+struct PaintedWeapon {
+    WeaponId weaponID;
+    int paintKit;
+    int seed;
+    float wear;
+    bool statTrak;
+
+    bool operator==(const PaintedWeapon&) const = default;
+};
+
+// The server sends the values of a new weapon more than once and overwrites ours each time.
+// Its materials are still the painted ones then, so they don't have to be built again.
+static bool alreadyPainted(const csgo::Entity& weapon) noexcept
+{
+    static std::unordered_map<int, PaintedWeapon> paintedWeapons;
+    if (paintedWeapons.size() > 512)
+        paintedWeapons.clear();
+
+    const PaintedWeapon paint{ weapon.itemDefinitionIndex(), weapon.fallbackPaintKit(), weapon.fallbackSeed(), weapon.fallbackWear(), weapon.fallbackStatTrak() > -1 };
+    const auto [it, isNew] = paintedWeapons.try_emplace(weapon.handle(), paint);
+    const auto isSame = !isNew && it->second == paint;
+    it->second = paint;
+    return isSame && weapon.econItemView().customMaterials().size > 0;
 }
 
 static void updatePaint(const csgo::Entity& weapon, PaintChange change) noexcept
@@ -205,6 +240,9 @@ static void updatePaint(const csgo::Entity& weapon, PaintChange change) noexcept
         return;
 
     if (change == PaintChange::Paint) {
+        if (alreadyPainted(weapon))
+            return;
+
         // FIXME: This leaks game memory
         weapon.econItemView().visualDataProcessors().size = 0;
         weapon.econItemView().customMaterials().size = 0;

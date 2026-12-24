@@ -29,8 +29,8 @@ public:
     Config(Features& features, const Memory& memory) noexcept;
     void load(std::size_t, bool incremental) noexcept;
     void load(const char8_t* name, bool incremental) noexcept;
-    void save(std::size_t) noexcept;
-    void add(const char8_t*) noexcept;
+    bool save(std::size_t) noexcept;
+    bool add(const char8_t*) noexcept;
     void remove(std::size_t) noexcept;
     bool rename(std::size_t, std::u8string_view newName) noexcept;
     void reset() noexcept;

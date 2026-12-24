@@ -73,7 +73,6 @@ public:
     [[nodiscard]] std::optional<csgo::Vector> backtrackPeekStart() const noexcept;
     void drawAutoPeek(ImDrawList* drawList) noexcept;
     void updateClanTag(bool unhooking = false) noexcept;
-    void updateGameHud(bool unhooking = false) noexcept;
     void spectatorList() noexcept;
     void cheatRevealerList() noexcept;
     void cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept;
@@ -105,7 +104,7 @@ public:
     void drawGrenadeWarnings(ImDrawList* drawList) noexcept;
     void fixTabletSignal() noexcept;
     void killMessage(const csgo::GameEvent& event) noexcept;
-    void fixMovement(csgo::UserCmd* cmd, float yaw, bool force = false) noexcept;
+    bool fixMovement(csgo::UserCmd* cmd, float yaw, bool force = false) noexcept; // returns true if the movement refers to the angles of the command now
     void recoilControl(csgo::UserCmd* cmd, Config& config) noexcept;
     void autoStop(csgo::UserCmd* cmd, float viewYaw, bool aiming = false) noexcept;
     void slowDown(csgo::UserCmd* cmd, float viewYaw) noexcept;
@@ -189,7 +188,7 @@ private:
     EngineInterfaces engineInterfaces;
     OtherInterfaces interfaces;
     const Memory& memory;
-    void runHudScript(const std::string& script) noexcept;
+    bool runHudScript(const std::string& script) noexcept;
     void updateScoreboard(const std::string& cheats) noexcept;
 
     ReturnAddress demoOrHLTV;

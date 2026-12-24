@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Threading;
@@ -175,6 +176,58 @@ static class Program
         }
     }
 
+    static string Sha256(string file)
+    {
+        using (var sha = SHA256.Create())
+        using (var stream = File.OpenRead(file))
+            return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+    }
+
+    // Compares the download with what GitHub says about the file. Returns what is wrong, or null.
+    // This finds a broken or changed download. It can't help if somebody else can publish releases in the repo.
+    static string WhatIsWrong(string file, long size, string sha256)
+    {
+        var length = new FileInfo(file).Length;
+        if (size > 0 && length != size) return "it has " + length + " bytes, not " + size;
+        if (sha256 != "" && Sha256(file) != sha256) return "its checksum is not the one GitHub has";
+        using (var reader = new BinaryReader(File.OpenRead(file)))
+        {
+            if (length < 0x40 || reader.ReadUInt16() != 0x5A4D) return "it is not a DLL";
+            reader.BaseStream.Position = 0x3C;
+            var header = reader.ReadUInt32();
+            if (header + 6 > length) return "it is not a DLL";
+            reader.BaseStream.Position = header;
+            if (reader.ReadUInt32() != 0x4550 || reader.ReadUInt16() != 0x14C) return "it is not a 32-bit DLL";
+        }
+        return null;
+    }
+
+    static void Download(string url, string token, string file)
+    {
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.UserAgent = "NoriLoader";
+        req.Accept = "application/octet-stream";
+        req.AllowAutoRedirect = false; // the token is only for GitHub, not for the server the file is on
+        if (!string.IsNullOrEmpty(token)) req.Headers["Authorization"] = "Bearer " + token;
+        using (var resp = (HttpWebResponse)req.GetResponse())
+        {
+            if ((int)resp.StatusCode < 300)
+            {
+                using (var from = resp.GetResponseStream())
+                using (var to = File.Create(file))
+                    from.CopyTo(to);
+                return;
+            }
+            var target = resp.Headers["Location"];
+            if (string.IsNullOrEmpty(target)) throw new Exception("GitHub did not say where the file is.");
+            using (var wc = new WebClient())
+            {
+                wc.Headers.Add("User-Agent", "NoriLoader");
+                wc.DownloadFile(target, file);
+            }
+        }
+    }
+
     static void Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "--check")
@@ -198,7 +251,8 @@ static class Program
             Console.WriteLine("Checking updates (" + Repo + ")...");
             var json = ApiGet("https://api.github.com/repos/" + Repo + "/releases/latest", ref token);
             latestTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
-            var url = Regex.Match(json, @"""url""\s*:\s*""(https://api\.github\.com/repos/[^""]*/releases/assets/\d+)""[^{}]*?""name""\s*:\s*""[^""]*Nori[^""]*\.dll""").Groups[1].Value;
+            var asset = Regex.Match(json, @"""url""\s*:\s*""(https://api\.github\.com/repos/[^""]*/releases/assets/\d+)""[^{}]*?""name""\s*:\s*""[^""]*Nori[^""]*\.dll""");
+            var url = asset.Groups[1].Value;
 
             var localTag = File.Exists(tagPath) ? File.ReadAllText(tagPath).Trim() : "";
             if (string.IsNullOrEmpty(url))
@@ -212,30 +266,24 @@ static class Program
             else
             {
                 Console.WriteLine("Downloading " + latestTag + "...");
+                // the rest of this file's entry, up to its download link
+                var entry = json.Substring(asset.Index + asset.Length);
+                var end = entry.IndexOf("\"browser_download_url\"");
+                if (end >= 0) entry = entry.Substring(0, end);
+                long size;
+                long.TryParse(Regex.Match(entry, "\"size\"\\s*:\\s*(\\d+)").Groups[1].Value, out size);
+                var sha256 = Regex.Match(entry, "\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]{64})\"").Groups[1].Value.ToLowerInvariant();
+
                 var tmp = dllPath + ".tmp";
-                var dlUrl = url;
-                if (!string.IsNullOrEmpty(url))
+                Download(url, token, tmp);
+                var wrong = WhatIsWrong(tmp, size, sha256);
+                if (wrong != null)
                 {
-                    var req = (HttpWebRequest)WebRequest.Create(url);
-                    req.UserAgent = "NoriLoader";
-                    req.Accept = "application/octet-stream";
-                    req.AllowAutoRedirect = false;
-                    if (!string.IsNullOrEmpty(token)) req.Headers["Authorization"] = "Bearer " + token;
-                    try { using (var resp = (HttpWebResponse)req.GetResponse()) dlUrl = resp.Headers["Location"]; }
-                    catch (WebException we)
-                    {
-                        var r = we.Response as HttpWebResponse;
-                        if (r != null && (int)r.StatusCode >= 300 && (int)r.StatusCode < 400) dlUrl = r.Headers["Location"];
-                        else throw;
-                    }
+                    File.Delete(tmp);
+                    throw new Exception("the downloaded file was thrown away, " + wrong + ".");
                 }
-                using (var wc = new WebClient())
-                {
-                    wc.Headers.Add("User-Agent", "NoriLoader");
-                    wc.DownloadFile(dlUrl, tmp);
-                }
-                if (File.Exists(dllPath)) File.Delete(dllPath);
-                File.Move(tmp, dllPath);
+                if (File.Exists(dllPath)) File.Replace(tmp, dllPath, null);
+                else File.Move(tmp, dllPath);
                 File.WriteAllText(tagPath, latestTag);
                 Console.WriteLine("Updated to " + latestTag + ".");
             }
@@ -243,9 +291,11 @@ static class Program
         catch (Exception e)
         {
             Console.WriteLine("Update check failed: " + e.Message);
+            if (e is UnauthorizedAccessException || (e is IOException && !(e is WebException)))
+                Console.WriteLine("The loader must be able to write to its folder, and Nori.dll must not be in use by a running game.");
             if (!File.Exists(dllPath))
             {
-                Console.WriteLine("No local Nori.dll and the update failed. Check the internet connection, or download the newest Nori_v*.dll from");
+                Console.WriteLine("No local Nori.dll and the update failed. Try again, or download the newest Nori_v*.dll from");
                 Console.WriteLine("https://github.com/" + Repo + "/releases and save it as Nori.dll beside this exe.");
                 Console.WriteLine("Press Enter to exit...");
                 Console.ReadLine();

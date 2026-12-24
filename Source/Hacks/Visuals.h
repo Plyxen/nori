@@ -38,7 +38,7 @@ public:
     bool thirdpersonActive() noexcept;
     bool thirdpersonAA() const noexcept;
 
-    void inverseRagdollGravity() noexcept;
+    void inverseRagdollGravity(bool unhooking) noexcept;
     void colorWorld(bool unhooking) noexcept;
     void updateFog(bool unhooking) noexcept;
     void modifySmoke(csgo::FrameStage stage) noexcept;
@@ -46,16 +46,16 @@ public:
     void removeVisualRecoil(csgo::FrameStage stage) noexcept;
     void removeCrosshair(csgo::FrameStage stage) noexcept;
     void removeBlur(csgo::FrameStage stage) noexcept;
-    void updateBrightness() noexcept;
+    void updateBrightness(bool unhooking) noexcept;
     void removeGrass(csgo::FrameStage stage) noexcept;
-    void remove3dSky() noexcept;
+    void remove3dSky(bool unhooking) noexcept;
     void removeShadows() noexcept;
     void applyZoom(csgo::FrameStage stage) noexcept;
     void applyScreenEffects() noexcept;
     void hitEffect(const csgo::GameEvent* event = nullptr) noexcept;
     void hitMarker(const csgo::GameEvent* event, ImDrawList* drawList = nullptr) noexcept;
     void disablePostProcessing(csgo::FrameStage stage) noexcept;
-    void reduceFlashEffect() noexcept;
+    void reduceFlashEffect(bool unhooking) noexcept;
     bool removeHands(const char* modelName) noexcept;
     bool removeSleeves(const char* modelName) noexcept;
     bool removeWeapons(const char* modelName) noexcept;

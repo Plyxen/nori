@@ -500,6 +500,8 @@ void PlayerData::update(const EngineInterfaces& engineInterfaces, const OtherInt
         return;
 
     const auto headBox = set->getHitbox(0);
+    if (!headBox || headBox->bone < 0 || headBox->bone >= MAXSTUDIOBONES)
+        return;
 
     headMins = transform(headBox->bbMin, boneMatrices[headBox->bone]);
     headMaxs = transform(headBox->bbMax, boneMatrices[headBox->bone]);

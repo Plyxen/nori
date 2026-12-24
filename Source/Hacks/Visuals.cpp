@@ -8,6 +8,7 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include <imgui/imgui_internal.h>
 
+#include "SettingOverride.h"
 #include "../ConfigStructs.h"
 #include <fnv.h>
 #include "../GameData.h"
@@ -182,10 +183,11 @@ float Visuals::farZ() noexcept
     return static_cast<float>(visualsConfig.farZ);
 }
 
-void Visuals::inverseRagdollGravity() noexcept
+void Visuals::inverseRagdollGravity(bool unhooking) noexcept
 {
-    static auto ragdollGravity = interfaces.getCvar().findVar(csgo::cl_ragdoll_gravity);
-    csgo::ConVar::from(retSpoofGadgets->client, ragdollGravity).setValue(inverseRagdollGravity_ ? -600 : 600);
+    static const auto ragdollGravity = interfaces.getCvar().findVar(csgo::cl_ragdoll_gravity);
+    static SettingOverride<int> setting;
+    setting.update(csgo::ConVar::from(retSpoofGadgets->client, ragdollGravity), inverseRagdollGravity_ && !unhooking, -600);
 }
 
 // Models with clouds that some maps, like Dust II, Mirage and Nuke, put in front of the skybox
@@ -209,14 +211,23 @@ void Visuals::colorWorld(bool unhooking) noexcept
         return { color.color[0], color.color[1], color.color[2] };
     };
 
+    // a rainbow is another color every frame, and going through all materials takes a while
+    const auto isRainbow = [](const ColorToggle3& setting) { return setting.enabled && setting.asColor3().rainbow; };
+    const float time = memory.globalVars->realtime;
+    if (static float nextRainbow = 0.0f; !unhooking && (isRainbow(visualsConfig.world) || isRainbow(visualsConfig.sky))) {
+        if (time < nextRainbow && nextRainbow - time < 1.0f)
+            return;
+        nextRainbow = time + 0.1f;
+    }
+
     const std::tuple wanted{ colorOf(visualsConfig.world), colorOf(visualsConfig.sky), skyboxChanger.enabled && !unhooking };
     static std::tuple applied{ white, white, false };
-    static int framesUntilRepeat = 0;
+    static float nextRepeat = 0.0f;
 
     // Colors stay on the materials. Again from time to time, because the game loads new ones.
-    if (wanted == applied && (wanted == std::tuple{ white, white, false } || --framesUntilRepeat > 0))
+    if (wanted == applied && (wanted == std::tuple{ white, white, false } || (time < nextRepeat && nextRepeat - time < 2.0f)))
         return;
-    framesUntilRepeat = 32;
+    nextRepeat = time + 1.0f;
 
     const auto& [world, sky, hideDomes] = wanted;
     const bool changeWorld = world != white || std::get<0>(applied) != white;
@@ -292,6 +303,12 @@ void Visuals::updateFog(bool unhooking) noexcept
 void Visuals::modifySmoke(csgo::FrameStage stage) noexcept
 {
     if (stage != csgo::FrameStage::RENDER_START && stage != csgo::FrameStage::RENDER_END)
+        return;
+
+    static bool changed = false;
+    if (stage == csgo::FrameStage::RENDER_START && (noSmoke || wireframeSmoke))
+        changed = true;
+    else if (!std::exchange(changed, false))
         return;
 
     static constexpr std::array smokeMaterials{
@@ -380,10 +397,11 @@ void Visuals::removeBlur(csgo::FrameStage stage) noexcept
     blur.setMaterialVarFlag(MaterialVarFlag::NO_DRAW, stage == csgo::FrameStage::RENDER_START && noBlur);
 }
 
-void Visuals::updateBrightness() noexcept
+void Visuals::updateBrightness(bool unhooking) noexcept
 {
-    static auto brightness = interfaces.getCvar().findVar(csgo::mat_force_tonemap_scale);
-    csgo::ConVar::from(retSpoofGadgets->client, brightness).setValue(visualsConfig.brightness);
+    static const auto brightness = interfaces.getCvar().findVar(csgo::mat_force_tonemap_scale);
+    static SettingOverride<float> setting;
+    setting.update(csgo::ConVar::from(retSpoofGadgets->client, brightness), visualsConfig.brightness != 0.0f && !unhooking, visualsConfig.brightness);
 }
 
 void Visuals::removeGrass(csgo::FrameStage stage) noexcept
@@ -407,16 +425,30 @@ void Visuals::removeGrass(csgo::FrameStage stage) noexcept
         csgo::Material::from(retSpoofGadgets->client, interfaces.getMaterialSystem().findMaterial(grassMaterialName)).setMaterialVarFlag(MaterialVarFlag::NO_DRAW, stage == csgo::FrameStage::RENDER_START && noGrass);
 }
 
-void Visuals::remove3dSky() noexcept
+void Visuals::remove3dSky(bool unhooking) noexcept
 {
-    static auto sky = interfaces.getCvar().findVar(csgo::r_3dsky);
-    csgo::ConVar::from(retSpoofGadgets->client, sky).setValue(!no3dSky);
+    static const auto sky = interfaces.getCvar().findVar(csgo::r_3dsky);
+    static SettingOverride<int> setting;
+    setting.update(csgo::ConVar::from(retSpoofGadgets->client, sky), no3dSky && !unhooking, 0);
 }
 
 void Visuals::removeShadows() noexcept
 {
-    static auto shadows = interfaces.getCvar().findVar(csgo::cl_csm_enabled);
-    csgo::ConVar::from(retSpoofGadgets->client, shadows).setValue(!noShadows);
+    // Turning the shadows on again makes the game reload the whole map, that takes several seconds.
+    // So this only happens when the option gets turned off, and not when unhooking.
+    static const auto shadows = interfaces.getCvar().findVar(csgo::cl_csm_enabled);
+    if (!shadows)
+        return;
+    const auto setting = csgo::ConVar::from(retSpoofGadgets->client, shadows);
+    static bool removed = false;
+    if (noShadows) {
+        if (setting.getInt() != 0)
+            setting.setValue(0);
+        removed = true; // also if an earlier copy has set it, players can't do it themselves
+    } else if (removed) {
+        setting.setValue(1);
+        removed = false;
+    }
 }
 
 void Visuals::applyZoom(csgo::FrameStage stage) noexcept
@@ -511,7 +543,7 @@ void Visuals::hitEffect(const csgo::GameEvent* event) noexcept
 
                 if (visualsConfig.hitEffect <= 2)
                     return effects[0];
-                return effects[visualsConfig.hitEffect - 2];
+                return effects[(std::min)(static_cast<std::size_t>(visualsConfig.hitEffect) - 2, std::size(effects) - 1)];
             };
 
            
@@ -566,18 +598,21 @@ void Visuals::disablePostProcessing(csgo::FrameStage stage) noexcept
     postProcessingDisabler.run(stage);
 }
 
-void Visuals::reduceFlashEffect() noexcept
+void Visuals::reduceFlashEffect(bool unhooking) noexcept
 {
-    if (localPlayer && visualsConfig.flashReduction != 0) {
+    static bool reduced = false;
+    const float reduction = unhooking ? 0.0f : static_cast<float>(visualsConfig.flashReduction);
+    if (localPlayer && (reduction != 0.0f || reduced)) {
+        reduced = reduction != 0.0f; // once more when it is turned off, to put back the full flash
 #if IS_WIN32()
         if (maxFlashAlphaProxy) {
             csgo::recvProxyData data;
             data.recvProp = nullptr;
-            data.value._float = 255.0f - visualsConfig.flashReduction * 2.55f;
+            data.value._float = 255.0f - reduction * 2.55f;
             maxFlashAlphaProxy(&data, localPlayer.get().getPOD(), nullptr);
         }
 #else
-        localPlayer.get().flashMaxAlpha() = 255.0f - visualsConfig.flashReduction * 2.55f;
+        localPlayer.get().flashMaxAlpha() = 255.0f - reduction * 2.55f;
 #endif
     }
 }
@@ -614,9 +649,9 @@ void Visuals::drawMolotovHull(ImDrawList* drawList) noexcept
     if (!visualsConfig.molotovHull.enabled)
         return;
 
-    const auto color = Helpers::calculateColor(memory.globalVars->realtime, visualsConfig.molotovHull.asColor4());
-
     GameData::Lock lock;
+
+    const auto color = Helpers::calculateColor(memory.globalVars->realtime, visualsConfig.molotovHull.asColor4());
 
     static const auto flameCircumference = [] {
         std::array<csgo::Vector, 72> points;

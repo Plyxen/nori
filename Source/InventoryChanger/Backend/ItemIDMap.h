@@ -17,6 +17,8 @@ class ItemIDMap {
 public:
     [[nodiscard]] std::optional<ItemIterator> get(ItemId itemID) const
     {
+        if (itemID == ItemId{}) // every item has this one while there is no item server
+            return std::nullopt;
         const auto it = itemIDsIterators.find(itemID);
         return it != itemIDsIterators.end() ? std::make_optional(it->second) : std::nullopt;
     }
@@ -50,7 +52,8 @@ public:
         if (const auto it = iteratorsItemIDs.find(iterator); it != iteratorsItemIDs.end()) {
             const auto itemID = it->second;
             iteratorsItemIDs.erase(it);
-            itemIDsIterators.erase(itemID);
+            if (const auto entry = itemIDsIterators.find(itemID); entry != itemIDsIterators.end() && entry->second == iterator)
+                itemIDsIterators.erase(entry);
             return itemID;
         }
         return {};

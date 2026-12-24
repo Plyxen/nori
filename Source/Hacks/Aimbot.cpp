@@ -6,6 +6,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "Aimbot.h"
@@ -31,6 +33,11 @@
 
 #include <Interfaces/ClientInterfaces.h>
 #include <Interfaces/OtherInterfaces.h>
+
+bool Aimbot::freezePeriod(const Memory& memory) noexcept
+{
+    return *memory.gameRules && csgo::Entity::from(retSpoofGadgets->client, *memory.gameRules).freezePeriod();
+}
 
 csgo::Vector Aimbot::calculateRelativeAngle(const csgo::Vector& source, const csgo::Vector& destination, const csgo::Vector& viewAngles) noexcept
 {
@@ -109,6 +116,7 @@ struct WorldFilter : csgo::TraceFilter {
     {
         for (int i = 1; i <= maxClients && i < static_cast<int>(players.size()); ++i)
             players[i] = clientInterfaces.getEntityList().getEntity(i);
+        world = clientInterfaces.getEntityList().getEntity(0);
     }
 
     bool shouldHitEntity(csgo::EntityPOD* entity, int) override
@@ -117,7 +125,20 @@ struct WorldFilter : csgo::TraceFilter {
     }
 
     std::array<csgo::EntityPOD*, 65> players{ };
+    csgo::EntityPOD* world = nullptr;
 };
+
+// Much cheaper than a trace that also looks for players and props. False doesn't mean that the line is free.
+static bool mapInTheWay(const csgo::EngineTrace& engineTrace, const csgo::Vector& from, const csgo::Vector& to) noexcept
+{
+    struct MapFilter : csgo::TraceFilter {
+        using TraceFilter::TraceFilter;
+        int getTraceType() const override { return 1; } // TRACE_WORLD_ONLY
+    };
+    csgo::Trace trace;
+    engineTrace.traceRay({ from, to }, 0x400B, MapFilter{ nullptr }, trace);
+    return trace.fraction < 1.0f;
+}
 
 static float scaleDamage(float damage, int hitgroup, const csgo::Entity& entity, const csgo::Entity& weapon, const csgo::WeaponInfo& weaponData) noexcept
 {
@@ -131,10 +152,36 @@ struct ScanResult {
     float damage = 0.0f;
     int hitgroup = 0;
     bool throughWall = false;
+    bool unfinished = false; // there was a wall, and no time left for it
+    bool stoppedByWorld = false; // the first thing in the way doesn't move
+};
+
+// Finding the other side of a wall takes about 0.1 ms, a free line a hundredth of that. With a few enemies behind walls
+// hundreds of them per tick would bring the game to a standstill, so the walls of a tick are counted.
+struct WallBudget {
+    int left;
+    bool ranOut = false;
+
+    [[nodiscard]] bool take() noexcept
+    {
+        if (left <= 0) {
+            ranOut = true;
+            return false;
+        }
+        --left;
+        return true;
+    }
+};
+
+struct WallScan {
+    float neededDamage = 1.0f; // less is of no use, so stop as soon as it can't be reached any more
+    int expectedHitgroup = HitGroup::Head; // the one at the point, or the one that takes the most damage if that isn't sure
+    bool allowed = true;
+    WallBudget* budget = nullptr;
 };
 
 // Damage of a bullet to the point. pastHitgroup is the hitgroup at the point if the player was there in the past, or -1.
-static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::Entity& entity, const csgo::Entity& weapon, const csgo::WeaponInfo& weaponData, const csgo::Vector& eyePosition, const csgo::Vector& point, int pastHitgroup, const WorldFilter& worldFilter, bool allowFriendlyFire) noexcept
+static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::Entity& entity, const csgo::Entity& weapon, const csgo::WeaponInfo& weaponData, const csgo::Vector& eyePosition, const csgo::Vector& point, int pastHitgroup, const WorldFilter& worldFilter, bool allowFriendlyFire, const WallScan& walls) noexcept
 {
     constexpr unsigned int shotMask = 0x4600400B;
     constexpr unsigned int hitboxContents = 0x40000000;
@@ -187,8 +234,19 @@ static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const Oth
         if (!surfaceData || surfaceData->penetrationmodifier < 0.1f || weaponData.penetration <= 0.0f)
             return result;
 
-        damage = handleBulletPenetration(interfaces, memory, surfaceData, trace, direction, start, weaponData.penetration, damage);
+        if (!result.throughWall)
+            result.stoppedByWorld = trace.entity == worldFilter.world;
         result.throughWall = true;
+        // the least a wall takes away, see handleBulletPenetration
+        const float mostLeft = damage * (surfaceData->material == 71 || surfaceData->material == 89 ? 0.95f : 0.84f);
+        if (!walls.allowed || scaleDamage(mostLeft, walls.expectedHitgroup, entity, weapon, weaponData) < walls.neededDamage)
+            return result;
+        if (walls.budget && !walls.budget->take()) {
+            result.unfinished = true;
+            return result;
+        }
+
+        damage = handleBulletPenetration(interfaces, memory, surfaceData, trace, direction, start, weaponData.penetration, damage);
     }
     return result;
 }
@@ -285,6 +343,18 @@ static std::vector<Hitbox> wantedHitboxes(int boneSetting) noexcept
 
 using AimPoints = std::array<AimPoint, 4>;
 
+// A player who didn't move had the same pose before
+static bool samePose(const Pose& first, const Pose& second) noexcept
+{
+    if (first.count != second.count)
+        return false;
+    for (int i = 0; i < first.count; ++i) {
+        if ((first.capsules[i].start - second.capsules[i].start).length() > 0.5f || (first.capsules[i].end - second.capsules[i].end).length() > 0.5f)
+            return false;
+    }
+    return true;
+}
+
 static int makePoints(const HitboxCapsule& capsule, const Pose& pose, const csgo::Vector& eyePosition, int multipoint, AimPoints& points) noexcept
 {
     const auto center = capsule.center();
@@ -308,6 +378,34 @@ static int makePoints(const HitboxCapsule& capsule, const Pose& pose, const csgo
         points[count++] = { (capsule.start.z > capsule.end.z ? capsule.start : capsule.end) + csgo::Vector{ 0.0f, 0.0f, offset }, capsule.hitbox };
     return count;
 }
+
+// Where bullets didn't get through a wall. As long as nobody moves much it stays that way.
+struct BlockedPoint {
+    csgo::Vector eyes{ }, point{ };
+    float time = 0.0f; // 0: never. All zeros, so that the table takes no space in the DLL.
+    float neededDamage = 0.0f;
+    bool byWorld = false;
+
+    // nothing has moved since the line was last looked at, so it can be left out for a few ticks
+    [[nodiscard]] bool sameLine(const csgo::Vector& eyesNow, const csgo::Vector& pointNow, float needed, float now) const noexcept
+    {
+        const float age = now - time;
+        return byWorld && time > 0.0f && age >= 0.0f && age < 0.06f && needed >= neededDamage && (eyesNow - eyes).length() < 0.25f && (pointNow - point).length() < 0.25f;
+    }
+
+    [[nodiscard]] bool stillBlocked(const csgo::Vector& eyesNow, const csgo::Vector& pointNow, float needed, float now, bool important) const noexcept
+    {
+        const float age = now - time;
+        if (time <= 0.0f || age < 0.0f || needed < neededDamage)
+            return false;
+        const float moved = (std::max)((eyesNow - eyes).length(), (pointNow - point).length());
+        return moved < 0.5f ? age < 0.5f : !important && moved < 8.0f && age < 0.06f;
+    }
+};
+
+using BlockedPoints = std::array<std::array<std::array<BlockedPoint, std::tuple_size_v<AimPoints>>, static_cast<std::size_t>(Hitbox::Max)>, 3>; // pose, hitbox, point
+static std::array<BlockedPoints, 65> blockedPoints;
+static std::array<std::array<float, 3>, 65> lastHittable; // time, by player and pose
 
 static bool keyPressed = false;
 
@@ -401,6 +499,30 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     // the three ways the body can be turned, see resolver::Sides
     std::array<Pose, 3> sidePoses;
     const resolver::Player* resolved = nullptr; // set if the poses are known
+    const auto makeSidePoses = [&](const csgo::Entity& entity, int index, csgo::StudioHitboxSet& hitboxSet) noexcept {
+        resolved = misc.resolvedPlayer(index);
+        if (!resolved)
+            return;
+        csgo::matrix3x4 bones[MAXSTUDIOBONES];
+        const float limit = entity.getMaxDesyncAngle();
+        for (const int side : { -1, 0, 1 }) {
+            if (entity.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, resolved->bodyYaw(side, entity.eyeAngles().y, limit))) {
+                sidePoses[resolver::Player::index(side)] = makePose(bones, hitboxSet, -1.0f);
+            } else {
+                resolved = nullptr;
+                return;
+            }
+        }
+    };
+
+    WallBudget wallBudget{ .left = 12 }; // to find out whether somebody can be hit at all
+    WallBudget fullScanBudget{ .left = 80 }; // for those who can be hit
+    static int scanNumber = 0;
+    ++scanNumber;
+    if (static WeaponId lastWeapon{ }; std::exchange(lastWeapon, activeWeapon.itemDefinitionIndex()) != activeWeapon.itemDefinitionIndex()) {
+        for (auto& player : blockedPoints)
+            player = { };
+    }
 
     // Of the bullets that would hit the body for enough damage, how many also get there? The rest are stopped or
     // weakened by a wall, which matters at every corner.
@@ -418,12 +540,16 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             if (hitgroup <= 0 || scaleDamage(damageThere, hitgroup, entity, activeWeapon, *weaponData) < neededDamage)
                 continue;
             ++onBody;
-            arrived += scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyePosition, eyePosition + way * distance, hitgroup, worldFilter, cfg.friendlyFire).damage >= neededDamage ? 1 : 0;
+            arrived += scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyePosition, eyePosition + way * distance, hitgroup, worldFilter, cfg.friendlyFire, { neededDamage, hitgroup }).damage >= neededDamage ? 1 : 0;
         }
         return onBody ? static_cast<float>(arrived) / static_cast<float>(onBody) : 1.0f;
     };
 
-    const auto scanPose = [&](const csgo::Entity& entity, int index, const Pose& pose) noexcept {
+    bool nowScannedFully = false; // the current position of this player, with all points and walls
+    bool nowWanted = false; // an old position can be hit, so make sure first that the current one can't
+
+    // poseNumber: 0 for now, 1 and 2 for the old positions
+    const auto scanPose = [&](const csgo::Entity& entity, int index, const Pose& pose, int poseNumber) noexcept {
         bullet_math::HitgroupChances hitgroupDamage{ }; // compared to each other, 0 is a miss
         for (int i = 1; i < static_cast<int>(hitgroupDamage.size()); ++i)
             hitgroupDamage[i] = scaleDamage(100.0f, i, entity, activeWeapon, *weaponData);
@@ -435,34 +561,62 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         const float killWorth = 100.0f + 80.0f * std::clamp(weaponData->cycletime, 0.0f, 1.5f);
         bool found = false;
 
-        for (const auto hitbox : hitboxes) {
+        // Most enemies are behind walls. Free lines are looked at on every tick. Until something of a player can be hit,
+        // walls are only tried on every tick for the head and the chest, and the other points take turns. After that
+        // every point counts, otherwise it would shoot a leg although the head comes free through the edge of a wall.
+        auto& hittableTime = lastHittable[index][poseNumber];
+        bool everyPoint = hittableTime > 0.0f && now >= hittableTime && now - hittableTime < 0.1f;
+        constexpr int turns = 4;
+        int pointNumber = scanNumber;
+
+        for (std::size_t hitboxNumber = 0; hitboxNumber < hitboxes.size(); ++hitboxNumber) {
+            const auto hitbox = hitboxes[hitboxNumber];
             const auto capsule = pose.find(hitbox);
             if (!capsule)
                 continue;
+            const bool important = hitbox == Hitbox::Head || hitbox == Hitbox::UpperChest || hitboxes.size() == 1;
+            bool startAgain = false;
 
             AimPoints points;
             const int pointCount = makePoints(*capsule, pose, eyePosition, cfg.multipoint, points);
             for (int i = 0; i < pointCount; ++i) {
+                const bool turn = everyPoint || important || ++pointNumber % turns == 0;
                 const auto& point = points[i];
                 const auto angle = calculateRelativeAngle(eyePosition, point.position, cmd->viewangles + viewPunch);
                 const float fov = std::hypot(angle.x, angle.y);
                 if (fov > cfg.fov || (!bestDamage && best.entity && fov >= best.fov))
                     continue;
 
+                auto& blocked = blockedPoints[index][poseNumber][static_cast<std::size_t>(hitbox)][i];
+                const float usefulDamage = (std::max)(neededDamage, 1.0f);
+                if (!everyPoint && blocked.sameLine(eyePosition, point.position, usefulDamage, now))
+                    continue;
+                const bool tryWalls = !cfg.visibleOnly && (everyPoint || (turn && !blocked.stillBlocked(eyePosition, point.position, usefulDamage, now, important)));
+                if (!tryWalls && mapInTheWay(engineInterfaces.engineTrace(), eyePosition, point.position))
+                    continue;
+
                 if (!cfg.ignoreSmoke && memory.lineGoesThroughSmoke(eyePosition, point.position, 1))
                     continue;
 
-                const auto scanFrom = [&](const csgo::Vector& eyes) noexcept {
-                    return scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyes, point.position, pose.simulationTime >= 0.0f ? capsule->hitgroup : -1, worldFilter, cfg.friendlyFire);
+                // another part of the body may be in front of the point
+                int expectedHitgroup = capsule->hitgroup;
+                if (pose.simulationTime < 0.0f) {
+                    if (const int inFront = bullet_math::hitgroupOnRay(eyePosition, bullet_math::unit(point.position - eyePosition), pose.parts()); inFront > 0 && inFront < static_cast<int>(hitgroupDamage.size()) && hitgroupDamage[inFront] > hitgroupDamage[expectedHitgroup])
+                        expectedHitgroup = inFront;
+                }
+                const auto scanFrom = [&](const csgo::Vector& eyes, const WallScan& walls) noexcept {
+                    return scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyes, point.position, pose.simulationTime >= 0.0f ? capsule->hitgroup : -1, worldFilter, cfg.friendlyFire, walls);
                 };
-                auto scan = scanFrom(eyePosition);
+                auto scan = scanFrom(eyePosition, { usefulDamage, expectedHitgroup, tryWalls, everyPoint ? &fullScanBudget : &wallBudget });
+                if (tryWalls && scan.throughWall && !scan.unfinished && scan.damage < usefulDamage)
+                    blocked = { eyePosition, point.position, now, usefulDamage, scan.stoppedByWorld };
                 if (scan.throughWall && scan.damage >= health) {
                     // At the edge of a wall a small step decides how much of it the bullet goes through, so only count
                     // on the kill if it is one from both sides as well
                     const auto way = bullet_math::unit(point.position - eyePosition);
                     const csgo::Vector sideways{ -way.y, way.x, 0.0f };
                     for (const float step : { -2.5f, -1.0f, 1.0f, 2.5f }) {
-                        if (scanFrom(eyePosition + sideways * step).damage < health) {
+                        if (scanFrom(eyePosition + sideways * step, { health, expectedHitgroup }).damage < health) {
                             scan.damage = (std::max)(health - 1.0f, 1.0f); // still a good hit
                             break;
                         }
@@ -470,6 +624,16 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 }
                 if (scan.damage < 1.0f || scan.damage < neededDamage || (scan.throughWall && cfg.visibleOnly))
                     continue;
+
+                hittableTime = now;
+                if (poseNumber > 0 && !nowScannedFully) {
+                    nowWanted = true;
+                    return false;
+                }
+                if (!everyPoint) {
+                    startAgain = true;
+                    break;
+                }
 
                 // what a bullet is worth: the health it takes, more if it kills, by how likely it is to hit there
                 const float damageScale = scan.damage / (std::max)(hitgroupDamage[scan.hitgroup], 1.0f);
@@ -517,7 +681,13 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 if (!bestDamage && cfg.bone) // the other points are only for when the middle is covered
                     break;
             }
+            if (startAgain) {
+                everyPoint = true;
+                hitboxNumber = static_cast<std::size_t>(-1);
+            }
         }
+        if (poseNumber == 0)
+            nowScannedFully = everyPoint;
         return found;
     };
 
@@ -548,7 +718,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             const auto capsule = std::find(hitboxes.begin(), hitboxes.end(), hitbox) != hitboxes.end() ? pose.find(hitbox) : nullptr;
             if (!capsule)
                 continue;
-            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyeAhead, capsule->center() + moved, capsule->hitgroup, worldFilter, cfg.friendlyFire);
+            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyeAhead, capsule->center() + moved, capsule->hitgroup, worldFilter, cfg.friendlyFire, { neededDamage, capsule->hitgroup, !cfg.visibleOnly, &wallBudget });
             if (scan.damage >= 1.0f && scan.damage >= neededDamage && !(scan.throughWall && cfg.visibleOnly))
                 return true;
         }
@@ -559,6 +729,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     // step out can be enough to see that place, while they don't see us.
     const auto peekFrom = canFire && cfg.autoShot && localPlayer.get().isOnGround() ? misc.backtrackPeekStart() : std::nullopt;
     float shortestStep = std::numeric_limits<float>::max();
+    WallBudget spotWallBudget{ .left = 40 };
     constexpr float almostTooOld = 0.025f; // the bullet needs a moment to the server, which then may not accept the oldest positions any more
     const auto findBacktrackSpot = [&](const csgo::Entity& entity, int index, const Pose& poseNow, const csgo::StudioHitboxSet& hitboxSet, const std::deque<Backtrack::Record>& records) noexcept {
         constexpr float stepSize = 2.0f, furthest = 24.0f; // further out the old position is gone before we can shoot
@@ -611,7 +782,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             // a thin wall is no cover either, our own weapon has to do for theirs
             for (const float later : { 0.0f, 0.1f, 0.2f }) {
                 const auto chest = *peekFrom + eyeHeight - csgo::Vector{ 0.0f, 0.0f, 16.0f };
-                if (scanDamage(engineInterfaces, interfaces, memory, localPlayer.get(), activeWeapon, *weaponData, theirEyes + entity.velocity() * later, chest, HitGroup::Chest, worldFilter, false).damage >= 10.0f)
+                if (scanDamage(engineInterfaces, interfaces, memory, localPlayer.get(), activeWeapon, *weaponData, theirEyes + entity.velocity() * later, chest, HitGroup::Chest, worldFilter, false, { 10.0f, HitGroup::Chest }).damage >= 10.0f)
                     return false;
             }
             return true;
@@ -656,7 +827,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                         if (!capsule)
                             continue;
                         const auto enoughFrom = [&](const csgo::Vector& from) noexcept {
-                            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, from, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire);
+                            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, from, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire, { neededDamage, capsule->hitgroup, !cfg.visibleOnly, &spotWallBudget });
                             return scan.damage >= 1.0f && scan.damage >= neededDamage && !(scan.throughWall && cfg.visibleOnly);
                         };
                         if (!enoughFrom(eyesThere))
@@ -704,7 +875,14 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             oldPositionSpot = unsureSpot;
     };
 
-    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); i++) {
+    // who comes first gets the walls of this tick, so the others get their turn on the next one
+    static int firstPlayer = 0;
+    const int maxPlayers = (std::min)(engineInterfaces.getEngine().getMaxClients(), static_cast<int>(blockedPoints.size()) - 1);
+    int ranOutAt = 0;
+    for (int n = 0; n < maxPlayers; ++n) {
+        const int i = (firstPlayer + n) % maxPlayers + 1;
+        if ((wallBudget.ranOut || fullScanBudget.ranOut) && !ranOutAt)
+            ranOutAt = i;
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive()
             || (!entity.isOtherEnemy(memory, localPlayer.get()) && !cfg.friendlyFire) || entity.gunGameImmunity() || entity.health() <= 0)
@@ -721,46 +899,55 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             continue;
 
         const auto pose = makePose(bones, *hitboxSet, -1.0f);
-        resolved = misc.resolvedPlayer(i);
-        if (resolved) {
-            const float limit = entity.getMaxDesyncAngle();
-            for (const int side : { -1, 0, 1 }) {
-                if (entity.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, resolved->bodyYaw(side, entity.eyeAngles().y, limit))) {
-                    sidePoses[resolver::Player::index(side)] = makePose(bones, *hitboxSet, -1.0f);
-                } else {
-                    resolved = nullptr;
-                    break;
-                }
-            }
-        }
-
-        if (scanPose(entity, i, pose))
+        const auto scanNow = [&]() noexcept {
+            // Always before the scan, even if nothing can be hit: it makes the game forget the bones it has for them.
+            // Without that the traces meet older ones, miss the player, and an old position gets shot instead.
+            makeSidePoses(entity, i, *hitboxSet);
+            const bool hittable = scanPose(entity, i, pose, 0);
+            resolved = nullptr; // the poses are the ones of now, not of the records
+            return hittable;
+        };
+        if (scanNow())
             continue;
 
         if (lookAhead && !aboutToShow)
             aboutToShow = hittableAhead(entity, pose);
 
-        resolved = nullptr; // the poses are the ones of now, not of the records
-
         // Not to be hit now, so try where the player was: the oldest moment the server still accepts, then the middle
         const auto records = backtrack.getRecords(i);
-        if (!records || records->size() <= 3)
+        if (!records || records->empty())
             continue;
         const auto engine = engineInterfaces.getEngine();
         bool found = false;
+        int poseNumber = 0;
         auto oldest = records->size() - 1;
         while (oldest > records->size() / 2 && !backtrack.valid(engine, memory, (*records)[oldest].simulationTime - almostTooOld))
             --oldest;
         for (const auto recordIndex : { oldest, records->size() / 2 }) {
             const auto& record = (*records)[recordIndex];
-            if (backtrack.valid(engine, memory, record.simulationTime) && scanPose(entity, i, makePose(record.matrix, *hitboxSet, record.simulationTime))) {
-                found = true;
-                break;
+            if (++poseNumber == 2 && recordIndex == oldest)
+                break; // the same one again
+            if (!backtrack.valid(engine, memory, record.simulationTime))
+                continue;
+            const auto oldPose = makePose(record.matrix, *hitboxSet, record.simulationTime);
+            if (samePose(pose, oldPose))
+                continue;
+            nowWanted = false;
+            found = scanPose(entity, i, oldPose, poseNumber);
+            if (nowWanted) {
+                lastHittable[i][0] = now; // leads to the full scan
+                found = scanNow() || scanPose(entity, i, oldPose, poseNumber);
             }
+            if (found)
+                break;
         }
         if (!found && peekFrom)
             findBacktrackSpot(entity, i, pose, *hitboxSet, *records);
     }
+    if (ranOutAt)
+        firstPlayer = ranOutAt - 1;
+    else if ((wallBudget.ranOut || fullScanBudget.ranOut) && maxPlayers > 0) // with the last one
+        firstPlayer = (firstPlayer + maxPlayers - 1) % maxPlayers;
 
     static csgo::Vector lastAngles{ };
     static int lastCommand{ };
@@ -782,7 +969,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         angle.y = std::clamp(angle.y, -misc.maxAngleDelta(), misc.maxAngleDelta());
     }
 
-    angle /= cfg.smooth;
+    const float smooth = (std::max)(cfg.smooth, 1.0f);
+    const float angleLeft = std::hypot(angle.x, angle.y) * (1.0f - 1.0f / smooth);
+    const bool arrived = (best.point.position - eyePosition).length() * std::tan(Helpers::deg2rad((std::min)(angleLeft, 89.0f))) < 2.0f; // units beside the target
+    angle /= smooth;
     cmd->viewangles += angle;
     if (!cfg.silent) {
         engineInterfaces.getEngine().setViewAngles(cmd->viewangles);
@@ -840,7 +1030,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         // nothing to do yet
     } else if (canFire && willScope) {
         cmd->buttons |= csgo::UserCmd::IN_ATTACK2;
-    } else if (canFire && cfg.autoShot && !clamped && inaccuracy <= cfg.maxShotInaccuracy) {
+    } else if (canFire && cfg.autoShot && !freezePeriod(memory) && !clamped && arrived && inaccuracy <= cfg.maxShotInaccuracy) {
         if (cfg.hitChance > 0) {
             // only hitgroups that take enough damage count
             const auto target = csgo::Entity::from(retSpoofGadgets->client, best.entity);
