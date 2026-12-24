@@ -602,6 +602,20 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             return true;
         };
 
+        // Waiting only makes sense in cover. If they can hit us here in a moment, be quick instead.
+        const bool covered = [&]() noexcept {
+            for (const float direction : { -1.0f, 1.0f }) {
+                if (!staysHidden(*peekFrom, direction))
+                    return false;
+            }
+            // a thin wall is no cover either, our own weapon has to do for theirs
+            for (const float later : { 0.0f, 0.1f, 0.2f }) {
+                const auto chest = *peekFrom + eyeHeight - csgo::Vector{ 0.0f, 0.0f, 16.0f };
+                if (scanDamage(engineInterfaces, interfaces, memory, localPlayer.get(), activeWeapon, *weaponData, theirEyes + entity.velocity() * later, chest, HitGroup::Chest, worldFilter, false).damage >= 10.0f)
+                    return false;
+            }
+            return true;
+        }();
         std::optional<csgo::Vector> waitingSpot, unsureSpot;
         float waitingStep = std::numeric_limits<float>::max();
         for (const float direction : { -1.0f, 1.0f }) {
@@ -628,10 +642,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                             return true;
                     }
                     // Nor while we shoot and turn around. So this waits until they are on their way back, and then hits an old position.
-                    return !bodyHiddenFrom(theirEyes + entity.velocity() * (arrival + 0.1f), eyesThere, direction);
+                    return covered && !bodyHiddenFrom(theirEyes + entity.velocity() * (arrival + 0.1f), eyesThere, direction);
                 };
                 const bool seen = !cantShoot(arrival + 0.1f) && seenOnTheWay();
-                if (seen && (!lastHidden || step >= waitingStep))
+                if (seen && (!covered || !lastHidden || step >= waitingStep))
                     continue;
 
                 enum class Line { None, Unsure, Good };
