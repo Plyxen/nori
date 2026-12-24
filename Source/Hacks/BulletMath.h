@@ -55,6 +55,13 @@ struct BodyPart : Capsule {
     const auto segment = capsule.end - capsule.start;
     const auto between = origin - capsule.start;
     const float a = segment.dotProduct(segment);
+
+    // Most rays are nowhere near, this sorts them out quickly: the capsule fits into a sphere around its middle
+    const auto toMiddle = between - segment * 0.5f;
+    const float alongRay = toMiddle.dotProduct(direction);
+    if (toMiddle.dotProduct(toMiddle) - alongRay * alongRay > 2.0f * (a * 0.25f + capsule.radius * capsule.radius) + 0.01f)
+        return -1.0f;
+
     const float b = segment.dotProduct(direction);
     const float c = segment.dotProduct(between);
     const float d = direction.dotProduct(between);
@@ -122,32 +129,98 @@ inline constexpr int spreadSampleCount = 128;
     return samples;
 }
 
-// How many percent of the bullets fired at the target hit one of the capsules
-template <typename Capsules>
-[[nodiscard]] float hitChance(const csgo::Vector& eye, const csgo::Vector& target, float inaccuracy, float spread, const Capsules& capsules) noexcept
+// Two directions at a right angle to forward
+struct Sideways {
+    explicit Sideways(const csgo::Vector& forward) noexcept
+    {
+        right = unit(cross(forward, { 0.0f, 0.0f, 1.0f }));
+        if (!right.notNull()) // straight up or down
+            right = { 0.0f, -1.0f, 0.0f };
+        up = cross(right, forward);
+    }
+
+    csgo::Vector right{ };
+    csgo::Vector up{ };
+};
+
+// How many bullets hit which hitgroup first, from 0 to 1. Index 0 are the ones that pass by.
+using HitgroupChances = std::array<float, 11>;
+
+// More samples are more exact, up to spreadSampleCount
+template <typename Parts>
+[[nodiscard]] HitgroupChances hitgroupChances(const csgo::Vector& eye, const csgo::Vector& target, float inaccuracy, float spread, const Parts& parts, int sampleCount) noexcept
 {
     const auto forward = unit(target - eye);
-    auto right = unit(cross(forward, { 0.0f, 0.0f, 1.0f }));
-    if (!right.notNull()) // straight up or down
-        right = { 0.0f, -1.0f, 0.0f };
-    const auto up = cross(right, forward);
+    const Sideways sideways{ forward };
 
-    int hits = 0;
-    for (const auto& sample : spreadSamples()) {
+    HitgroupChances chances{ };
+    for (int i = 0; i < sampleCount; ++i) {
+        const auto& sample = spreadSamples()[i];
         const float x = sample.inaccuracyX * inaccuracy + sample.spreadX * spread;
         const float y = sample.inaccuracyY * inaccuracy + sample.spreadY * spread;
-        const auto direction = unit(forward + right * x + up * y);
-        hits += std::any_of(std::begin(capsules), std::end(capsules), [&](const Capsule& capsule) { return rayHitsCapsule(eye, direction, capsule); });
+        const int hitgroup = hitgroupOnRay(eye, unit(forward + sideways.right * x + sideways.up * y), parts);
+        if (hitgroup >= 0 && hitgroup < static_cast<int>(chances.size()))
+            chances[hitgroup] += 1.0f / sampleCount;
     }
-    return hits * 100.0f / spreadSampleCount;
+    return chances;
 }
 
-// A quick guess of the same for a circle of the given radius, from 0 to 1. The distance of a bullet from the
-// middle is spread evenly between 0 and the inaccuracy.
-[[nodiscard]] inline float roughHitChance(float radius, float distance, float inaccuracy, float spread) noexcept
+struct ExposedPoint {
+    csgo::Vector position{ };
+    float margin = 0.0f; // the distance to the next place that isn't exposed, 0 if nothing is exposed
+};
+
+// The middle of what can be seen of a body part, other parts of the body may cover it
+template <typename Parts>
+[[nodiscard]] ExposedPoint mostExposedPoint(const csgo::Vector& eye, const BodyPart& wanted, const Parts& parts) noexcept
 {
-    const float cone = (inaccuracy + spread * 0.5f) * distance;
-    return cone <= radius ? 1.0f : radius / cone;
+    constexpr int size = 11;
+    const auto center = wanted.center();
+    const auto forward = unit(center - eye);
+    const Sideways sideways{ forward };
+    const auto half = (wanted.end - wanted.start) * 0.5f;
+    const float width = std::abs(half.dotProduct(sideways.right)) + wanted.radius;
+    const float height = std::abs(half.dotProduct(sideways.up)) + wanted.radius;
+
+    const auto offset = [](int cell, float extent) { return ((cell + 0.5f) / size * 2.0f - 1.0f) * extent; };
+    std::array<std::array<bool, size>, size> exposed{ };
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x)
+            exposed[y][x] = hitgroupOnRay(eye, unit(center + sideways.right * offset(x, width) + sideways.up * offset(y, height) - eye), parts) == wanted.hitgroup;
+    }
+
+    float best = 0.0f;
+    int bestX = 0, bestY = 0;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            if (!exposed[y][x])
+                continue;
+            // everything outside of the grid counts as not exposed
+            float nearest = (std::min)({ width - std::abs(offset(x, width)), height - std::abs(offset(y, height)) });
+            nearest *= nearest;
+            for (int otherY = 0; otherY < size; ++otherY) {
+                for (int otherX = 0; otherX < size; ++otherX) {
+                    if (exposed[otherY][otherX])
+                        continue;
+                    const float dx = (otherX - x) * 2.0f * width / size, dy = (otherY - y) * 2.0f * height / size;
+                    nearest = (std::min)(nearest, dx * dx + dy * dy);
+                }
+            }
+            if (nearest > best) {
+                best = nearest;
+                bestX = x;
+                bestY = y;
+            }
+        }
+    }
+    if (best <= 0.0f)
+        return { };
+
+    const auto direction = unit(center + sideways.right * offset(bestX, width) + sideways.up * offset(bestY, height) - eye);
+    const float distance = rayCapsuleDistance(eye, direction, wanted);
+    if (distance < 0.0f) // another part with the same hitgroup
+        return { };
+    return { eye + direction * (distance + 1.0f), std::sqrt(best) };
 }
 
 }

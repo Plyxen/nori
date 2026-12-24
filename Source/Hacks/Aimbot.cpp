@@ -127,6 +127,7 @@ static float scaleDamage(float damage, int hitgroup, const csgo::Entity& entity,
 
 struct ScanResult {
     float damage = 0.0f;
+    int hitgroup = 0;
     bool throughWall = false;
 };
 
@@ -162,6 +163,7 @@ static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const Oth
 
         if (pastHitgroup >= 0 && trace.fraction == 1.0f) {
             result.damage = scaleDamage(damage, pastHitgroup, entity, weapon, weaponData);
+            result.hitgroup = pastHitgroup;
             return result;
         }
 
@@ -170,6 +172,7 @@ static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const Oth
 
         if (trace.entity == entity.getPOD() && trace.hitgroup > HitGroup::Generic && trace.hitgroup <= HitGroup::RightLeg) {
             result.damage = scaleDamage(damage, trace.hitgroup, entity, weapon, weaponData);
+            result.hitgroup = trace.hitgroup;
             return result;
         }
 
@@ -199,6 +202,8 @@ namespace
         int count = 0;
         float simulationTime = -1.0f; // below 0: the player as they are on the screen
 
+        [[nodiscard]] std::span<const HitboxCapsule> parts() const noexcept { return { capsules.data(), static_cast<std::size_t>(count) }; }
+
         [[nodiscard]] const HitboxCapsule* find(Hitbox hitbox) const noexcept
         {
             const auto end = capsules.begin() + count;
@@ -210,7 +215,6 @@ namespace
     struct AimPoint {
         csgo::Vector position{ };
         int hitbox = 0;
-        float radius = 0.0f; // of the hitbox around the point
     };
 
     struct Target {
@@ -221,6 +225,7 @@ namespace
         float fov = 0.0f;
         float score = 0.0f;
         float damage = 0.0f;
+        int hitgroup = 0; // the one the damage is for
         float neededDamage = 0.0f;
         std::array<Pose, 3> sidePoses;
         bool sidePosesKnown = false;
@@ -262,23 +267,30 @@ static std::vector<Hitbox> wantedHitboxes(int boneSetting) noexcept
     }
 }
 
-static int makePoints(const HitboxCapsule& capsule, const csgo::Vector& eyePosition, int multipoint, std::array<AimPoint, 4>& points) noexcept
+using AimPoints = std::array<AimPoint, 4>;
+
+static int makePoints(const HitboxCapsule& capsule, const Pose& pose, const csgo::Vector& eyePosition, int multipoint, AimPoints& points) noexcept
 {
     const auto center = capsule.center();
-    points[0] = { center, capsule.hitbox, capsule.radius };
-    if (multipoint <= 0)
-        return 1;
+    const bool isHead = capsule.hitbox == static_cast<int>(Hitbox::Head);
+    int count = 0;
 
-    const float scale = std::clamp(multipoint, 0, 95) / 100.0f;
-    const float offset = capsule.radius * scale;
-    const float radius = capsule.radius - offset;
+    // The own shoulders or back may cover the head of somebody who looks down
+    if (isHead && bullet_math::hitgroupOnRay(eyePosition, bullet_math::unit(center - eyePosition), pose.parts()) != capsule.hitgroup) {
+        if (const auto exposed = bullet_math::mostExposedPoint(eyePosition, capsule, pose.parts()); exposed.margin > 0.0f)
+            points[count++] = { exposed.position, capsule.hitbox };
+    }
+    points[count++] = { center, capsule.hitbox };
+    if (multipoint <= 0 || (isHead && count == 2))
+        return count;
+
+    const float offset = capsule.radius * std::clamp(multipoint, 0, 95) / 100.0f;
     const auto side = bullet_math::unit(bullet_math::cross(center - eyePosition, { 0.0f, 0.0f, 1.0f })) * offset;
-    points[1] = { center + side, capsule.hitbox, radius };
-    points[2] = { center - side, capsule.hitbox, radius };
-    if (capsule.hitbox != static_cast<int>(Hitbox::Head))
-        return 3;
-    points[3] = { (capsule.start.z > capsule.end.z ? capsule.start : capsule.end) + csgo::Vector{ 0.0f, 0.0f, offset }, capsule.hitbox, radius };
-    return 4;
+    points[count++] = { center + side, capsule.hitbox };
+    points[count++] = { center - side, capsule.hitbox };
+    if (isHead)
+        points[count++] = { (capsule.start.z > capsule.end.z ? capsule.start : capsule.end) + csgo::Vector{ 0.0f, 0.0f, offset }, capsule.hitbox };
+    return count;
 }
 
 static bool keyPressed = false;
@@ -360,11 +372,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const resolver::Player* resolved = nullptr; // set if the poses are known
 
     const auto scanPose = [&](const csgo::Entity& entity, int index, const Pose& pose) noexcept {
-        std::array<float, 11> hitgroupDamage{ };
-        if (resolved) {
-            for (int i = 0; i < static_cast<int>(hitgroupDamage.size()); ++i)
-                hitgroupDamage[i] = scaleDamage(100.0f, i, entity, activeWeapon, *weaponData);
-        }
+        bullet_math::HitgroupChances hitgroupDamage{ }; // compared to each other, 0 is a miss
+        for (int i = 1; i < static_cast<int>(hitgroupDamage.size()); ++i)
+            hitgroupDamage[i] = scaleDamage(100.0f, i, entity, activeWeapon, *weaponData);
 
         const float health = static_cast<float>(entity.health());
         const float neededDamage = cfg.killshot ? health : (std::min)(static_cast<float>(cfg.minDamage), health);
@@ -375,8 +385,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             if (!capsule)
                 continue;
 
-            std::array<AimPoint, 4> points;
-            const int pointCount = makePoints(*capsule, eyePosition, cfg.multipoint, points);
+            AimPoints points;
+            const int pointCount = makePoints(*capsule, pose, eyePosition, cfg.multipoint, points);
             for (int i = 0; i < pointCount; ++i) {
                 const auto& point = points[i];
                 const auto angle = calculateRelativeAngle(eyePosition, point.position, cmd->viewangles + viewPunch);
@@ -391,29 +401,38 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 if (scan.damage < 1.0f || scan.damage < neededDamage || (scan.throughWall && cfg.visibleOnly))
                     continue;
 
-                // what the bullet is worth: the health it takes, more if it kills, by how likely it is to hit
-                const float chance = bullet_math::roughHitChance(point.radius, (point.position - eyePosition).length(), inaccuracy, spread);
-                const bool ready = cfg.hitChance <= 0 || chance * 115.0f >= static_cast<float>(cfg.hitChance); // the guess is a little low
-                const auto worth = [health](float damage) { return (std::min)(damage, health) / health * 100.0f + (damage >= health ? 100.0f : 0.0f); };
-                float value = worth(scan.damage);
+                // what a bullet is worth: the health it takes, more if it kills, by how likely it is to hit there
+                const float damageScale = scan.damage / (std::max)(hitgroupDamage[scan.hitgroup], 1.0f);
+                const auto chancesIn = [&](const Pose& bodyPose) { return bullet_math::hitgroupChances(eyePosition, point.position, inaccuracy, spread, bodyPose.parts(), 32); };
+                const auto worth = [&](const bullet_math::HitgroupChances& chances) {
+                    float result = 0.0f;
+                    for (std::size_t group = 1; group < chances.size(); ++group) {
+                        const float damage = hitgroupDamage[group] * damageScale;
+                        result += chances[group] * ((std::min)(damage, health) / health * 100.0f + (damage >= health ? 100.0f : 0.0f));
+                    }
+                    return result;
+                };
+
+                const auto chances = chancesIn(pose);
+                float enough = 0.0f; // how many bullets do the wanted damage
+                for (std::size_t group = 1; group < chances.size(); ++group)
+                    enough += hitgroupDamage[group] * damageScale >= neededDamage - 0.01f ? chances[group] : 0.0f;
+                const bool ready = cfg.hitChance <= 0 || enough * 100.0f + 3.0f >= static_cast<float>(cfg.hitChance); // checked again with more samples
+
+                float value = worth(chances);
                 if (resolved) {
                     // the point is worth less if it would only hit with the body on the side we believe in
-                    const auto direction = bullet_math::unit(point.position - eyePosition);
-                    const auto damageOf = [&](int hitgroup) { return hitgroup > 0 && hitgroup < static_cast<int>(hitgroupDamage.size()) ? hitgroupDamage[hitgroup] : 0.0f; };
                     value *= resolved->probability[resolver::Player::index(resolved->side)];
                     for (const int side : { -1, 0, 1 }) {
-                        if (side == resolved->side)
-                            continue;
-                        const auto& other = sidePoses[resolver::Player::index(side)];
-                        const int hitgroup = bullet_math::hitgroupOnRay(eyePosition, direction, std::span{ other.capsules }.first(other.count));
-                        value += resolved->probability[resolver::Player::index(side)] * worth(scan.damage * damageOf(hitgroup) / (std::max)(damageOf(capsule->hitgroup), 1.0f));
+                        if (side != resolved->side)
+                            value += resolved->probability[resolver::Player::index(side)] * worth(chancesIn(sidePoses[resolver::Player::index(side)]));
                     }
                 }
-                const float score = chance * value - fov * 0.05f;
+                const float score = value - fov * 0.05f;
                 if (bestDamage && best.entity && (ready != best.readyToShoot ? !ready : score <= best.score))
                     continue;
 
-                best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, neededDamage, sidePoses, resolved != nullptr, ready };
+                best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, scan.hitgroup, neededDamage, sidePoses, resolved != nullptr, ready };
                 found = true;
                 if (!bestDamage && cfg.bone) // the other points are only for when the middle is covered
                     break;
@@ -498,15 +517,14 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         cmd->buttons |= csgo::UserCmd::IN_ATTACK2;
     } else if (canFire && cfg.autoShot && !clamped && inaccuracy <= cfg.maxShotInaccuracy) {
         if (cfg.hitChance > 0) {
-            // only hitboxes that do enough damage count
-            const float perMultiplier = best.damage / (std::max)(scaleDamage(100.0f, best.pose.find(static_cast<Hitbox>(best.point.hitbox))->hitgroup, csgo::Entity::from(retSpoofGadgets->client, best.entity), activeWeapon, *weaponData), 1.0f);
-            std::vector<bullet_math::Capsule> capsules;
-            for (int i = 0; i < best.pose.count; ++i) {
-                const auto& capsule = best.pose.capsules[i];
-                if (capsule.hitbox == best.point.hitbox || scaleDamage(100.0f, capsule.hitgroup, csgo::Entity::from(retSpoofGadgets->client, best.entity), activeWeapon, *weaponData) * perMultiplier >= best.neededDamage)
-                    capsules.push_back(capsule);
-            }
-            hitChance = bullet_math::hitChance(eyePosition, best.point.position, inaccuracy, spread, capsules);
+            // only hitgroups that take enough damage count
+            const auto target = csgo::Entity::from(retSpoofGadgets->client, best.entity);
+            const auto damageTo = [&](int hitgroup) { return scaleDamage(100.0f, hitgroup, target, activeWeapon, *weaponData); };
+            const float damageScale = best.damage / (std::max)(damageTo(best.hitgroup), 1.0f);
+            const auto chances = bullet_math::hitgroupChances(eyePosition, best.point.position, inaccuracy, spread, best.pose.parts(), bullet_math::spreadSampleCount);
+            hitChance = 0.0f;
+            for (int group = 1; group < static_cast<int>(chances.size()); ++group)
+                hitChance += damageTo(group) * damageScale >= best.neededDamage - 0.01f ? chances[group] * 100.0f : 0.0f;
         }
         if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance))
             cmd->buttons |= csgo::UserCmd::IN_ATTACK;
