@@ -260,6 +260,9 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     features->misc.fakeBan();
     features->misc.stealNames();
     features->misc.revealRanks(cmd);
+    features->misc.cheatsInScoreboard(cmd);
+    features->misc.sendCheatSignature();
+    features->misc.updateProfiles();
     features->misc.quickReload(cmd);
     features->misc.fixTabletSignal();
     features->misc.slowwalk(cmd);
@@ -278,7 +281,9 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
 
     const bool aimAdjusted{ cmd->viewangles != currentViewAngles };
 
-    if (aimbotHasTarget)
+    if (features->aimbot.waitingForHead() || (!aimbotHasTarget && features->aimbot.enemyAboutToShow()))
+        features->misc.slowDown(cmd, currentViewAngles.y);
+    else if (aimbotHasTarget)
         features->misc.autoStop(cmd, currentViewAngles.y, true);
 
     features->misc.autoPeek(cmd, currentViewAngles.y);
@@ -311,8 +316,8 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     cmd->viewanglesBackup = cmd->viewangles;
     cmd->buttonsBackup = cmd->buttons;
 
-    features->misc.fakeLag(sendPacketNow);
-    if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade, sendPacketNow)) // faked angles would throw the grenade the wrong way
+    features->misc.fakeLag(cmd, sendPacketNow);
+    if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade, features->misc.isCockingRevolver(), sendPacketNow)) // faked angles would throw the grenade the wrong way
         features->misc.fixMovement(cmd, currentViewAngles.y, true);
 
     features->antiAim.commandCreated(*globalContext->memory, cmd);
@@ -376,6 +381,9 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
 
     if (stage == csgo::FrameStage::START)
         GameData::update(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), globalContext->getOtherInterfaces(), *globalContext->memory);
+
+    if (static bool inGame = false; std::exchange(inGame, globalContext->getEngineInterfaces().getEngine().isInGame()) && !inGame)
+        features->misc.forgetSlots();
 
     if (stage == csgo::FrameStage::START)
         features->misc.updateGrenadeWarnings();
@@ -569,6 +577,12 @@ bool FASTCALL_CONV ClientHooks::dispatchUserMessage(FASTCALL_THIS(csgo::ClientPO
         globalContext->features->inventoryChanger.onUserTextMsg(*globalContext->memory, data, size);
 
     return globalContext->hooks->clientHooks.getOriginalDispatchUserMessage()(thisptr, type, passthroughFlags, size, data);
+}
+
+bool FASTCALL_CONV ClientStateHooks::voiceData(FASTCALL_THIS(csgo::ClientState* thisptr), const csgo::VoiceData* message) noexcept
+{
+    globalContext->features->misc.voiceMessage(*message);
+    return FunctionInvoker{ retSpoofGadgets->engine, globalContext->hooks->clientStateHooks.originalVoiceData }(thisptr, message);
 }
 
 void FASTCALL_CONV ClientStateHooks::packetEnd(FASTCALL_THIS(csgo::ClientState* thisptr)) noexcept

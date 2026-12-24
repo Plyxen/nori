@@ -7,7 +7,7 @@
 #include <Utils/RefCountedHook.h>
 #include <Vmt/VmtLengthCalculator.h>
 
-namespace csgo { struct ClientState; }
+namespace csgo { struct ClientState; struct VoiceData; }
 
 class ClientStateHooks : public RefCountedHook<ClientStateHooks> {
 public:
@@ -17,12 +17,16 @@ public:
     }
 
     static void FASTCALL_CONV packetEnd(FASTCALL_THIS(csgo::ClientState* thisptr)) noexcept;
+    static bool FASTCALL_CONV voiceData(FASTCALL_THIS(csgo::ClientState* thisptr), const csgo::VoiceData* message) noexcept;
 
 private:
     void install()
     {
         hookImpl.install(*reinterpret_cast<std::uintptr_t**>(clientState));
         originalPacketEnd = hookImpl.hook(WIN32_LINUX(6, 7), &packetEnd);
+#if IS_WIN32()
+        originalVoiceData = hookImpl.hook(24, &voiceData);
+#endif
     }
 
     void uninstall()
@@ -41,4 +45,5 @@ private:
     csgo::ClientState* clientState;
 
     void (THISCALL_CONV* originalPacketEnd)(csgo::ClientState* thisptr);
+    bool (THISCALL_CONV* originalVoiceData)(csgo::ClientState* thisptr, const csgo::VoiceData* message);
 };

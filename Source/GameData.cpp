@@ -7,6 +7,7 @@
 #include <memory>
 #include <unordered_map>
 
+#include "Hacks/CheatRevealer.h"
 #include "fnv.h"
 #include "GameData.h"
 #include "Memory.h"
@@ -426,6 +427,7 @@ PlayerData::PlayerData(const EngineInterfaces& engineInterfaces, const OtherInte
 void PlayerData::update(const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::Entity& entity) noexcept
 {
     name = entity.getPlayerName(interfaces, memory);
+    cheat = cheat_revealer::players.cheatOf(entity.getNetworkable().index(), entity.getUserId(engineInterfaces.getEngine()), memory.globalVars->realtime);
 
     dormant = entity.getNetworkable().isDormant();
     if (dormant)

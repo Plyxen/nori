@@ -18,7 +18,7 @@ class Misc;
 class AntiAim {
 public:
     // sendPacket is false if the command is held back; the desync may hold back more of them
-    bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool& sendPacket) noexcept;
+    bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept;
     // call for every command, after its angles are final
     void commandCreated(const Memory& memory, const csgo::UserCmd* cmd) noexcept;
     void updateInput() noexcept;
@@ -127,6 +127,7 @@ private:
     bool lowerBodyJustMoved = false;
 
     float spinAngle = 0.0f;
+    int spinCommands = 0;
     bool jitterToggle = false;
     bool aaWindowOpen = false;
 

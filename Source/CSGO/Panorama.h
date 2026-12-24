@@ -30,6 +30,9 @@ struct UIEnginePOD;
 
 struct UIEngine : GameClass<UIEngine, UIEnginePOD> {
     VIRTUAL_METHOD_V(void, dispatchEvent, 52, (void* eventPtr), (eventPtr))
+#if IS_WIN32()
+    VIRTUAL_METHOD(void, runScript, 113, (UIPanelPOD* context, const char* script, const char* file, int line, int column, bool a = false, bool b = false), (context, script, file, line, column, a, b))
+#endif
 };
 
 struct PanoramaUIEnginePOD;

@@ -108,8 +108,10 @@ int AntiAim::chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPO
             const auto enemy = csgo::Entity::from(retSpoofGadgets->client, target);
             const bool leftExposed = headExposed(engineInterfaces.engineTrace(), enemy, fakeYaw + 60.0f, 25.0f);
             const bool rightExposed = headExposed(engineInterfaces.engineTrace(), enemy, fakeYaw - 60.0f, 25.0f);
-            if (leftExposed != rightExposed)
+            if (leftExposed != rightExposed) {
                 autoSide = leftExposed ? -1 : 1;
+                return inverted ? -autoSide : autoSide; // no switching out of the cover
+            }
         }
         side = autoSide;
         break;
@@ -151,12 +153,15 @@ static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd) noex
     if (!(cmd->buttons & csgo::UserCmd::IN_ATTACK))
         return weapon.itemDefinitionIndex() == WeaponId::Taser;
 
+    if (player.shotsFired() > 0 && !weapon.isFullAuto())
+        return false; // the button is still down from the last shot
+
     // between two shots of a spray the angles can be fake; one tick of reserve, the prediction may be off
     const float soon = memory.globalVars->serverTime() + memory.globalVars->intervalPerTick * 1.5f;
     return weapon.nextPrimaryAttack() <= soon && player.nextAttack() <= soon;
 }
 
-bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool& sendPacket) noexcept
+bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept
 {
     if (!localPlayer || !localPlayer.get().isAlive())
         return false;
@@ -170,7 +175,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     const bool startOfPacket = commandWasSent;
     commandWasSent = sendPacket;
 
-    if (!enabled || aimAdjusted || needsRealAngles(memory, cmd)) {
+    if (!enabled || aimAdjusted || (!cockingRevolver && needsRealAngles(memory, cmd))) {
         lowerBodyJustMoved = false;
         return false;
     }
@@ -211,7 +216,10 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         fakeYaw = baseYaw + (jitterToggle ? yawOffset : -yawOffset);
         break;
     case YAW_SPIN:
-        spinAngle = std::fmod(spinAngle + spinSpeed, 360.0f);
+        // only the last command of a packet is seen, and the desync needs the same yaw for all of them
+        spinCommands++;
+        if (startOfPacket)
+            spinAngle = std::fmod(spinAngle + spinSpeed * static_cast<float>(std::exchange(spinCommands, 0)), 360.0f);
         fakeYaw = baseYaw + spinAngle;
         break;
     case YAW_STATIC:
@@ -252,14 +260,13 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         const float tolerance = 40.0f + std::abs(yawJitter);
         const float awayFromBody = breakLowerBodyYaw ? 2.0f * limit : 0.0f;
         const bool outOfStep = serverBody.outOfStep(time, fakeYaw - side * awayFromBody, tolerance) && serverBody.outOfStep(time, fakeYaw + (desyncSide == SIDE_JITTER ? side : -side) * awayFromBody, tolerance);
-        const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw && !outOfStep;
+        const bool lowerBodyFar = std::abs(ServerBody::wrap(serverBody.seenLowerBodyYaw - fakeYaw)) > tolerance;
+        const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw && (!outOfStep || (!lowerBodyFar && serverBody.stuck(time)));
 
         // after the lower body was turned the other way, the body needs another command to come back
         if (netChannel && heldBack < 6 && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved))
             sendPacket = false;
 
-        // If the lower body is where a safe command would put it, its timer stays hidden. Then it has to move once.
-        const bool lowerBodyFar = std::abs(ServerBody::wrap(serverBody.seenLowerBodyYaw - fakeYaw)) > tolerance;
         const bool bodyTurned = ServerBody::wrap(serverBody.feetYaw - fakeYaw) * side >= amount * 0.7f;
 
         if (!sendPacket) {
@@ -305,6 +312,11 @@ void AntiAim::updateInput() noexcept
     toggleManual(leftKey, MANUAL_LEFT);
     toggleManual(rightKey, MANUAL_RIGHT);
     toggleManual(backKey, MANUAL_BACK);
+
+    // another config may have no key to turn it off again
+    if ((manualYaw == MANUAL_LEFT && !leftKey.isSet()) || (manualYaw == MANUAL_RIGHT && !rightKey.isSet()) || (manualYaw == MANUAL_BACK && !backKey.isSet()))
+        manualYaw = MANUAL_NONE;
+    inverted = inverted && invertKey.isSet();
 
     if (invertKey.isSet() && invertKey.isPressed())
         inverted = !inverted;

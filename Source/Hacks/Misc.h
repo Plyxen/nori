@@ -7,6 +7,7 @@
 
 #include "../JsonForward.h"
 #include "BulletMath.h"
+#include "PlayerProfiles.h"
 #include "ResolverLogic.h"
 #include "../Memory.h"
 #include <InventoryChanger/InventoryChanger.h>
@@ -44,6 +45,7 @@ public:
         int target = 0;
         csgo::Vector point{ };
         float resolverOffset = 0.0f;
+        bool record = false; // at an old position of the player
         int hitbox = -1;
         float damage = 0.0f;
         float hitChance = -1.0f; // -1 if it was not calculated
@@ -67,10 +69,20 @@ public:
     void drawAutoPeek(ImDrawList* drawList) noexcept;
     void updateClanTag(bool = false) noexcept;
     void spectatorList() noexcept;
+    void cheatRevealerList() noexcept;
+    void cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept;
+    void removeCheatsFromScoreboard() noexcept;
+    void sendCheatSignature() noexcept;
+    void updateProfiles() noexcept;
+    void profileList() noexcept;
+    void saveProfiles(bool unloading = false) noexcept;
+    void voiceMessage(const csgo::VoiceData& message) noexcept;
     void noscopeCrosshair(ImDrawList* drawlist) noexcept;
     void recoilCrosshair(ImDrawList* drawList) noexcept;
     void watermark(const Config& config) noexcept;
     void prepareRevolver(csgo::UserCmd*) noexcept;
+    // the attack button is only down to cock it, nothing is fired
+    [[nodiscard]] bool isCockingRevolver() const noexcept;
     void fastPlant(csgo::UserCmd*) noexcept;
     void fastStop(csgo::UserCmd*) noexcept;
     void drawBombTimer() noexcept;
@@ -90,13 +102,16 @@ public:
     void fixMovement(csgo::UserCmd* cmd, float yaw, bool force = false) noexcept;
     void recoilControl(csgo::UserCmd* cmd, Config& config) noexcept;
     void autoStop(csgo::UserCmd* cmd, float viewYaw, bool aiming = false) noexcept;
-    void fakeLag(bool& sendPacket) noexcept;
+    void slowDown(csgo::UserCmd* cmd, float viewYaw) noexcept;
+    [[nodiscard]] bool earlyStopEnabled() const noexcept;
+    void fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept;
     void fakeCrouch(csgo::UserCmd* cmd) noexcept;
     void runResolver(csgo::FrameStage stage) noexcept;
     float resolverOffset(int entityIndex) noexcept;
     // null if there is nothing to resolve
     const resolver::Player* resolvedPlayer(int entityIndex) const noexcept;
     void resetResolver() noexcept;
+    void forgetSlots() noexcept;
     void drawAccuracyGUI(Config& config, int weaponIndex) noexcept;
     void drawFakeLagGUI() noexcept;
     void drawKnifebotGUI() noexcept;
@@ -153,6 +168,11 @@ public:
 
 private:
     void logMiss(const shot_tracker::Shot& shot) noexcept;
+    void logChangedSettings(int player) noexcept;
+    void watchSettings(int entityIndex, resolver::Player& player) noexcept;
+    void watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept;
+    void learnFromShot(int player, const resolver::Sides& fits, float fireTime) noexcept;
+    player_profiles::Profile* profileOf(int entityIndex) noexcept;
     void onVoteStart(const void* data, int size) noexcept;
     void onVotePass() noexcept;
     void onVoteFailed() noexcept;
@@ -161,6 +181,7 @@ private:
     EngineInterfaces engineInterfaces;
     OtherInterfaces interfaces;
     const Memory& memory;
+    void updateScoreboard(const std::string& cheats) noexcept;
 
     ReturnAddress demoOrHLTV;
     std::uintptr_t money;
