@@ -158,6 +158,21 @@ struct Entity : GameClass<Entity, EntityPOD> {
     auto isSniperRifle() const noexcept { return getWeaponType() == WeaponType::SniperRifle; }
     auto isGrenade() const noexcept { return getWeaponType() == WeaponType::Grenade; }
 
+    bool isGun() const noexcept
+    {
+        switch (getWeaponType()) {
+        case WeaponType::Pistol:
+        case WeaponType::SubMachinegun:
+        case WeaponType::Rifle:
+        case WeaponType::Shotgun:
+        case WeaponType::SniperRifle:
+        case WeaponType::Machinegun:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     auto isFullAuto() const noexcept
     {
         const auto weaponData = getWeaponData();
@@ -273,6 +288,7 @@ struct Entity : GameClass<Entity, EntityPOD> {
     NETVAR2(clip, "CBaseCombatWeapon", "m_iClip1", int)
     NETVAR2(reserveAmmoCount, "CBaseCombatWeapon", "m_iPrimaryReserveAmmoCount", int)
     NETVAR2(nextPrimaryAttack, "CBaseCombatWeapon", "m_flNextPrimaryAttack", float)
+    NETVAR2(lastShotTime, "CWeaponCSBase", "m_fLastShotTime", float)
 
     NETVAR2(burstShotsRemaining, "CWeaponCSBaseGun", "m_iBurstShotsRemaining", int)
 

@@ -63,6 +63,7 @@ public:
         float maxAimInaccuracy{ 1.0f };
         float maxShotInaccuracy{ 1.0f };
         int minDamage{ 1 };
+        int damageOverride{ 0 }; // the min damage while the key is held, 0 is off
         bool killshot{ false };
         int hitChance{ 0 };
         int multipoint{ 0 };
@@ -74,6 +75,8 @@ public:
     bool aimbotOnKey{ false };
     KeyBind aimbotKey;
     int aimbotKeyMode{ 0 };
+    KeyBind damageOverrideKey;
+    KeyBind bodyAimKey;
 
     struct Triggerbot {
         bool enabled = false;

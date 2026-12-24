@@ -62,6 +62,9 @@ public:
 
     void edgejump(csgo::UserCmd* cmd) noexcept;
     void slowwalk(csgo::UserCmd* cmd) noexcept;
+    // call after everything that may shoot or change the movement; viewYaw is the one the movement is relative to
+    void autoPeek(csgo::UserCmd* cmd, float viewYaw) noexcept;
+    void drawAutoPeek(ImDrawList* drawList) noexcept;
     void updateClanTag(bool = false) noexcept;
     void spectatorList() noexcept;
     void noscopeCrosshair(ImDrawList* drawlist) noexcept;

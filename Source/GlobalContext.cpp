@@ -137,6 +137,7 @@ void GlobalContext::renderFrame()
         features->misc.recoilCrosshair(ImGui::GetBackgroundDrawList());
         features->misc.drawOffscreenEnemies(ImGui::GetBackgroundDrawList());
         features->misc.drawBombTimer();
+        features->misc.drawAutoPeek(ImGui::GetBackgroundDrawList());
         features->misc.drawGrenadeWarnings(ImGui::GetBackgroundDrawList());
         features->misc.spectatorList();
         features->visuals.hitMarker(nullptr, ImGui::GetBackgroundDrawList());
