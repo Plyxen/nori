@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 // Decides on which side of the view an enemy's body really is. No game access in here.
 //
@@ -108,6 +109,10 @@ struct Player {
         const float lastEyeYaw = sentEyeYaw;
         simulationTime = input.simulationTime;
         now = input.time;
+        if (side != lastSide) {
+            lastSide = side;
+            sideSince = now;
+        }
         sentEyeYaw = input.eyeYaw;
         if (!continuous) { // out of sight, or a new round: what we know about them is still the best guess
             heldBack = 0;
@@ -250,6 +255,13 @@ struct Player {
         return std::remainder(shownEyeYaw + std::clamp(angleDelta(sent, shownEyeYaw), -maxDesync, maxDesync), 360.0f);
     }
 
+    // The side we drew the body on for the last moments, nothing if we changed our mind in that time
+    [[nodiscard]] std::optional<int> steadySide(float time) const noexcept
+    {
+        constexpr float oldestPosition = 0.3f;
+        return active && side == lastSide && time - sideSince > oldestPosition ? std::optional{ side } : std::nullopt;
+    }
+
     // The game's own animation is right for players who don't turn the body away
     [[nodiscard]] bool leaveAlone(float eyeYaw, float lowerBodyYaw) const noexcept
     {
@@ -266,6 +278,8 @@ private:
     int results = 0;
     int resultsBefore = 0;
 
+    int lastSide = 0;
+    float sideSince = 0.0f;
     int serverTick = 0;
     int usualSide = 0;
     float lookedAwayAt = -1.0f;
