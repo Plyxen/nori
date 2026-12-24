@@ -1764,8 +1764,12 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
                 resolverUserIds[i] = userId;
                 watchedUserIds[i] = 0;
                 player = { };
-                if (const auto profile = profileOf(i))
-                    player.expect(player_profiles::lastUsed(*profile));
+                if (const auto profile = profileOf(i)) {
+                    if (const auto before = player_profiles::lastUsed(*profile); before.results)
+                        player.expect(before);
+                    else
+                        player.expectLikeOthers(player_profiles::mostCommon(profiles));
+                }
                 profileWatchers[i] = { };
             }
 

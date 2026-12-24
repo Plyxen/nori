@@ -157,6 +157,36 @@ inline void forgetOldest(Profiles& profiles, std::size_t limit) noexcept
     return last ? last->habits : resolver::Habits{ };
 }
 
+// What the players we know do on average: the best first guess for somebody we never met
+[[nodiscard]] inline resolver::Habits mostCommon(const Profiles& profiles) noexcept
+{
+    resolver::Habits result;
+    constexpr float doubt = 2.0f; // as if we had met this many players who are on every side equally often
+    float total = doubt;
+    for (auto& side : result.sides)
+        side *= doubt;
+
+    int known = 0;
+    for (const auto& [id, profile] : profiles) {
+        const auto habits = lastUsed(profile);
+        if (habitOf(habits) == Habit::Unclear)
+            continue;
+        for (std::size_t i = 0; i < result.sides.size(); ++i)
+            result.sides[i] += habits.sides[i];
+        result.switching += habits.switching;
+        total += 1.0f;
+        ++known;
+    }
+    if (known == 0)
+        return { };
+
+    for (auto& side : result.sides)
+        side /= total;
+    result.switching /= static_cast<float>(known);
+    result.results = (std::min)(known, 8);
+    return result;
+}
+
 // Follows which setup somebody uses at the moment
 struct Watcher {
     int current = -1;       // index of the setup, -1 if not known
@@ -181,8 +211,9 @@ struct Watcher {
         if (!known) {
             known = true;
             look = player.look;
-            if (player.newResults() == 0)
-                player.startOver(expected(profile, look));
+            // somebody we know nothing about keeps the guess from the others
+            if (const auto habits = expected(profile, look); player.newResults() == 0 && (habits.results || lastUsed(profile).results))
+                player.startOver(habits);
             return false;
         }
         if (player.look.similar(look)) {
