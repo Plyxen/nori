@@ -18,9 +18,10 @@ public:
 
     [[nodiscard]] csgo::Material getMaterial(ChamsMaterial material)
     {
+        if (static_cast<std::size_t>(material) >= materials.size())
+            material = ChamsMaterial::Normal;
+
         const auto materialIndex = static_cast<std::size_t>(material);
-        assert(materialIndex < materials.size());
-        assert(materialIndex < materialsInitialized.size());
 
         if (!materialsInitialized[materialIndex]) {
             materials[materialIndex] = materialFactory(material);
