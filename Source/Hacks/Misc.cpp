@@ -1725,8 +1725,8 @@ void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
 // Turns the enemies' bodies to where the server has them. It happens right before the game animates them, so the
 // aimbot, backtrack and visuals all work with the corrected body.
 // What they sent is read once for every update of the server, and not once per frame: with fewer frames than updates
-// some would be skipped, and everybody would seem to hold commands back. While the game reads an update, its tick
-// count is the server's.
+// some would be skipped, and everybody would seem to hold commands back. The tick count is taken as the server's tick
+// of the update being read. If the game gives the same tick for two updates, the second one waits for the next.
 void Misc::runResolver(csgo::FrameStage stage) noexcept
 {
 #if IS_WIN32()
