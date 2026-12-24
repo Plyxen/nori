@@ -199,20 +199,22 @@ struct Player {
     }
 
     // Start with what we know from before. They may have changed their settings since, so a few shots have to be
-    // enough to change our mind.
-    void expect(const Habits& habits, float mostTrust = 0.3f) noexcept
+    // enough to change our mind. The side is one key press for them. Whether they switch when shot at is a habit that
+    // stays, so that is trusted more: it decides what the second shot aims at.
+    void expect(const Habits& habits, float mostTrust = 0.3f, float mostTrustInSwitching = 0.7f) noexcept
     {
-        const float trust = mostTrust * static_cast<float>(std::clamp(habits.results, 0, 8)) / 8.0f;
+        const float known = static_cast<float>(std::clamp(habits.results, 0, 8)) / 8.0f;
+        const float trust = mostTrust * known, trustInSwitching = mostTrustInSwitching * known;
         for (std::size_t i = 0; i < shotEvidence.size(); ++i)
             shotEvidence[i] = habits.sides[i] * trust + (1.0f - trust) / 3.0f;
-        switching = habits.switching * trust + switchingAtFirst * (1.0f - trust);
+        switching = habits.switching * trustInSwitching + switchingAtFirst * (1.0f - trustInSwitching);
         resultsBefore = habits.results;
     }
 
     // Somebody we never met: start with what most of the others do
     void expectLikeOthers(const Habits& others) noexcept
     {
-        expect(others);
+        expect(others, 0.3f, 0.3f);
         resultsBefore = 0; // that wasn't about them
     }
 
