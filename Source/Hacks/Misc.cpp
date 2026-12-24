@@ -1562,6 +1562,18 @@ static constexpr int maxChokedCommands = 14;
 
 void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
 {
+    // a shot goes out at once, or it arrives up to 14 ticks late
+    const bool shotLeaves = [&]() noexcept {
+        if (!(cmd->buttons & csgo::UserCmd::IN_ATTACK) || revolverCocking || !localPlayer || !localPlayer.get().isAlive())
+            return false;
+        const auto player = localPlayer.get();
+        const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
+        const float now = memory.globalVars->serverTime();
+        return weapon.getPOD() != nullptr && weapon.isGun() && weapon.nextPrimaryAttack() <= now && player.nextAttack() <= now;
+    }();
+    if (shotLeaves)
+        return;
+
     // fake crouch (fake duck): choke the duck/un-duck alternation and send only the ducked tail command
     if (miscConfig.fakeCrouch && (!miscConfig.fakeCrouchKey.isSet() || miscConfig.fakeCrouchKey.isDown())
         && localPlayer && localPlayer.get().isAlive() && (localPlayer.get().flags() & 1)
@@ -1584,15 +1596,6 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
     const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();
     if (!netChannel)
         return;
-
-    // a shot goes out at once, or it arrives up to 14 ticks late
-    if ((cmd->buttons & csgo::UserCmd::IN_ATTACK) && !revolverCocking) {
-        const auto player = localPlayer.get();
-        const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
-        const float now = memory.globalVars->serverTime();
-        if (weapon.getPOD() != nullptr && weapon.isGun() && weapon.nextPrimaryAttack() <= now && player.nextAttack() <= now)
-            return;
-    }
 
     const int limit = std::clamp(miscConfig.fakeLagLimit, 1, maxChokedCommands);
     int chokeLimit{ 0 };
