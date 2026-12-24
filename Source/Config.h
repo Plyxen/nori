@@ -136,7 +136,7 @@ public:
     const auto& getFonts() const noexcept { return fonts; }
     Features& getFeatures() const noexcept { return features; }
 private:
-    bool keepOldSkins(const std::u8string& name, const json& config) const noexcept;
+    bool keepOldSkins(const std::u8string& name, const json& config, bool useOtherName = false) const noexcept;
 
     std::vector<std::string> scheduledFonts{ "Default" };
     std::vector<std::string> systemFonts{ "Default" };

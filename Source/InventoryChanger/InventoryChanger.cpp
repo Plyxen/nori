@@ -142,11 +142,17 @@ static std::optional<std::list<inventory_changer::inventory::Item>::const_iterat
 }
 
 // Without the item server the game has no list to put our items in, and they all get the ID 0.
-// Then the paint is written on the weapon itself. Returns true when the game has to build the paint again.
-static bool applyPaintWithoutItemServer(const inventory_changer::game_items::Storage& gameItemStorage, const inventory_changer::inventory::Item& item, const csgo::Entity& weapon) noexcept
+// Then the paint is written on the weapon itself.
+enum class PaintChange {
+    None,
+    Counter, // only the StatTrak counter, the materials can stay
+    Paint
+};
+
+static PaintChange applyPaintWithoutItemServer(const inventory_changer::game_items::Storage& gameItemStorage, const inventory_changer::inventory::Item& item, const csgo::Entity& weapon) noexcept
 {
     if (!item.gameItem().isSkin() && !item.gameItem().isGloves())
-        return false;
+        return PaintChange::None;
 
     const auto paintKit = gameItemStorage.getPaintKit(item.gameItem()).id;
     auto seed = 1;
@@ -161,7 +167,11 @@ static bool applyPaintWithoutItemServer(const inventory_changer::game_items::Sto
         wear = gloves->wear;
     }
 
-    const auto changed = weapon.fallbackPaintKit() != paintKit || weapon.fallbackSeed() != seed || weapon.fallbackWear() != wear || weapon.fallbackStatTrak() != statTrak;
+    auto change = PaintChange::None;
+    if (weapon.fallbackPaintKit() != paintKit || weapon.fallbackSeed() != seed || weapon.fallbackWear() != wear || (weapon.fallbackStatTrak() > -1) != (statTrak > -1))
+        change = PaintChange::Paint;
+    else if (weapon.fallbackStatTrak() != statTrak)
+        change = PaintChange::Counter;
 
     constexpr auto noItem = std::uint32_t(-1); // makes the game use the fallback values
     weapon.itemIDHigh() = noItem;
@@ -169,17 +179,39 @@ static bool applyPaintWithoutItemServer(const inventory_changer::game_items::Sto
     weapon.fallbackSeed() = seed;
     weapon.fallbackWear() = wear;
     weapon.fallbackStatTrak() = statTrak;
-    if (statTrak > -1 && !Helpers::isKnife(weapon.itemDefinitionIndex()))
-        weapon.entityQuality() = 9;
-    return changed;
+    if (item.gameItem().isSkin() && !Helpers::isKnife(weapon.itemDefinitionIndex())) {
+        if (statTrak > -1)
+            weapon.entityQuality() = 9;
+        else if (weapon.entityQuality() == 9)
+            weapon.entityQuality() = 4;
+    }
+    return change;
 }
 
-static void rebuildPaint(const csgo::Entity& weapon) noexcept
+// The game adds the StatTrak counter to the attributes of the weapon, but never takes it away again.
+static void removeStatTrakAttributes(const csgo::EconItemViewPOD& itemView) noexcept
 {
-    // FIXME: This leaks game memory
-    weapon.econItemView().visualDataProcessors().size = 0;
-    weapon.econItemView().customMaterials().size = 0;
-    //
+    constexpr auto killEater = 80;
+    constexpr auto killEaterScoreType = 81;
+
+    auto& attributes = itemView.attributes();
+    while (attributes.size > 0 && attributes.memory && (attributes[attributes.size - 1].definitionIndex == killEater || attributes[attributes.size - 1].definitionIndex == killEaterScoreType))
+        --attributes.size;
+}
+
+static void updatePaint(const csgo::Entity& weapon, PaintChange change) noexcept
+{
+    if (change == PaintChange::None)
+        return;
+
+    if (change == PaintChange::Paint) {
+        // FIXME: This leaks game memory
+        weapon.econItemView().visualDataProcessors().size = 0;
+        weapon.econItemView().customMaterials().size = 0;
+        //
+        if (weapon.fallbackStatTrak() < 0)
+            removeStatTrakAttributes(weapon.econItemView());
+    }
 
     weapon.getNetworkable().postDataUpdate(0);
 }
@@ -231,7 +263,7 @@ static void applyGloves(const EngineInterfaces& engineInterfaces, const ClientIn
     }
 
     if (static_cast<csgo::ItemId>(*itemID) == 0) {
-        dataUpdated |= applyPaintWithoutItemServer(gameItemStorage, *item, glove);
+        dataUpdated |= applyPaintWithoutItemServer(gameItemStorage, *item, glove) != PaintChange::None;
     } else if (glove.itemID() != static_cast<csgo::ItemId>(*itemID)) {
         glove.itemIDHigh() = std::uint32_t(static_cast<csgo::ItemId>(*itemID) >> 32);
         glove.itemIDLow() = std::uint32_t(static_cast<csgo::ItemId>(*itemID) & 0xFFFFFFFF);
@@ -294,8 +326,8 @@ static void applyKnife(const EngineInterfaces& engineInterfaces, const ClientInt
             }
         }
 
-        if (static_cast<csgo::ItemId>(*itemID) == 0 && applyPaintWithoutItemServer(gameItemStorage, *item, weapon))
-            rebuildPaint(weapon);
+        if (static_cast<csgo::ItemId>(*itemID) == 0)
+            updatePaint(weapon, applyPaintWithoutItemServer(gameItemStorage, *item, weapon));
     }
 
     const auto viewModel = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntityFromHandle(local.viewModel()));
@@ -327,6 +359,22 @@ static std::optional<std::list<inventory_changer::inventory::Item>::const_iterat
     for (auto it = inventory.cend(); it != inventory.cbegin();) {
         --it;
         if (it->gameItem().isSkin() && it->gameItem().getWeaponID() == weaponID && backend.getItemID(it) == inventory_changer::ItemId{})
+            return it;
+    }
+    return {};
+}
+
+// The skin a weapon was painted with without the item server.
+static std::optional<std::list<inventory_changer::inventory::Item>::const_iterator> findPaintedSkin(const inventory_changer::InventoryChanger& inventoryChanger, const csgo::Entity& weapon) noexcept
+{
+    const auto& inventory = inventoryChanger.getBackend().getInventory();
+    for (auto it = inventory.cend(); it != inventory.cbegin();) {
+        --it;
+        if (!it->gameItem().isSkin() || it->gameItem().getWeaponID() != weapon.itemDefinitionIndex() || inventoryChanger.getBackend().getItemID(it) != inventory_changer::ItemId{})
+            continue;
+        const auto skin = get<inventory_changer::inventory::Skin>(*it);
+        if (skin && inventoryChanger.getGameItemLookup().getStorage().getPaintKit(it->gameItem()).id == weapon.fallbackPaintKit()
+            && skin->seed == weapon.fallbackSeed() && skin->wear == weapon.fallbackWear() && skin->statTrak == weapon.fallbackStatTrak())
             return it;
     }
     return {};
@@ -372,8 +420,8 @@ static void applyWeapons(const inventory_changer::InventoryChanger& inventoryCha
         weapon.accountID() = localInventory.getAccountID();
         weapon.itemIDHigh() = std::uint32_t(static_cast<csgo::ItemId>(*itemID) >> 32);
         weapon.itemIDLow() = std::uint32_t(static_cast<csgo::ItemId>(*itemID) & 0xFFFFFFFF);
-        if (static_cast<csgo::ItemId>(*itemID) == 0 && applyPaintWithoutItemServer(inventoryChanger.getGameItemLookup().getStorage(), *item, weapon))
-            rebuildPaint(weapon);
+        if (static_cast<csgo::ItemId>(*itemID) == 0)
+            updatePaint(weapon, applyPaintWithoutItemServer(inventoryChanger.getGameItemLookup().getStorage(), *item, weapon));
     }
 }
 
@@ -1261,7 +1309,9 @@ void InventoryChanger::updateStatTrak(const csgo::GameEvent& event)
     if (weapon.getPOD() == nullptr)
         return;
 
-    const auto optionalItem = backend.itemFromID(ItemId{ weapon.itemID() });
+    auto optionalItem = backend.itemFromID(ItemId{ weapon.itemID() });
+    if (!optionalItem.has_value() || (*optionalItem)->gameItem().getWeaponID() != weapon.itemDefinitionIndex())
+        optionalItem = findPaintedSkin(*this, weapon);
     if (!optionalItem.has_value())
         return;
 
