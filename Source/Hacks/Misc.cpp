@@ -1779,7 +1779,17 @@ void Misc::autoStrafe(csgo::UserCmd* cmd) noexcept
             diff += 360.0f;
 
         // push to the side the target lies on, ~90 degrees off the velocity
-        const float idealAngle = std::clamp(miscConfig.autoStrafeAngle, 30.0f, 90.0f);
+        // One tick can add this much speed, but only while the speed along the push is below 30. Pushing exactly so
+        // that it reaches 30 gains the most: 90 degrees if the push is strong enough, else a bit more forward.
+        float idealAngle = std::clamp(miscConfig.autoStrafeAngle, 30.0f, 90.0f);
+        if (idealAngle == 90.0f) {
+            static const auto airAccelerate = interfaces.getCvar().findVar(csgo::sv_airaccelerate);
+            const auto weapon = csgo::Entity::from(retSpoofGadgets->client, localPlayer.get().getActiveWeapon());
+            const auto weaponData = weapon.getPOD() ? weapon.getWeaponData() : nullptr;
+            const float maxSpeed = weaponData ? (localPlayer.get().isScoped() ? weaponData->maxSpeedAlt : weaponData->maxSpeed) : 250.0f;
+            const float push = airAccelerate ? csgo::ConVar::from(retSpoofGadgets->client, airAccelerate).getFloat() * maxSpeed * memory.globalVars->intervalPerTick : 30.0f;
+            idealAngle = Helpers::rad2deg(std::acos(std::clamp((30.0f - push) / speed, 0.0f, 1.0f)));
+        }
         wishYaw = velocityYaw + (diff > 0.0f ? idealAngle : -idealAngle);
     }
 
@@ -2426,7 +2436,7 @@ void Misc::drawMainGUI() noexcept
     rice::toggle("Auto strafe", &miscConfig.autoStrafe);
     if (miscConfig.autoStrafe) {
         rice::row("Strafe angle");
-        ImGui::SliderFloat("##Strafe angle", &miscConfig.autoStrafeAngle, 30.0f, 90.0f, "%.0f deg");
+        ImGui::SliderFloat("##Strafe angle", &miscConfig.autoStrafeAngle, 30.0f, 90.0f, miscConfig.autoStrafeAngle < 90.0f ? "%.0f deg" : "auto");
     }
     rice::toggle("Edge Jump", &miscConfig.edgejump);
     ImGui::hotkeyBeside("Edge Jump Key", miscConfig.edgejumpkey);
