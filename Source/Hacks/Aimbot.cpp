@@ -881,7 +881,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     int ranOutAt = 0;
     for (int n = 0; n < maxPlayers; ++n) {
         const int i = (firstPlayer + n) % maxPlayers + 1;
-        if (wallBudget.ranOut && !ranOutAt)
+        if ((wallBudget.ranOut || fullScanBudget.ranOut) && !ranOutAt)
             ranOutAt = i;
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive()
@@ -946,7 +946,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     }
     if (ranOutAt)
         firstPlayer = ranOutAt - 1;
-    else if (wallBudget.ranOut && maxPlayers > 0) // with the last one
+    else if ((wallBudget.ranOut || fullScanBudget.ranOut) && maxPlayers > 0) // with the last one
         firstPlayer = (firstPlayer + maxPlayers - 1) % maxPlayers;
 
     static csgo::Vector lastAngles{ };
