@@ -37,7 +37,7 @@ Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attac
 1. Load `Nori HvH`.
 2. Set the keys, a config can't choose them for you:
    - **Main > Movement > Auto peek**: hold it where you are safe and walk out. After a shot you run back.
-   - **Main > Movement > Backtrack peek**: for corners where both of you wait, like palace against stairs on Mirage. Stand just behind the edge and hold the key. When the enemy has looked out and goes back, you step out up to 24 units, shoot at where they were up to 0.2 seconds ago and go back. It only takes shots that should kill, so nearly always the head. Stand far enough behind the edge that your arm doesn't stick out.
+   - **Main > Movement > Backtrack peek**: for corners where both of you wait, like palace (behind the inner corner of the exit) against stairs on Mirage. Stand just behind the edge and hold the key. While the enemy looks out you walk up to the corner, still hidden. When they go back, you step out the rest (up to 24 units in all), shoot at where they were up to 0.2 seconds ago and go back. It only takes shots that should kill, so nearly always the head. Stand far enough behind the edge that your arm doesn't stick out.
    - **Aimbot > Damage > Override**: a lower min damage while you hold the key.
    - The body aim key in the same group: no head and neck while you hold it.
 3. The config is tuned for the scout (SSG 08). It waits a moment for the head instead of shooting at the body, because a body shot leaves the enemy alive. If you want faster but weaker shots, set **Wait for kill** to 0.
@@ -87,12 +87,12 @@ Please send `shotlog.txt` from the folder of the DLL (or `Documents\nori_shotlog
 Open `Osiris.sln` with Visual Studio 2022 (Release, x86). The project file names toolset v142: if that one isn't installed, let Visual Studio retarget the project to v143, or build from the command line, where the toolset is given:
 
 ```
-MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0920 -m
+MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0921 -m
 ```
 
 The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /out:NoriLoader.exe NoriLoader.cs`
 
-For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.20` and attach the DLL (`Nori_v0920.dll`) and the configs. The loader takes the newest release by itself.
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.21` and attach the DLL (`Nori_v0921.dll`) and the configs. The loader takes the newest release by itself.
 
 ## Credits
 
