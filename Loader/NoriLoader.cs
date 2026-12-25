@@ -13,6 +13,13 @@ using System.Diagnostics;
 using System.Threading;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using System.Reflection;
+
+[assembly: AssemblyTitle("Nori Loader")]
+[assembly: AssemblyProduct("Nori Loader")]
+// Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Program
 {
@@ -178,12 +185,12 @@ static class Program
         if (sha256 != "" && Sha256(file) != sha256) return "its checksum is not the one GitHub has";
         using (var reader = new BinaryReader(File.OpenRead(file)))
         {
-            if (length < 0x40 || reader.ReadUInt16() != 0x5A4D) return "it is not a DLL";
+            if (length < 0x40 || reader.ReadUInt16() != 0x5A4D) return "it is not a program file";
             reader.BaseStream.Position = 0x3C;
             var header = reader.ReadUInt32();
-            if (header + 6 > length) return "it is not a DLL";
+            if (header + 6 > length) return "it is not a program file";
             reader.BaseStream.Position = header;
-            if (reader.ReadUInt32() != 0x4550 || reader.ReadUInt16() != 0x14C) return "it is not a 32-bit DLL";
+            if (reader.ReadUInt32() != 0x4550 || reader.ReadUInt16() != 0x14C) return "it is not a 32-bit program file";
         }
         return null;
     }
@@ -245,54 +252,119 @@ static class Program
         catch { return ""; }
     }
 
-    // Downloads the newest release if it isn't here yet. Throws if that doesn't work, the DLL that was here is kept then.
-    static void Update(Action<string> say, Action<string> newest, Action<float> progress)
+    class Asset { public string Url, Sha256; public long Size; }
+
+    // a file of the release, null if it doesn't have one with such a name
+    static Asset FindAsset(string json, string name)
     {
-        // Windows keeps the old file under such a name if a game still uses it while it is replaced
-        try
-        {
-            foreach (var old in Directory.GetFiles(Dir, LocalDll + "~RF*.TMP"))
-                try { File.Delete(old); } catch { } // still in use
-        }
-        catch { }
-
-        var token = Token();
-        say("looking for updates");
-        var json = ApiGet("https://api.github.com/repos/" + Repo + "/releases/latest", ref token, say);
-        var latestTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
-        var asset = Regex.Match(json, @"""url""\s*:\s*""(https://api\.github\.com/repos/[^""]*/releases/assets/\d+)""[^{}]*?""name""\s*:\s*""[^""]*Nori[^""]*\.dll""");
-        if (!asset.Success) throw new Exception("the newest release has no DLL");
-        newest(latestTag);
-        if (InstalledTag() == latestTag)
-        {
-            say(latestTag + " is the newest version");
-            return;
-        }
-
-        say("downloading " + latestTag);
+        var asset = Regex.Match(json, @"""url""\s*:\s*""(https://api\.github\.com/repos/[^""]*/releases/assets/\d+)""[^{}]*?""name""\s*:\s*""" + name + "\"");
+        if (!asset.Success) return null;
         // the rest of this file's entry, up to its download link
         var entry = json.Substring(asset.Index + asset.Length);
         var end = entry.IndexOf("\"browser_download_url\"");
         if (end >= 0) entry = entry.Substring(0, end);
         long size;
         long.TryParse(Regex.Match(entry, "\"size\"\\s*:\\s*(\\d+)").Groups[1].Value, out size);
-        var sha256 = Regex.Match(entry, "\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]{64})\"").Groups[1].Value.ToLowerInvariant();
+        return new Asset { Url = asset.Groups[1].Value, Size = size, Sha256 = Regex.Match(entry, "\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]{64})\"").Groups[1].Value.ToLowerInvariant() };
+    }
 
+    static void DownloadChecked(Asset asset, string token, string file, Action<float> progress)
+    {
+        Download(asset.Url, token, file, asset.Size, progress);
+        var wrong = WhatIsWrong(file, asset.Size, asset.Sha256);
+        if (wrong != null) throw new Exception("the download was thrown away, " + wrong);
+    }
+
+    static void TryDelete(string file)
+    {
+        try { File.Delete(file); } catch { }
+    }
+
+    static readonly string ExePath = Application.ExecutablePath, OldExePath = ExePath + ".old";
+    static readonly Version OwnVersion = Assembly.GetExecutingAssembly().GetName().Version;
+    static bool justUpdated; // started by the loader before this one
+
+    // Puts the loader of the release in the place of this one if it is newer. True if that was done, the new one has to be started then.
+    static bool UpdateLoader(string json, string token, Action<string> say, Action<float> progress)
+    {
+        var asset = FindAsset(json, @"NoriLoader\.exe");
+        if (justUpdated || asset == null || asset.Sha256 == "" || Sha256(ExePath) == asset.Sha256) return false;
+        var fresh = ExePath + ".new";
+        try
+        {
+            DownloadChecked(asset, token, fresh, progress);
+            var info = FileVersionInfo.GetVersionInfo(fresh);
+            Version version;
+            if (info.ProductName != "Nori Loader" || !Version.TryParse(info.FileVersion, out version) || version <= OwnVersion) return false;
+
+            say("updating the loader to v" + version.ToString(2));
+            File.Delete(OldExePath);
+            File.Move(ExePath, OldExePath); // a running program can be renamed, but not overwritten
+            try { File.Move(fresh, ExePath); }
+            catch
+            {
+                File.Move(OldExePath, ExePath);
+                throw;
+            }
+            return true;
+        }
+        finally { TryDelete(fresh); }
+    }
+
+    // the new loader couldn't be started
+    static void UndoLoaderUpdate()
+    {
+        try
+        {
+            File.Delete(ExePath);
+            File.Move(OldExePath, ExePath);
+        }
+        catch { }
+    }
+
+    // Downloads the newest release if it isn't here yet. Throws if that doesn't work, the DLL that was here is kept then.
+    // Returns true if the loader itself was replaced and has to start again, that one goes on with the DLL.
+    static bool Update(Action<string> say, Action<string> newest, Action<float> progress)
+    {
+        // Windows keeps the old file under such a name if a game still uses it while it is replaced
+        try
+        {
+            foreach (var old in Directory.GetFiles(Dir, LocalDll + "~RF*.TMP")) TryDelete(old);
+        }
+        catch { }
+
+        var token = Token();
+        say("looking for updates");
+        var json = ApiGet("https://api.github.com/repos/" + Repo + "/releases/latest", ref token, say);
+        try
+        {
+            if (UpdateLoader(json, token, say, progress)) return true;
+        }
+        catch (Exception e) { say("the loader could not update itself: " + e.Message.TrimEnd('.', ' ')); }
+        progress(-1.0f);
+
+        var latestTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
+        var asset = FindAsset(json, @"[^""]*Nori[^""]*\.dll");
+        if (asset == null) throw new Exception("the newest release has no DLL");
+        newest(latestTag);
+        if (InstalledTag() == latestTag)
+        {
+            say(latestTag + " is the newest version");
+            return false;
+        }
+
+        say("downloading " + latestTag);
         var tmp = DllPath + ".tmp";
         try
         {
-            Download(asset.Groups[1].Value, token, tmp, size, progress);
-            var wrong = WhatIsWrong(tmp, size, sha256);
-            if (wrong != null) throw new Exception("the download was thrown away, " + wrong);
+            DownloadChecked(asset, token, tmp, progress);
             if (File.Exists(DllPath)) File.Replace(tmp, DllPath, null);
             else File.Move(tmp, DllPath);
         }
-        finally
-        {
-            try { File.Delete(tmp); } catch { } // it is only there if something went wrong
-        }
+        finally { TryDelete(tmp); } // it is only there if something went wrong
         File.WriteAllText(TagPath, latestTag);
         say("updated to " + latestTag);
+        return false;
     }
 
     // ---- window ----
@@ -325,6 +397,8 @@ static class Program
         readonly Font font, bold, big;
         readonly StringFormat format;
         readonly Bitmap backdrop;
+        // a torii in front of the moon, simpler where it is small, and a bowl of rice once Nori is served
+        readonly Image logo = FromResource("logo.png"), bowl = FromResource("bowl.png"), mark = FromResource("mark.png"), kanji = FromResource("kanji.png");
         Point mouse = new Point(-1, -1);
         bool pressed;
         volatile bool closing;
@@ -357,14 +431,16 @@ static class Program
             HaveDll = File.Exists(DllPath);
             if (live)
             {
-                Shown += delegate { StartUpdate(); StartWatching(); };
+                Shown += delegate { if (justUpdated) Say("the loader is now v" + OwnVersion.ToString(2), Green); StartUpdate(); StartWatching(); };
                 FormClosing += delegate { closing = true; };
             }
         }
 
+        static Image FromResource(string name) { return Image.FromStream(new MemoryStream(Resource(name))); }
+
         static byte[] Resource(string name)
         {
-            using (var from = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (var from = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
             using (var to = new MemoryStream())
             {
                 from.CopyTo(to);
@@ -486,11 +562,11 @@ static class Program
             Invalidate();
             InBackground(delegate
             {
-                bool failed = false;
+                bool failed = false, restart = false;
                 var before = InstalledTag();
                 try
                 {
-                    Program.Update(Say, tag => OnWindow(delegate { Newest = tag; }), part => OnWindow(delegate { Progress = part; }));
+                    restart = Program.Update(Say, tag => OnWindow(delegate { Newest = tag; }), part => OnWindow(delegate { Progress = part; }));
                 }
                 catch (Exception e)
                 {
@@ -498,6 +574,23 @@ static class Program
                     Say("update failed: " + e.Message.TrimEnd('.', ' '), Red);
                     if (e is UnauthorizedAccessException || (e is IOException && !(e is WebException)))
                         Say("the loader has to be able to write to its folder. put it into another one, or close the game if it still uses " + LocalDll, Yellow);
+                }
+                if (restart)
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(ExePath, "--updated") { UseShellExecute = false });
+                        OnWindow(Close);
+                        return;
+                    }
+                    catch (Exception e)
+                    {
+                        UndoLoaderUpdate();
+                        Say("the new loader could not be started: " + e.Message.TrimEnd('.', ' '), Red);
+                        justUpdated = true; // not again and again, go on with the DLL
+                        OnWindow(delegate { Updating = false; StartUpdate(); });
+                        return;
+                    }
                 }
                 var have = InstalledTag();
                 var exists = File.Exists(DllPath);
@@ -731,21 +824,18 @@ static class Program
 
         static void Disc(Graphics g, float x, float y, float radius, Color color) { using (var brush = new SolidBrush(color)) g.FillEllipse(brush, x - radius, y - radius, 2 * radius, 2 * radius); }
 
-        // a maki roll, seen from the end: nori around it, rice, the filling
-        static void Mark(Graphics g, float x, float y, float radius)
+        // a picture with its upper left corner at a point, sharp at any size
+        static void Picture(Graphics g, Image image, float x, float y, float width, float opacity = 1.0f)
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            float hole = radius * 0.86f, rice = radius * 0.7f, half = radius * 0.27f;
-            using (var brush = new SolidBrush(Bar))
-            using (var roll = new GraphicsPath())
+            float height = width * image.Height / image.Width;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using (var look = new ImageAttributes())
             {
-                roll.AddEllipse(x - radius, y - radius, 2 * radius, 2 * radius);
-                roll.AddEllipse(x - hole, y - hole, 2 * hole, 2 * hole);
-                roll.AddEllipse(x - rice, y - rice, 2 * rice, 2 * rice);
-                roll.AddPolygon(new[] { new PointF(x, y - half), new PointF(x + half, y), new PointF(x, y + half), new PointF(x - half, y) });
-                g.FillPath(brush, roll); // what is inside of two shapes stays empty, inside of three it is filled
+                look.SetColorMatrix(new ColorMatrix { Matrix33 = opacity });
+                g.DrawImage(image, new[] { new PointF(x, y), new PointF(x + width, y), new PointF(x, y + height) }, new RectangleF(0, 0, image.Width, image.Height), GraphicsUnit.Pixel, look);
             }
-            g.SmoothingMode = SmoothingMode.None;
+            g.PixelOffsetMode = PixelOffsetMode.Default;
         }
 
         void Dot(Graphics g, Rectangle box, Color over, bool close)
@@ -810,7 +900,7 @@ static class Program
             var installed = !HaveDll ? "nothing" : Installed != "" ? Installed : "unknown";
             Row(g, 0, "installed", installed, !HaveDll ? Red : old ? Yellow : Newest != "" ? Green : Fg);
             Row(g, 1, "newest", Newest != "" ? Newest : Updating ? "checking" : "unknown", Newest != "" ? Fg : FgFaint);
-            Row(g, 2, "file", LocalDll, Fg);
+            Row(g, 2, "loader", "v" + OwnVersion.ToString(2), Fg);
             Row(g, 3, "menu key", "insert", Fg);
         }
 
@@ -872,16 +962,18 @@ static class Program
             g.ScaleTransform(scale, scale);
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-            Mark(g, 24, 22, 9);
+            Picture(g, mark, 13, 12, 20);
             Put(g, "nori", 44, 12, FgStrong, bold);
             Put(g, "loader", 44 + Wide(g, "nori  ", bold), 12, FgDim);
             Dot(g, MinBox, Fg, false);
             Dot(g, CloseBox, Red, true);
             using (var pen = new Pen(Line)) g.DrawLine(pen, 0, TitleHeight, W, TitleHeight);
 
-            Mark(g, Side + 28, 95, 28);
-            Put(g, now.Title, Side + 76, 64, now.Color, big);
-            Put(g, now.Text, Side + 76, 99, Fg);
+            Picture(g, kanji, W - Side - 32, 62, 32, 0.22f); // "nori"
+            bool served = !Updating && !Injecting && Selected() != null && Selected().State == GameState.Loaded;
+            Picture(g, served ? bowl : logo, Side, 62, 64);
+            Put(g, now.Title, Side + 80, 64, now.Color, big);
+            Put(g, now.Text, Side + 80, 99, Fg);
 
             DrawGames(g);
             DrawInfo(g);
@@ -927,14 +1019,23 @@ static class Program
             return;
         }
 
-        bool first;
-        using (new Mutex(true, "Local\\NoriLoader", out first))
+        justUpdated = args.Length > 0 && args[0] == "--updated";
+        using (var mutex = new Mutex(false, "Local\\NoriLoader"))
         {
-            if (!first)
+            bool alone;
+            try { alone = mutex.WaitOne(justUpdated ? 10000 : 0); } // the one before still has to close
+            catch (AbandonedMutexException) { alone = true; }
+            if (!alone)
             {
                 MessageBox.Show("The loader is already open.", "Nori Loader");
                 return;
             }
+            if (justUpdated)
+                for (int i = 0; i < 20 && File.Exists(OldExePath); i++)
+                {
+                    TryDelete(OldExePath);
+                    if (File.Exists(OldExePath)) Thread.Sleep(100);
+                }
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2 (GitHub requires it)
             SetProcessDPIAware();
             Application.EnableVisualStyles();

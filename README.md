@@ -1,3 +1,5 @@
+<img src="Loader/nori.png" alt="A torii in front of the moon, the logo of Nori" width="96">
+
 # Nori
 
 Internal build for CS:GO legacy (1.38.8.1, 32-bit `csgo.exe`), based on [Osiris](https://github.com/danielkrupinski/Osiris), with its own menu, resolver, anti-aim and aimbot.
@@ -14,8 +16,8 @@ It is meant for legacy community servers without VAC. Loading it on a server wit
 
 ## Install
 
-1. Download [`NoriLoader.exe`](Loader/NoriLoader.exe) from the `Loader` folder.
-2. Start it, before or after the game. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases) and downloads it as `Nori.dll` if it is new. The game shows up in the window on its own, press **inject** once it is ready. `NoriLoader.exe --check` only prints what it sees.
+1. Download [`NoriLoader.exe`](https://github.com/Plyxen/nori/releases/latest/download/NoriLoader.exe).
+2. Start it, before or after the game. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases) and downloads it as `Nori.dll` if it is new. The game shows up in the window on its own, press **inject** once it is ready. The loader updates itself the same way. `NoriLoader.exe --check` only prints what it sees.
 3. In the game, `INSERT` opens the menu.
 
 To load another version, unhook Nori in the menu or close the game first.
@@ -99,9 +101,9 @@ Open `Osiris.sln` with Visual Studio 2022 (Release, x86). The project file names
 MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0928 -m
 ```
 
-The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /target:winexe /win32icon:nori.ico /resource:wallpaper.jpg /resource:iosevka-400.ttf /resource:iosevka-600.ttf /out:NoriLoader.exe NoriLoader.cs`
+The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /target:winexe /win32icon:nori.ico /resource:wallpaper.jpg /resource:iosevka-400.ttf /resource:iosevka-600.ttf /resource:logo.png /resource:mark.png /resource:kanji.png /resource:bowl.png /out:NoriLoader.exe NoriLoader.cs`
 
-For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.31` and attach the DLL (`Nori_v0931.dll`) and the configs. The loader takes the newest release by itself.
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.31` and attach the DLL (`Nori_v0931.dll`), the configs and `NoriLoader.exe`. The loader takes the newest release by itself. If the loader changed, raise its version at the top of `NoriLoader.cs`: the ones already out there only replace themselves with a higher version.
 
 ## Credits
 
