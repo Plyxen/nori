@@ -59,11 +59,13 @@ Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attac
 
 **Resolver** (Aimbot > Accuracy)
 - Works out which side an enemy keeps their body on, from what the game shows and from every hit and miss. Also finds out who switches sides when shot at. For somebody new it starts with what most players in your profiles do.
+- Also learns if the side changes with a view that jitters, or after every hit or miss. Somebody whose view jitters is shot at exactly as they were in an update, because the server turns the body only partly between two of them.
 - **Player profiles** (Interface > Windows) remember this for each player, with up to 8 anti-aim setups. If somebody changes their config, it goes on with what it knows about the new setup.
 
 **Anti-aim**
 - **Desync** turns the body away from where you seem to look. Shots, grenades and using things always keep the real angles.
-- **Break lower body yaw** hides the side from resolvers that look at the lower body.
+- Side **Random** (used by `Nori HvH`, together with 40 degrees of **Yaw jitter**) puts the body somewhere else in every packet: left, middle or right while standing, left or right while moving. There is no pattern to learn, and the lower body gives nothing away.
+- **Break lower body yaw** misleads resolvers that trust the lower body. With a fixed side, one that knows this trick can read the side from it, so use it with **Random**.
 - **Switch side when shot at** changes the side after every bullet that comes close.
 - **At targets** turns you to the enemy closest to your crosshair and stays with them if another one is about as close.
 - Side **Auto** keeps the head behind cover if only one side is covered.
@@ -94,12 +96,12 @@ Please send `shotlog.txt` from the folder of the DLL (or `Documents\nori_shotlog
 Open `Osiris.sln` with Visual Studio 2022 (Release, x86). The project file names toolset v142: if that one isn't installed, let Visual Studio retarget the project to v143, or build from the command line, where the toolset is given:
 
 ```
-MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0927 -m
+MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0928 -m
 ```
 
 The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /out:NoriLoader.exe NoriLoader.cs`
 
-For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.27` and attach the DLL (`Nori_v0927.dll`) and the configs. The loader takes the newest release by itself.
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.28` and attach the DLL (`Nori_v0928.dll`) and the configs. The loader takes the newest release by itself.
 
 ## Credits
 

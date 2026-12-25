@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <deque>
 #include <optional>
 #include <string>
@@ -20,12 +21,13 @@ namespace shot_tracker
 struct Shot {
     int target = 0;
     float fireTime = 0.0f;
+    float latency = 0.0f; // how long the answer should take
     csgo::Vector eyePosition{ };
     csgo::Vector aimPoint{ };
     float aimError = 0.0f; // how far beside the aim point the crosshair was, in units
     float resolverOffset = 0.0f;
     bool record = false; // at an old position of the player
-    std::optional<int> recordSide; // the side the body was assumed on back then, if it is still the same one
+    std::optional<int> recordSide; // the side the body was assumed on back then, if we still know it
     std::optional<resolver::Signs> signs; // what could be seen of them when we fired, not for an old position
     int resolverSide = 0;                 // where the resolver had the body then
     std::string details;
@@ -54,7 +56,7 @@ struct Shot {
     [[nodiscard]] resolver::Sides resolverFits(int hitgroup) const noexcept
     {
         resolver::Sides result{ 0.5f, 0.5f, 0.5f };
-        if (record && !recordSide) // the body was where it was back then, that says nothing about the side now
+        if (record && !recordSide)
             return result;
         if (!sidePoses[0].empty()) {
             for (std::size_t i = 0; i < result.size(); ++i)
@@ -115,9 +117,7 @@ public:
     void impact(const csgo::Vector& position, float time) noexcept
     {
         // events of one bullet arrive together, a later one belongs to the next shot
-        auto shot = std::find_if(shots.begin(), shots.end(), [time](const Shot& s) { return s.impactTime == time; });
-        if (shot == shots.end())
-            shot = std::find_if(shots.begin(), shots.end(), [](const Shot& s) { return s.impactTime < 0.0f; });
+        const auto shot = answered(time);
         if (shot == shots.end())
             return;
 
@@ -139,9 +139,7 @@ public:
     // returns the shot that did the damage
     const Shot* hurt(float time) noexcept
     {
-        auto shot = std::find_if(shots.begin(), shots.end(), [time](const Shot& s) { return s.impactTime == time; });
-        if (shot == shots.end())
-            shot = std::find_if(shots.begin(), shots.end(), [](const Shot& s) { return s.impactTime < 0.0f; });
+        const auto shot = answered(time);
         if (shot == shots.end())
             return nullptr;
         shot->impactTime = time;
@@ -174,7 +172,43 @@ public:
     void clear() noexcept { shots.clear(); }
 
 private:
+    // The shot this answer is for. Sometimes the server doesn't run a shot we predicted. With an automatic weapon the next
+    // ones are fired before that is noticed, so the oldest one without an answer would be the wrong one for all of them.
+    [[nodiscard]] std::deque<Shot>::iterator answered(float time) noexcept
+    {
+        if (const auto shot = std::find_if(shots.begin(), shots.end(), [time](const Shot& s) { return s.impactTime == time; }); shot != shots.end())
+            return shot;
+
+        // An answer is never early, but often late: a held back command, a lost packet. So it belongs to the newest shot
+        // whose answer can be here already. How much later than the ping they usually come is learned from single shots.
+        constexpr float margin = 0.024f; // seconds
+        const auto late = [time](const Shot& shot) { return time - shot.fireTime - shot.latency; };
+        auto best = shots.end();
+        if (shots.size() == 1 && shots.front().impactTime < 0.0f) {
+            if (const float delay = late(shots.front()); delay > -0.04f && delay < 0.15f) // else it was another bullet or a lag spike
+                usualDelay += (delay - usualDelay) * 0.25f;
+            return shots.begin();
+        }
+        for (auto shot = shots.begin(); shot != shots.end(); ++shot) {
+            if (shot->impactTime < 0.0f && (best == shots.end() || late(*shot) >= usualDelay - margin))
+                best = shot;
+        }
+        if (best == shots.end())
+            return best;
+        // the answers come in the order of the shots, so there won't be one for those before it any more
+        const auto number = best - shots.begin();
+        auto kept = number;
+        for (auto i = number; i-- > 0;) {
+            if (shots[static_cast<std::size_t>(i)].impactTime < 0.0f) {
+                shots.erase(shots.begin() + i);
+                --kept;
+            }
+        }
+        return shots.begin() + kept;
+    }
+
     std::deque<Shot> shots;
+    float usualDelay = 0.0f; // of the answers, on top of the ping
 };
 
 }

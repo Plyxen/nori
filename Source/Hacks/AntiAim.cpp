@@ -124,6 +124,19 @@ int AntiAim::chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPO
     return inverted != (switchWhenShotAt && sideSwitched) ? -side : side;
 }
 
+ServerBody::Place AntiAim::chooseBody(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw, float limit) noexcept
+{
+    const float amount = limit * std::clamp(desyncAmount, 0.0f, 100.0f) / 100.0f;
+    if (desyncSide != SIDE_RANDOM)
+        return { static_cast<float>(chooseSide(engineInterfaces, target, fakeYaw)), amount };
+
+    if (newPacket) // others only see where the body is at the end of a packet
+        randomBody = serverBody.randomPlace(std::uniform_real_distribution<float>{ }(random), fakeYaw, limit, amount);
+    if (randomBody.amount > 0.0f)
+        randomBody.amount = amount; // the limit changes with the speed
+    return randomBody;
+}
+
 // The angles have to be the real ones on a tick where something may leave the player's hands
 static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd, bool cockingRevolver) noexcept
 {
@@ -184,13 +197,14 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     commandWasSent = sendPacket;
 
     if (!enabled || aimAdjusted || needsRealAngles(memory, cmd, cockingRevolver)) {
-        lowerBodyJustMoved = false;
+        lowerBodyJustMoved = anotherCommand = false;
         return false;
     }
 
     if (desync && switchWhenShotAt)
         watchShots(clientInterfaces, engineInterfaces, memory);
 
+    newPacket = startOfPacket;
     if (startOfPacket) // others only see the angles of the last command in a packet
         jitterToggle = !jitterToggle;
 
@@ -257,9 +271,10 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         // The server animates every command, but only the last one of a packet is shown to others. A held back
         // command turned far to one side drags the body along, and the sent one then leaves it at the edge.
         const float limit = player.getMaxDesyncAngle();
-        const float amount = limit * std::clamp(desyncAmount, 0.0f, 100.0f) / 100.0f;
-        const float side = static_cast<float>(chooseSide(engineInterfaces, target, fakeYaw));
-        bodyYaw = fakeYaw + side * amount;
+        const auto body = chooseBody(engineInterfaces, target, fakeYaw, limit);
+        const float side = body.side;
+        const float amount = body.amount;
+        bodyYaw = fakeYaw + body.offset();
 
         const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();
         const int heldBack = netChannel ? netChannel->chokedPackets : 0;
@@ -267,12 +282,18 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         // While the server's timer isn't where we think it is, only commands that are safe at any time are sent.
         const float tolerance = 40.0f + std::abs(yawJitter);
         const float awayFromBody = breakLowerBodyYaw ? 2.0f * limit : 0.0f;
-        const bool outOfStep = serverBody.outOfStep(time, fakeYaw - side * awayFromBody, tolerance) && serverBody.outOfStep(time, fakeYaw + (desyncSide == SIDE_JITTER ? side : -side) * awayFromBody, tolerance);
+        const bool outOfStep = serverBody.outOfStep(time, fakeYaw - side * awayFromBody, tolerance) && serverBody.outOfStep(time, fakeYaw + (desyncSide == SIDE_JITTER || desyncSide == SIDE_RANDOM ? side : -side) * awayFromBody, tolerance);
         const bool lowerBodyFar = std::abs(ServerBody::wrap(serverBody.seenLowerBodyYaw - fakeYaw)) > tolerance;
         const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw && (!outOfStep || (!lowerBodyFar && serverBody.stuck(time)));
 
+        const bool bodyTooFar = desyncSide == SIDE_RANDOM && !moveLowerBody && serverBody.tooFarFrom(body, fakeYaw, limit);
+
+        // With a view that jumps this far the body can be too far away. Then every packet gets the second command, or a
+        // longer one would tell that the body is in the middle.
+        const bool secondCommand = bodyTooFar || (desyncSide == SIDE_RANDOM && heldBack == 0 && 2.0f * std::abs(yawJitter) + limit > 180.0f - limit - 2.0f);
+
         // after the lower body was turned the other way, the body needs another command to come back
-        if (netChannel && heldBack < 6 && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved))
+        if (netChannel && heldBack < 6 && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved || secondCommand || anotherCommand))
             sendPacket = false;
 
         const bool bodyTurned = ServerBody::wrap(serverBody.feetYaw - fakeYaw) * side >= amount * 0.7f;
@@ -280,12 +301,15 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         if (!sendPacket) {
             if (moveLowerBody)
                 commandYaw = fakeYaw - side * 2.0f * limit;
+            else if (bodyTooFar)
+                commandYaw = ServerBody::closerYaw(body, fakeYaw, limit);
             else if ((lowerBodyUpdate || (outOfStep && lowerBodyFar)) && bodyTurned) // don't let the lower body give the side away, but be far enough for it to move
                 commandYaw = fakeYaw + side * (std::min)(amount - ServerBody::lowerBodyThreshold - 5.0f, 0.0f);
             else
-                commandYaw = fakeYaw + side * (amount + limit);
+                commandYaw = ServerBody::draggingYaw(body, fakeYaw, limit);
         }
         lowerBodyJustMoved = !sendPacket && moveLowerBody;
+        anotherCommand = !sendPacket && secondCommand;
         commandWasSent = sendPacket;
     }
 
@@ -437,9 +461,9 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
         ImGui::SetTooltip("Turns your body away from the yaw others see, up to 58 degrees.\nHolds back every other command to do it.");
     if (desync) {
         rice::row("Side");
-        ImGui::Combo("##Side", &desyncSide, "Left\0Right\0Jitter\0Auto\0");
+        ImGui::Combo("##Side", &desyncSide, "Left\0Right\0Jitter\0Auto\0Random\0");
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Auto: the side where a wall hides your head.");
+            ImGui::SetTooltip("Auto: the side where a wall hides your head.\nRandom: somewhere else in every packet, so no resolver can learn it.");
         rice::row("Amount");
         ImGui::SliderFloat("##Amount", &desyncAmount, 0.0f, 100.0f, "%.0f%%");
         rice::toggle("Break lower body yaw", &breakLowerBodyYaw);

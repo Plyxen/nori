@@ -422,7 +422,7 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
             features->visuals.applyZoom(stage);
             features->misc.fixAnimationLOD(stage);
         }
-        features->misc.runResolver(stage);
+        features->misc.runResolver(features->backtrack, stage);
         features->backtrack.update(globalContext->getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getOtherInterfaces(), *globalContext->memory, stage);
     }
     features->inventoryChanger.run(*globalContext->memory, stage);

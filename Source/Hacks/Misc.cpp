@@ -1746,7 +1746,7 @@ void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
 // What they sent is read once for every update of the server, and not once per frame: with fewer frames than updates
 // some would be skipped, and everybody would seem to hold commands back. The tick count is taken as the server's tick
 // of the update being read. If the game gives the same tick for two updates, the second one waits for the next.
-void Misc::runResolver(csgo::FrameStage stage) noexcept
+void Misc::runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept
 {
 #if IS_WIN32()
     const bool serverUpdate = stage == csgo::FrameStage::NET_UPDATE_END;
@@ -1813,6 +1813,7 @@ void Misc::runResolver(csgo::FrameStage stage) noexcept
             continue;
         }
 
+        player.show(backtrack.targetTime(memory, memory.globalVars->currenttime));
         if (!player.leaveAlone(eyeYaw, entity.lby()))
             animState->goalFeetYaw = player.bodyYaw(player.side, eyeYaw, entity.getMaxDesyncAngle());
     }
@@ -2005,7 +2006,7 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     shot.resolverOffset = aim->resolverOffset;
     shot.record = aim->record;
     if (const auto resolved = resolvedPlayer(shot.target); resolved && shot.record)
-        shot.recordSide = resolved->steadySide(shot.fireTime);
+        shot.recordSide = resolved->drawnSide(aim->poseTime);
     shot.body = aim->body;
     shot.sidePoses = aim->sidePoses;
 
@@ -2025,6 +2026,10 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     }
 
     const auto netChannel = engine.getNetworkChannel();
+    if (netChannel) {
+        const auto channel = csgo::NetworkChannel::from(retSpoofGadgets->client, netChannel);
+        shot.latency = channel.getLatency(0) + channel.getLatency(1);
+    }
     static constexpr const char* hitboxNames[]{ "head", "neck", "pelvis", "stomach", "lower chest", "chest", "upper chest", "right thigh", "left thigh",
         "right calf", "left calf", "right foot", "left foot", "right hand", "left hand", "right upper arm", "right forearm", "left upper arm", "left forearm" };
     static_assert(std::size(hitboxNames) == static_cast<std::size_t>(Hitbox::Max));
@@ -2043,7 +2048,9 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
         shot.details += buffer;
     }
     if (const auto resolved = resolvedPlayer(shot.target)) {
-        std::snprintf(buffer, sizeof(buffer), " | sides right %.0f%%, none %.0f%%, left %.0f%%, switches %.0f%%", resolved->probability[0] * 100.0f, resolved->probability[1] * 100.0f, resolved->probability[2] * 100.0f, resolved->switching * 100.0f);
+        std::snprintf(buffer, sizeof(buffer), " | sides right %.0f%%, none %.0f%%, left %.0f%% | stays %.0f%%, switches when shot at %.0f%%, hit %.0f%%, missed %.0f%%, follows the view %.0f%%", resolved->probability[0] * 100.0f, resolved->probability[1] * 100.0f, resolved->probability[2] * 100.0f,
+            resolved->believed[resolver::Stays] * 100.0f, resolved->believed[resolver::SwitchesWhenShotAt] * 100.0f, resolved->believed[resolver::SwitchesWhenHit] * 100.0f,
+            resolved->believed[resolver::SwitchesWhenMissed] * 100.0f, resolved->believed[resolver::FollowsView] * 100.0f);
         shot.details += buffer;
         // what could be seen of them before this shot, to find out later what each sign is worth
         const auto signs = resolved->signs();
@@ -2056,12 +2063,7 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
             shot.resolverSide = resolved->side;
         }
         // the bullet has to get to them and their answer to us; their ping isn't known, so take it to be like ours
-        float latency = 0.0f;
-        if (netChannel) {
-            const auto channel = csgo::NetworkChannel::from(retSpoofGadgets->client, netChannel);
-            latency = channel.getLatency(0) + channel.getLatency(1);
-        }
-        resolverPlayers[shot.target].shotFired(shot.fireTime + latency * 2.0f + 0.03f);
+        resolverPlayers[shot.target].shotFired(shot.fireTime, shot.fireTime + shot.latency * 2.0f + 0.03f, aim->poseTime);
     }
     shotTracker.fired(std::move(shot));
 }
@@ -2076,7 +2078,7 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
     const auto reason = shot_tracker::missReason(shot);
     if (reason != shot_tracker::MissReason::AimNotOnTarget && reason != shot_tracker::MissReason::Blocked && resolvedPlayer(shot.target)) {
         const auto fits = shot.resolverFits(0);
-        learnFromShot(shot.target, fits, shot.fireTime);
+        learnFromShot(shot.target, fits, shot.fireTime, false);
         countSigns(shot, fits);
     }
     if (const auto profile = profileOf(shot.target)) {
@@ -2144,7 +2146,7 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
             details += shot->details;
             if (shot->target == victim && resolvedPlayer(victim)) {
                 const auto fits = shot->resolverFits(hitgroup);
-                learnFromShot(victim, fits, shot->fireTime);
+                learnFromShot(victim, fits, shot->fireTime, true);
                 countSigns(*shot, fits);
                 if (shot->hitUnexpectedPart(hitgroup == 1))
                     details += " | the body was turned differently";
@@ -2358,9 +2360,9 @@ void Misc::countSigns(const shot_tracker::Shot& shot, const resolver::Sides& fit
         profilesChanged = true;
 }
 
-void Misc::learnFromShot(int player, const resolver::Sides& fits, float fireTime) noexcept
+void Misc::learnFromShot(int player, const resolver::Sides& fits, float fireTime, bool hit) noexcept
 {
-    resolverPlayers[player].shotResult(fits, fireTime);
+    resolverPlayers[player].shotResult(fits, fireTime, hit);
     auto& watcher = profileWatchers[player];
     const auto profile = profileOf(player);
     if (!profile || !watcher.known)

@@ -68,6 +68,48 @@ struct ServerBody {
         return lastSeenChange >= 0.0f && time - lastSeenChange > lowerBodyInterval * 3.0f;
     }
 
+    // Where the body should be: this far from the yaw others see, 1 to the left of it, -1 to the right
+    struct Place {
+        float side = 1.0f;
+        float amount = 0.0f;
+
+        [[nodiscard]] float offset() const noexcept { return side * amount; }
+    };
+
+    // Nobody can learn a side that is drawn again for every packet. Standing, the heads of a body to the left, in
+    // the middle and to the right are so far apart that a bullet only hits one of them, so there are three places to
+    // guess from. Moving, the body can't turn as far and the middle is so close to both that it would only help them.
+    // draw: 0 to 1
+    [[nodiscard]] Place randomPlace(float draw, float fakeYaw, float maxDesync, float amount) const noexcept
+    {
+        constexpr float farEnough = 45.0f; // degrees
+        if ((std::min)(maxDesync, amount) < farEnough)
+            return { draw < 0.5f ? 1.0f : -1.0f, amount };
+        if (draw < 1.0f / 3.0f)
+            return { 1.0f, amount };
+        if (draw < 2.0f / 3.0f)
+            return { -1.0f, amount };
+        return { wrap(feetYaw - fakeYaw) > 0.0f ? -1.0f : 1.0f, 0.0f }; // the middle is reached from the other side
+    }
+
+    // The yaw of a held back command that drags the body to this place, wherever it is now on the way there
+    [[nodiscard]] static float draggingYaw(const Place& place, float fakeYaw, float maxDesync) noexcept
+    {
+        return fakeYaw + place.side * (place.amount + maxDesync);
+    }
+
+    // Is the body so far on the other side that the command for the middle would drag it the wrong way round?
+    // With a view that jumps it can be. Then a command at closerYaw() has to come first.
+    [[nodiscard]] bool tooFarFrom(const Place& place, float fakeYaw, float maxDesync) const noexcept
+    {
+        return place.amount == 0.0f && -place.side * wrap(feetYaw - fakeYaw) > 180.0f - maxDesync - 2.0f;
+    }
+
+    [[nodiscard]] static float closerYaw(const Place& place, float fakeYaw, float maxDesync) noexcept
+    {
+        return fakeYaw - place.side * maxDesync;
+    }
+
     void advance(float time, float eyeYaw, float speed, float maxDesync, float runFraction) noexcept
     {
         history[historySize++ % history.size()] = { time, eyeYaw };
