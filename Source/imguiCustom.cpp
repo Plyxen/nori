@@ -19,6 +19,7 @@ void ImGuiCustom::colorPicker(const char* name, float color[3], float* alpha, bo
         rice::beside(ImGui::GetFrameHeight());
     } else if (enable) {
         ImGui::Checkbox("##check", enable);
+        rice::help(name);
         ImGui::SameLine(0.0f, 5.0f);
     }
     bool openPopup = ImGui::ColorButton("##btn", ImVec4{ color[0], color[1], color[2], alpha ? *alpha : 1.0f }, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_AlphaPreview);
@@ -39,8 +40,10 @@ void ImGuiCustom::colorPicker(const char* name, float color[3], float* alpha, bo
         ImGui::EndDragDropTarget();
     }
     if (!asRow) {
+        rice::help(name);
         ImGui::SameLine(0.0f, 5.0f);
         ImGui::TextUnformatted(name);
+        rice::help(name);
     }
 
     if (openPopup)
@@ -61,22 +64,28 @@ void ImGuiCustom::colorPicker(const char* name, float color[3], float* alpha, bo
         if (rainbow || rainbowSpeed || thickness || rounding) {
             ImGui::SameLine();
             if (ImGui::BeginChild("##child", { 220.0f, 0.0f })) {
-                if (rainbow)
+                if (rainbow) {
                     ImGui::Checkbox("Rainbow", rainbow);
+                    rice::help("Rainbow");
+                }
                 ImGui::PushItemWidth(130.0f);
-                if (rainbowSpeed)
+                if (rainbowSpeed) {
                     ImGui::InputFloat("Speed", rainbowSpeed, 0.01f, 0.15f, "%.2f");
+                    rice::help("Speed");
+                }
 
                 if (rounding || thickness)
                     ImGui::Separator();
 
                 if (rounding) {
                     ImGui::InputFloat("Rounding", rounding, 0.1f, 0.0f, "%.1f");
+                    rice::help("Rounding");
                     *rounding = (std::max)(*rounding, 0.0f);
                 }
 
                 if (thickness) {
                     ImGui::InputFloat("Thickness", thickness, 0.1f, 0.0f, "%.1f");
+                    rice::help("Thickness");
                     *thickness = (std::max)(*thickness, 1.0f);
                 }
 

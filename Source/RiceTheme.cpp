@@ -10,6 +10,7 @@
 #include <ShlObj.h>
 #endif
 
+#include "MenuHelp.h"
 #include "RiceTheme.h"
 #include "imgui/imgui_internal.h"
 #include "imgui/imgui_stdlib.h"
@@ -145,6 +146,38 @@ namespace
         search.query.clear();
     }
 
+    constexpr double helpDelay = 0.35;
+
+    struct {
+        const char* text = nullptr; // under the mouse
+        double since = 0.0;
+        int frame = 0;
+    } hovered;
+
+    // call it in every frame in which the mouse is on something with this text
+    void showHelp(const char* text) noexcept
+    {
+        if (!text || search.indexing)
+            return;
+        const int frame = ImGui::GetFrameCount();
+        if (hovered.text != text || hovered.frame < frame - 1) {
+            hovered.text = text;
+            hovered.since = ImGui::GetTime();
+        }
+        hovered.frame = frame;
+        if (ImGui::GetTime() - hovered.since < helpDelay)
+            return;
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 10.0f, 8.0f });
+        ImGui::SetNextWindowBgAlpha(1.0f);
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+        ImGui::PopStyleVar();
+    }
+
     // called for every group and every row of a group
     void noteSetting(const char* label, const ImVec2& min, float right, float height) noexcept
     {
@@ -154,6 +187,10 @@ namespace
                 search.index.push_back(std::move(setting));
             return;
         }
+
+        // the lists in a group are windows of their own
+        if (ImGui::IsWindowHovered(label[0] == '\0' ? ImGuiHoveredFlags_ChildWindows : ImGuiHoveredFlags_None) && ImGui::IsMouseHoveringRect(min, ImVec2{ right, min.y + height }))
+            showHelp(menu_help::find(layout.title, std::string_view{ label, ImGui::FindRenderedTextEnd(label) }));
 
         if (search.glow <= 0.0f || search.target.page != search.page || search.target.group != layout.title || search.target.label != label)
             return;
@@ -438,6 +475,8 @@ void rice::beginShell(const Page* pages, int pageCount, int& currentPage, const 
                 sidebar->AddRectFilled(row, rowEnd, bar);
             else if (hovered)
                 sidebar->AddRectFilled(row, rowEnd, hover);
+            if (!selected)
+                rice::help(pages[i].name, "page");
 
             const float textY = row.y + (rowSize.y - lineHeight) * 0.5f;
             const std::string number = std::to_string(i + 1);
@@ -584,6 +623,10 @@ void rice::drawSearchResults(const Page* pages, int pageCount, int& currentPage)
         ImGui::PopID();
         if (ImGui::IsItemHovered())
             drawList->AddRectFilled(row, rowEnd, hover);
+        if (setting.group.empty())
+            help(pages[setting.page].name, "page");
+        else
+            help(setting.label.c_str(), setting.group.c_str());
         if (i == 0) // the one Enter opens
             drawList->AddRect(row, rowEnd, line);
 
@@ -763,6 +806,18 @@ void rice::nextChip(const char* label) noexcept
     const float width = ImGui::CalcTextSize(label, nullptr, true).x + style.FramePadding.x * 2.0f;
     if (ImGui::GetItemRectMax().x + rowGap + width <= right)
         ImGui::SameLine(0.0f, rowGap);
+}
+
+void rice::help(const char* name, const char* group) noexcept
+{
+    if (ImGui::IsItemHovered())
+        showHelp(menu_help::find(group, name));
+}
+
+void rice::tip(const char* text) noexcept
+{
+    if (ImGui::IsItemHovered())
+        showHelp(text);
 }
 
 void rice::hudTitle(const char* title) noexcept

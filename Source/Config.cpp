@@ -863,10 +863,14 @@ bool Config::saveSkins(const OtherInterfaces& interfaces, const Memory& memory, 
 
 bool Config::addSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept
 {
-    if (std::error_code ec; !usableName(name) || std::filesystem::exists(skinsPath / name, ec))
+    // the menu shows the names without .json, so there can't be a "default" next to "default.json"
+    constexpr std::u8string_view ending{ u8".json" };
+    const auto shortName = name.ends_with(ending) ? name.substr(0, name.size() - ending.size()) : name;
+    const auto file = shortName + std::u8string{ ending };
+    if (std::error_code ec; !usableName(shortName) || std::filesystem::exists(skinsPath / shortName, ec) || std::filesystem::exists(skinsPath / file, ec))
         return false;
 
-    const bool saved = saveSkins(interfaces, memory, name);
+    const bool saved = saveSkins(interfaces, memory, file);
     listSkins();
     return saved;
 }

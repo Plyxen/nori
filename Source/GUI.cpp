@@ -308,34 +308,22 @@ void GUI::renderAimbotWindow(Config& config, bool contentOnly) noexcept
     rice::row("Min damage");
     ImGui::InputInt("##Min damage", &config.aimbot[currentWeapon].minDamage);
     config.aimbot[currentWeapon].minDamage = std::clamp(config.aimbot[currentWeapon].minDamage, 0, 250);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Also shoots when it would kill, if the enemy has less health than this.");
     rice::row("Override");
     ImGui::InputInt("##Damage override", &config.aimbot[currentWeapon].damageOverride);
     config.aimbot[currentWeapon].damageOverride = std::clamp(config.aimbot[currentWeapon].damageOverride, 0, 250);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Used instead of the min damage while the key is held. 0 turns it off for this weapon.");
     ImGui::hotkeyRow("Override key", config.damageOverrideKey);
     rice::toggle("Killshot", &config.aimbot[currentWeapon].killshot);
     rice::row("Wait for kill");
     ImGui::InputInt("##Wait for kill", &config.aimbot[currentWeapon].waitForKill, 50, 100);
     config.aimbot[currentWeapon].waitForKill = std::clamp(config.aimbot[currentWeapon].waitForKill, 0, 1000);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("In milliseconds. Holds back a shot that doesn't kill for up to this long,\nif the head is close enough to hit but covered. Needs Best damage and Auto shot, 0 turns it off.");
     ImGui::hotkeyRow("Body aim key", config.bodyAimKey);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("While it is held, the aimbot leaves out the head and the neck.");
     rice::endGroup();
 
     rice::beginGroup("Accuracy", 1);
     rice::row("Hit chance");
     ImGui::SliderInt("##Hit chance", &config.aimbot[currentWeapon].hitChance, 0, 100, "%d%%");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Auto shot waits until this many of 100 bullets would hit for at least the min damage. 0 turns it off.");
     rice::row("Multipoint");
     ImGui::SliderInt("##Multipoint", &config.aimbot[currentWeapon].multipoint, 0, 95, "%d%%");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Also aims at points this far from the middle of a hitbox, for enemies who only show a part. 0 turns it off.");
     rice::row("Max aim inaccuracy");
     ImGui::SliderFloat("##Max aim inaccuracy", &config.aimbot[currentWeapon].maxAimInaccuracy, 0.0f, 1.0f, "%.5f", ImGuiSliderFlags_Logarithmic);
     rice::row("Max shot inaccuracy");
@@ -572,12 +560,8 @@ void GUI::drawStyleGroup(Config& config, int column) noexcept
 
     if (rice::button("Use theme colors for the visuals", 25.0f))
         config.useThemeColors();
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Recolors ESP, chams, glow, tracers and the HUD of the loaded config.\nSave the config to keep it.");
     if (rice::button("Make the world dark", 25.0f))
         config.getFeatures().visuals.useDarkWorld();
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Darkens the map and the sky and adds dark fog.\nCosts some fps. Change it or turn it off under Visuals > World.\nSave the config to keep it.");
 
     if (config.style.menuColors == 3) {
         ImGuiStyle& style = ImGui::GetStyle();
@@ -633,13 +617,12 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
             refresh();
             if (!unsaved && skins[i] == loaded) {
                 problem = "";
-            } else if (!unsaved || confirm(file)) {
+            } else if (!unsaved || confirm("file " + file)) {
                 problem = config.loadSkins(memory, skins[i]) ? "" : "Could not read this file";
                 refresh();
             }
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Click to use these skins. The cheat config stays as it is.%s", skins[i] == u8"default.json" ? "\nThey are loaded when the game starts." : "");
+        rice::tip(skins[i] == u8"default.json" ? "Click to use these skins. The cheat config stays as it is.\nThey are loaded when the game starts." : "Click to use these skins. The cheat config stays as it is.");
     }
     ImGui::PopID();
     if (skins.empty())
@@ -650,11 +633,13 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
             problem = config.saveSkins(interfaces, memory, loaded) ? "" : "Could not save, is the file write-protected?";
             refresh();
         }
+        rice::help("Save", "skins");
         ImGui::SameLine();
         if (dangerousButton("Delete")) {
             problem = config.removeSkins(loaded) ? "" : "Could not delete this file";
             refresh();
         }
+        rice::help("Delete", "skins");
         ImGui::SameLine();
     }
     if (dangerousButton("Remove all")) {
@@ -662,12 +647,12 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
         inventoryChanger.scheduleHudUpdate();
         refresh();
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Takes away all skins you have now. The skin config stays as it is until you save.");
+    rice::help("Remove all", "skins");
 
     const float space = (std::min)(ImGui::GetContentRegionAvail().x, 520.0f);
     ImGui::SetNextItemWidth(space - buttonWidth("Create") - ImGui::GetStyle().ItemSpacing.x);
     ImGui::InputTextWithHint("##name", "name for a new skin config", &newName);
+    rice::help("name", "skins");
     ImGui::SameLine();
     if (ImGui::Button("Create") && !newName.empty()) {
         if (config.addSkins(interfaces, memory, newName)) {
@@ -678,11 +663,10 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
         }
         refresh();
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Saves the skins you have now under this name.");
+    rice::help("Create", "skins");
 
     const auto& inUse = config.getLoadedSkins();
-    if (std::ranges::any_of(skins, [&](const auto& name) { return isAsked(text(name)); }))
+    if (std::ranges::any_of(skins, [&](const auto& name) { return isAsked("file " + text(name)); }))
         ImGui::TextUnformatted("Your changes aren't saved. Click again to drop them.");
     else if (problem[0] != '\0')
         ImGui::TextUnformatted(problem);

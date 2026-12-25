@@ -617,16 +617,16 @@ static bool windowOpen = false;
 
 void inventory_changer::InventoryChanger::menuBarItem() noexcept
 {
-    if (ImGui::MenuItem("Inventory Changer")) {
+    if (ImGui::MenuItem("Skins")) {
         windowOpen = true;
-        ImGui::SetWindowFocus("Inventory Changer");
-        ImGui::SetWindowPos("Inventory Changer", { 100.0f, 100.0f });
+        ImGui::SetWindowFocus("Skins");
+        ImGui::SetWindowPos("Skins", { 100.0f, 100.0f });
     }
 }
 
 void inventory_changer::InventoryChanger::tabItem(const Memory& memory) noexcept
 {
-    if (ImGui::BeginTabItem("Inventory Changer")) {
+    if (ImGui::BeginTabItem("Skins")) {
         drawGUI(memory, true);
         ImGui::EndTabItem();
     }
@@ -714,13 +714,31 @@ constexpr Side noTeam[]{ { "on", csgo::Team::None } };
     return slot > 0 && slot < 0xFF ? std::make_optional(static_cast<Loadout::Slot>(slot)) : std::nullopt;
 }
 
-[[nodiscard]] bool isWorn(const BackendSimulator& backend, const Memory& memory, ItemIterator item, csgo::Team team) noexcept
+// what findSkinForWeapon() finds, for all weapons at once: the list asks for every item in every frame
+using NewestSkins = std::unordered_map<WeaponId, ItemIterator>;
+
+[[nodiscard]] NewestSkins findNewestSkins(const BackendSimulator& backend)
+{
+    NewestSkins newest;
+    const auto& inventory = backend.getInventory();
+    for (auto it = inventory.begin(); it != inventory.end(); ++it) {
+        if (it->gameItem().isSkin() && backend.getItemID(it) == inventory_changer::ItemId{})
+            newest.insert_or_assign(it->gameItem().getWeaponID(), it);
+    }
+    return newest;
+}
+
+[[nodiscard]] bool isWorn(const BackendSimulator& backend, const Memory& memory, const NewestSkins& newestSkins, ItemIterator item, csgo::Team team) noexcept
 {
     const auto& gameItem = item->gameItem();
     const auto slot = getSlot(memory, gameItem, team);
     if (!slot.has_value())
         return false;
-    return (isWeaponSkin(gameItem) ? getWeaponSkin(backend, team, *slot, gameItem.getWeaponID()) : getItemFromLoadout(backend.getLoadout(), team, *slot)) == item;
+    const auto inSlot = getItemFromLoadout(backend.getLoadout(), team, *slot);
+    if (!isWeaponSkin(gameItem) || (inSlot.has_value() && (*inSlot)->gameItem().getWeaponID() == gameItem.getWeaponID()))
+        return inSlot == item;
+    const auto newest = newestSkins.find(gameItem.getWeaponID()); // see getWeaponSkin()
+    return newest != newestSkins.end() && newest->second == item;
 }
 
 void wear(BackendSimulator& backend, const Memory& memory, ItemIterator item, csgo::Team team)
@@ -897,7 +915,7 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
         if (!windowOpen)
             return;
         ImGui::SetNextWindowSize({ 700.0f, 400.0f });
-        if (!ImGui::Begin("Inventory Changer", &windowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        if (!ImGui::Begin("Skins", &windowOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
             ImGui::End();
             return;
         }
@@ -922,9 +940,11 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
 
     if (rice::chip(("my skins (" + std::to_string(backend.getInventory().size()) + ")###my skins").c_str(), !isInAddMode))
         switchTo(false);
+    rice::help("my skins", "skins");
     ImGui::SameLine();
     if (rice::chip("add skins", isInAddMode))
         switchTo(true);
+    rice::help("add skins", "skins");
     ImGui::SameLine();
     const char* const button = isInAddMode ? "Add all in list" : "Refresh";
     ImGui::SetNextItemWidth(-(buttonWidth(button) + style.ItemSpacing.x));
@@ -932,10 +952,10 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
         filterUpper = Helpers::ToUpperConverter{}.toUpper(Helpers::toWideString(filter));
         filterChanged = true;
     }
+    rice::help("search", "skins");
     ImGui::SameLine();
     const bool buttonClicked = ImGui::Button(button);
-    if (!isInAddMode && ImGui::IsItemHovered())
-        ImGui::SetTooltip("Loads the skins of the weapons in the game again.");
+    rice::help(button, "skins");
 
     for (int i = 0; i < IM_ARRAYSIZE(categoryNames); ++i) {
         if (isInAddMode && static_cast<Category>(i) == Category::Used)
@@ -946,12 +966,15 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
             category = static_cast<Category>(i);
             filterChanged = true;
         }
+        rice::help("category", "skins");
     }
 
     const auto passesFilter = [&gameItemStorage, &weaponNames](const game_items::Item& item) {
         if (category != Category::All && category != Category::Used && getCategory(item) != category)
             return false;
         for (const auto word : ranges::views::split(filterUpper, L' ')) {
+            if (word.empty())
+                continue; // after a space
             if (ranges::search(weaponNames.getWeaponNameUpper(item.getWeaponID()), word).empty() && ranges::search(getItemName(gameItemStorage, item).forSearch, word).empty())
                 return false;
         }
@@ -982,6 +1005,7 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
         if (buttonClicked) {
             for (const auto& [_, gameItem] : shown)
                 add(*gameItem);
+            scheduleHudUpdate();
         }
 
         if (ImGui::BeginChild("##scrollarea", ImVec2{ 0.0f, 0.0f })) {
@@ -1001,6 +1025,7 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
                     placeInRow(pos, width, addWidth + 86.0f);
                     ImGui::SetNextItemWidth(80.0f);
                     ImGui::InputInt("##count", &toAddCount[i]);
+                    rice::help("count", "skins");
                     toAddCount[i] = (std::clamp)(toAddCount[i], 1, 1000);
 
                     placeInRow(pos, width, addWidth);
@@ -1013,8 +1038,7 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
                         toAddCount[i] = 1;
                         scheduleHudUpdate();
                     }
-                    if (ImGui::IsItemHovered() && !getSides(*gameItem).empty())
-                        ImGui::SetTooltip("Adds it to your skins and wears it.");
+                    rice::help(getSides(*gameItem).empty() ? "Add only" : "Add", "skins");
 
                     ImGui::SetCursorScreenPos(next);
                     ImGui::PopID();
@@ -1028,12 +1052,13 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
             scheduleHudUpdate();
 
         const auto& inventory = backend.getInventory();
+        const auto newestSkins = findNewestSkins(backend);
         static std::vector<ItemIterator> shown; // only valid in this frame
         shown.clear();
         for (auto it = inventory.begin(); it != inventory.end(); ++it) {
             if (it->getState() != inventory::Item::State::Default || !passesFilter(it->gameItem()))
                 continue;
-            if (category == Category::Used && std::ranges::none_of(getSides(it->gameItem()), [&](const auto& side) { return isWorn(backend, memory, it, side.team); }))
+            if (category == Category::Used && std::ranges::none_of(getSides(it->gameItem()), [&](const auto& side) { return isWorn(backend, memory, newestSkins, it, side.team); }))
                 continue;
             shown.push_back(it);
         }
@@ -1076,11 +1101,12 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
                     placeInRow(pos, width, deleteWidth);
                     if (ImGui::Button("Delete"))
                         toDelete = item;
+                    rice::help("Delete skin", "skins");
 
                     const auto terroristsAt = deleteWidth + 14.0f + buttonWidth("t");
                     const auto counterTerroristsAt = terroristsAt + 6.0f + buttonWidth("ct");
                     for (const auto& side : getSides(gameItem)) {
-                        const bool worn = isWorn(backend, memory, item, side.team);
+                        const bool worn = isWorn(backend, memory, newestSkins, item, side.team);
                         placeInRow(pos, width, side.team == csgo::Team::TT ? terroristsAt : counterTerroristsAt);
                         const bool clicked = rice::chip(side.name, worn);
                         // a weapon always has the newest skin made for it, unless another one is chosen
@@ -1090,8 +1116,7 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
                             wearTeam = side.team;
                             takeOff = worn;
                         }
-                        if (ImGui::IsItemHovered())
-                            ImGui::SetTooltip(!worn ? "Not worn, click to wear it" : canTakeOff ? "Worn, click to take it off" : "Worn. Click another skin of this weapon to change it.");
+                        rice::tip(!worn ? "Not worn, click to wear it" : canTakeOff ? "Worn, click to take it off" : "Worn. Click another skin of this weapon to change it.");
                     }
 
                     ImGui::SetCursorScreenPos(next);

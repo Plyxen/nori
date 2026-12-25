@@ -74,6 +74,11 @@ namespace rice
     bool chip(const char* label, bool on) noexcept;
     void nextChip(const char* label) noexcept; // on the same line if there is room for this one, otherwise on the next
 
+    // What a setting does, shown when the mouse rests on it. The texts are in MenuHelp.h and rows of a group find theirs on
+    // their own. For everything else call one of these after the widget.
+    void help(const char* name, const char* group = "") noexcept;
+    void tip(const char* text) noexcept;
+
     // The heading of a HUD window without a title bar: "# title" and a line under it
     void hudTitle(const char* title) noexcept;
 

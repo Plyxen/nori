@@ -461,8 +461,6 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
 
     rice::beginGroup("Anti-aim", 0);
     rice::toggle("Enabled", &enabled);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Fake view angles so enemies see the wrong aim direction.\nShots are never faked: the real angles are kept while firing.");
     rice::row("Pitch");
     ImGui::Combo("##Pitch", &pitch, "Off\0Down\0Up\0Jitter\0");
     rice::row("Yaw");
@@ -474,31 +472,19 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
         ImGui::SliderFloat("##Yaw jitter", &yawJitter, 0.0f, 90.0f, "%.0f deg");
     }
     rice::toggle("At targets", &atTargets);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Measures the yaw from the enemy closest to your crosshair instead of from your view.");
     rice::toggle("Freestanding", &freestanding);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Turns sideways when that hides your head behind a wall.");
     ImGui::TextDisabled("Angles are real on the ticks you shoot.");
     rice::endGroup();
 
     rice::beginGroup("Desync", 1);
     rice::toggle("Desync", &desync);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Turns your body away from the yaw others see, up to 58 degrees.\nHolds back every other command to do it.");
     if (desync) {
         rice::row("Side");
         ImGui::Combo("##Side", &desyncSide, "Left\0Right\0Jitter\0Auto\0Random\0");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Auto: the side where a wall hides your head.\nRandom: somewhere else in every packet, so no resolver can learn it.");
         rice::row("Amount");
         ImGui::SliderFloat("##Amount", &desyncAmount, 0.0f, 100.0f, "%.0f%%");
         rice::toggle("Break lower body yaw", &breakLowerBodyYaw);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("While you stand still, turns the lower body to the other side, so the enemy's game shows you the wrong way round.");
         rice::toggle("Switch side when shot at", &switchWhenShotAt);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Changes the side after every bullet that comes close to you.");
     }
     ImGui::hotkeyRow("Invert side", invertKey);
     rice::endGroup();
@@ -512,8 +498,6 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
 
     rice::beginGroup("Spin", 0);
     rice::toggle("Spinbot", &spinbot);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Forces Pitch = Down and Yaw = Spin.");
     rice::row("Spin speed");
     ImGui::SliderFloat("##Spin speed", &spinSpeed, -90.0f, 90.0f, "%.0f deg/tick");
     ImGui::TextDisabled("Spinbot overrides pitch/yaw.");
@@ -523,8 +507,6 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
 
     rice::beginGroup("Indicators", 1);
     rice::toggle("Show direction", &showDirection);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draws your fake aim direction (white) and real view direction (grey) around your player.");
     rice::endGroup();
 
     rice::endColumns();
