@@ -4,6 +4,7 @@
 
 #include <RetSpoof/RetSpoofInvoker.h>
 #include <CSGO/Client.h>
+#include <CSGO/ClientLeafSystem.h>
 #include <CSGO/EntityList.h>
 #include <CSGO/GameMovement.h>
 #include <CSGO/Prediction.h>
@@ -33,6 +34,11 @@ public:
     [[nodiscard]] auto getPrediction() const noexcept
     {
         return csgo::Prediction::from(retSpoofInvoker, std::get<csgo::PredictionPOD*>(pods));
+    }
+
+    [[nodiscard]] auto getLeafSystem() const noexcept
+    {
+        return csgo::ClientLeafSystem::from(retSpoofInvoker, std::get<csgo::ClientLeafSystemPOD*>(pods));
     }
 
 private:

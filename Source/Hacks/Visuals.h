@@ -49,7 +49,7 @@ public:
     void updateBrightness(bool unhooking) noexcept;
     void removeGrass(csgo::FrameStage stage) noexcept;
     void remove3dSky(bool unhooking) noexcept;
-    void removeShadows() noexcept;
+    void removeShadows(bool inGame) noexcept;
     void applyZoom(csgo::FrameStage stage) noexcept;
     void applyScreenEffects() noexcept;
     void hitEffect(const csgo::GameEvent* event = nullptr) noexcept;

@@ -4,6 +4,7 @@
 #include <iterator>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "Platform/Macros/IsPlatform.h"
@@ -574,6 +575,13 @@ void GUI::drawStyleGroup(Config& config, int column) noexcept
 // On the page with the configs and above the list of skins
 void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory, Config& config) noexcept
 {
+    auto& inventoryChanger = config.getFeatures().inventoryChanger;
+    const auto lock = inventoryChanger.lockForMenu();
+    if (!lock.owns_lock()) {
+        ImGui::TextDisabled("One moment..");
+        return;
+    }
+
     static std::u8string newName;
     static const char* problem = ""; // of the last click
     static std::string askedFor; // what has to be clicked again
@@ -586,7 +594,7 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
         timeToNextSkinRefresh = 0.5f;
     };
     timeToNextSkinRefresh -= ImGui::GetIO().DeltaTime;
-    if (timeToNextSkinRefresh <= 0.0f)
+    if (static unsigned seen = 0; timeToNextSkinRefresh <= 0.0f || std::exchange(seen, inventoryChanger.changeCount()) != inventoryChanger.changeCount())
         refresh();
 
     const auto text = [](const std::u8string& name) { return std::string{ name.begin(), name.end() }; };
@@ -602,7 +610,6 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
     const auto dangerousButton = [&](const char* label) {
         return ImGui::Button((std::string{ isAsked(label) ? "Sure?" : label } + "###" + label).c_str(), { buttonWidth(label), 0.0f }) && confirm(label);
     };
-    auto& inventoryChanger = config.getFeatures().inventoryChanger;
 
     ImGui::PushID("skin files");
     ImGui::PushID("files");
@@ -643,9 +650,10 @@ void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory,
         ImGui::SameLine();
     }
     if (dangerousButton("Remove all")) {
-        inventoryChanger.reset(memory);
-        inventoryChanger.scheduleHudUpdate();
-        refresh();
+        inventoryChanger.changeLater([&inventoryChanger, &memory] {
+            inventoryChanger.reset(memory);
+            inventoryChanger.scheduleHudUpdate();
+        });
     }
     rice::help("Remove all", "skins");
 

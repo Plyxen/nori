@@ -432,20 +432,20 @@ void Visuals::remove3dSky(bool unhooking) noexcept
     setting.update(csgo::ConVar::from(retSpoofGadgets->client, sky), no3dSky && !unhooking, 0);
 }
 
-void Visuals::removeShadows() noexcept
+void Visuals::removeShadows(bool inGame) noexcept
 {
-    // Turning the shadows on again makes the game reload the whole map, that takes several seconds.
-    // So this only happens when the option gets turned off, and not when unhooking.
+    // Turning the shadows on again makes the game reload the whole map, it stands still for several seconds.
+    // So that waits until the map is over, and doesn't happen when unhooking.
     static const auto shadows = interfaces.getCvar().findVar(csgo::cl_csm_enabled);
     if (!shadows)
         return;
     const auto setting = csgo::ConVar::from(retSpoofGadgets->client, shadows);
     static bool removed = false;
     if (noShadows) {
-        if (setting.getInt() != 0)
+        if (inGame && setting.getInt() != 0)
             setting.setValue(0);
-        removed = true; // also if an earlier copy has set it, players can't do it themselves
-    } else if (removed) {
+        removed = removed || inGame; // also if an earlier copy has set it, players can't do it themselves
+    } else if (removed && !inGame) {
         setting.setValue(1);
         removed = false;
     }

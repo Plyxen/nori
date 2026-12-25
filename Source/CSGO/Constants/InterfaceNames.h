@@ -7,6 +7,7 @@ constexpr auto VClient = "VClient018";
 constexpr auto VClientEntityList = "VClientEntityList003";
 constexpr auto GameMovement = "GameMovement001";
 constexpr auto VClientPrediction = "VClientPrediction001";
+constexpr auto ClientLeafSystem = "ClientLeafSystem002";
 constexpr auto VEngineClient = "VEngineClient014";
 constexpr auto EngineTraceClient = "EngineTraceClient004";
 constexpr auto GAMEEVENTSMANAGER = "GAMEEVENTSMANAGER002";

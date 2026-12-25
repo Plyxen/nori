@@ -43,6 +43,7 @@ struct ImGui_ImplDX9_State {
     int                      vertexBufferSize = 5000, indexBufferSize = 10000;
     ComPtr<IDirect3DVertexShader9> vertexShader;
     ComPtr<IDirect3DVertexDeclaration9> vertexDeclaration;
+    ComPtr<IDirect3DStateBlock9> stateBlock;
 };
 
 static ImGui_ImplDX9_State* g_dx9State = NULL;
@@ -61,6 +62,7 @@ static ImGui_ImplDX9_State* ImGui_ImplDX9_GetState()
 #define g_IndexBufferSize   (g_dx9State->indexBufferSize)
 #define vertexShader        (g_dx9State->vertexShader)
 #define vertexDeclaration   (g_dx9State->vertexDeclaration)
+#define g_StateBlock        (g_dx9State->stateBlock)
 
 static void ImGui_ImplDX9_SetupRenderState(ImDrawData* draw_data)
 {
@@ -146,8 +148,8 @@ void ImGui_ImplDX9_RenderDrawData(ImDrawData* draw_data)
     }
 
     // Backup the DX9 state
-    ComPtr<IDirect3DStateBlock9> d3d9_state_block;
-    if (g_pd3dDevice->CreateStateBlock(D3DSBT_ALL, d3d9_state_block.GetAddressOf()) != D3D_OK || d3d9_state_block->Capture() != D3D_OK)
+    // (one block for all frames, making a new one takes as long as the drawing itself)
+    if ((!g_StateBlock && g_pd3dDevice->CreateStateBlock(D3DSBT_ALL, g_StateBlock.GetAddressOf()) != D3D_OK) || g_StateBlock->Capture() != D3D_OK)
         return;
 
     ImDrawVert* vtx_dst;
@@ -209,7 +211,7 @@ void ImGui_ImplDX9_RenderDrawData(ImDrawData* draw_data)
     }
 
     // Restore the DX9 state
-    d3d9_state_block->Apply();
+    g_StateBlock->Apply();
 }
 
 bool ImGui_ImplDX9_Init(IDirect3DDevice9* device)
@@ -308,6 +310,7 @@ void ImGui_ImplDX9_InvalidateDeviceObjects()
     if (g_pVB) { g_pVB->Release(); g_pVB = NULL; }
     if (g_pIB) { g_pIB->Release(); g_pIB = NULL; }
     vertexShader.Reset();
+    g_StateBlock.Reset();
     ImGui_ImplDX9_DestroyFontsTexture();
 }
 

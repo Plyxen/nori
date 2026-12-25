@@ -80,6 +80,7 @@ struct Networkable : GameClass<Networkable, NetworkablePOD> {
 struct Renderable : GameClass<Renderable, RenderablePOD> {
 #if IS_WIN32()
     VIRTUAL_METHOD(bool, shouldDraw, 3, (), ())
+    VIRTUAL_METHOD(std::uint16_t&, renderHandle, 7, (), ())
 #endif
 
     VIRTUAL_METHOD(const Model*, getModel, 8, (), ())

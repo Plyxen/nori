@@ -8,6 +8,7 @@
 namespace csgo
 {
     struct ClientPOD;
+    struct ClientLeafSystemPOD;
     struct EntityListPOD;
     struct GameMovementPOD;
     struct PredictionPOD;
@@ -17,7 +18,8 @@ using ClientInterfacesPODs = std::tuple<
     csgo::ClientPOD*,
     csgo::EntityListPOD*,
     csgo::GameMovementPOD*,
-    csgo::PredictionPOD*
+    csgo::PredictionPOD*,
+    csgo::ClientLeafSystemPOD*
 >;
 
 [[nodiscard]] inline ClientInterfacesPODs createClientInterfacesPODs(InterfaceFinderWithLog clientInterfaceFinder)
@@ -27,6 +29,7 @@ using ClientInterfacesPODs = std::tuple<
         static_cast<csgo::ClientPOD*>(clientInterfaceFinder(VClient)),
         static_cast<csgo::EntityListPOD*>(clientInterfaceFinder(VClientEntityList)),
         static_cast<csgo::GameMovementPOD*>(clientInterfaceFinder(GameMovement)),
-        static_cast<csgo::PredictionPOD*>(clientInterfaceFinder(VClientPrediction))
+        static_cast<csgo::PredictionPOD*>(clientInterfaceFinder(VClientPrediction)),
+        static_cast<csgo::ClientLeafSystemPOD*>(clientInterfaceFinder(ClientLeafSystem))
     };
 }

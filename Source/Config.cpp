@@ -832,11 +832,14 @@ bool Config::loadSkins(const Memory& memory, const std::u8string& name) noexcept
     if (!j.is_object())
         return false;
 
-    features.inventoryChanger.reset(memory);
-    fromJson(j, features.inventoryChanger);
-    features.inventoryChanger.scheduleHudUpdate();
-    loadedSkins = name;
-    savedSkins = std::move(j);
+    // see InventoryChanger::lockForMenu(), the name and the saved skins are read together with the items
+    features.inventoryChanger.changeLater([this, &memory, name, j = std::move(j)]() mutable {
+        features.inventoryChanger.reset(memory);
+        fromJson(j, features.inventoryChanger);
+        features.inventoryChanger.scheduleHudUpdate();
+        loadedSkins = name;
+        savedSkins = std::move(j);
+    });
     return true;
 }
 

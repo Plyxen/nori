@@ -741,6 +741,19 @@ using NewestSkins = std::unordered_map<WeaponId, ItemIterator>;
     return newest != newestSkins.end() && newest->second == item;
 }
 
+// The item could be gone by the time a change of the menu is made
+[[nodiscard]] std::optional<ItemIterator> findItem(const BackendSimulator& backend, const inventory_changer::inventory::Item* item)
+{
+    const auto& inventory = backend.getInventory();
+    const auto it = std::ranges::find_if(inventory, [item](const auto& other) { return std::to_address(&other) == item; });
+    return it != inventory.end() ? std::optional<ItemIterator>{ it } : std::nullopt;
+}
+
+ItemIterator addItem(BackendSimulator& backend, const inventory_changer::game_items::Item& gameItem)
+{
+    return backend.getInventoryHandler().addItem(inventory_changer::inventory::Item{ gameItem, backend.getItemGenerator().createDefaultItemProperties(gameItem) }, true);
+}
+
 void wear(BackendSimulator& backend, const Memory& memory, ItemIterator item, csgo::Team team)
 {
     const auto& gameItem = item->gameItem();
@@ -909,6 +922,33 @@ void InventoryChanger::scheduleHudUpdate() noexcept
     fullUpdateWanted = true;
 }
 
+InventoryChanger::Lock InventoryChanger::lockForMenu() const
+{
+    return Lock{ sync->items, std::chrono::milliseconds{ 20 } };
+}
+
+void InventoryChanger::changeLater(std::function<void()> change)
+{
+    const std::scoped_lock lock{ sync->pending };
+    sync->changes.push_back(std::move(change));
+}
+
+void InventoryChanger::applyChanges()
+{
+    std::vector<std::function<void()>> changes;
+    {
+        const std::scoped_lock lock{ sync->pending };
+        changes.swap(sync->changes);
+    }
+    if (changes.empty())
+        return;
+
+    const auto lock = lockForGame();
+    for (const auto& change : changes)
+        change();
+    ++sync->changeCount;
+}
+
 void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
 {
     if (!contentOnly) {
@@ -919,6 +959,14 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
             ImGui::End();
             return;
         }
+    }
+
+    const auto lock = lockForMenu();
+    if (!lock.owns_lock()) {
+        ImGui::TextDisabled("One moment..");
+        if (!contentOnly)
+            ImGui::End();
+        return;
     }
 
     static std::string filter;
@@ -998,14 +1046,12 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
                 shown.emplace_back(i, &gameItem);
         }
 
-        const auto add = [this](const game_items::Item& gameItem) {
-            return backend.getInventoryHandler().addItem(inventory::Item{ gameItem, backend.getItemGenerator().createDefaultItemProperties(gameItem) }, true);
-        };
-
         if (buttonClicked) {
-            for (const auto& [_, gameItem] : shown)
-                add(*gameItem);
-            scheduleHudUpdate();
+            changeLater([this, items = shown] {
+                for (const auto& [_, gameItem] : items)
+                    addItem(backend, *gameItem);
+                scheduleHudUpdate();
+            });
         }
 
         if (ImGui::BeginChild("##scrollarea", ImVec2{ 0.0f, 0.0f })) {
@@ -1030,13 +1076,15 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
 
                     placeInRow(pos, width, addWidth);
                     if (ImGui::Button("Add")) {
-                        for (int j = 1; j < toAddCount[i]; ++j)
-                            add(*gameItem);
-                        const auto added = add(*gameItem);
-                        for (const auto& side : getSides(*gameItem))
-                            wear(backend, memory, added, side.team);
+                        changeLater([this, &memory, gameItem = gameItem, count = toAddCount[i]] {
+                            for (int j = 1; j < count; ++j)
+                                addItem(backend, *gameItem);
+                            const auto added = addItem(backend, *gameItem);
+                            for (const auto& side : getSides(*gameItem))
+                                wear(backend, memory, added, side.team);
+                            scheduleHudUpdate();
+                        });
                         toAddCount[i] = 1;
-                        scheduleHudUpdate();
                     }
                     rice::help(getSides(*gameItem).empty() ? "Add only" : "Add", "skins");
 
@@ -1049,7 +1097,7 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
         ImGui::EndChild();
     } else {
         if (buttonClicked)
-            scheduleHudUpdate();
+            changeLater([this] { scheduleHudUpdate(); });
 
         const auto& inventory = backend.getInventory();
         const auto newestSkins = findNewestSkins(backend);
@@ -1128,14 +1176,23 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
         ImGui::EndChild();
 
         if (toDelete.has_value()) {
-            backend.getItemRemovalHandler()(*toDelete);
-            scheduleHudUpdate();
+            changeLater([this, wanted = std::to_address(*toDelete)] {
+                if (const auto item = findItem(backend, wanted); item.has_value()) {
+                    backend.getItemRemovalHandler()(*item);
+                    scheduleHudUpdate();
+                }
+            });
         } else if (toWear.has_value()) {
-            if (takeOff)
-                backend.getLoadoutHandler().unequipItem(*toWear, wearTeam);
-            else
-                wear(backend, memory, *toWear, wearTeam);
-            scheduleHudUpdate();
+            changeLater([this, &memory, wanted = std::to_address(*toWear), wearTeam, takeOff] {
+                const auto item = findItem(backend, wanted);
+                if (!item.has_value())
+                    return;
+                if (takeOff)
+                    backend.getLoadoutHandler().unequipItem(*item, wearTeam);
+                else
+                    wear(backend, memory, *item, wearTeam);
+                scheduleHudUpdate();
+            });
         }
     }
 
@@ -1402,6 +1459,8 @@ void InventoryChanger::run(const Memory& memory, csgo::FrameStage stage) noexcep
     if (stage != csgo::FrameStage::RENDER_START)
         return;
 
+    applyChanges();
+
     const auto localInventory = csgo::CSPlayerInventory::from(retSpoofGadgets->client, memory.inventoryManager.getLocalInventory());
     if (localInventory.getPOD() == nullptr)
         return;
@@ -1414,7 +1473,10 @@ void InventoryChanger::run(const Memory& memory, csgo::FrameStage stage) noexcep
     applyMedal(memory, backend.getLoadout());
 
     processEquipRequests(memory, gameInventory.getEconItemViewFunctions());
-    backend.run(gameInventory, std::chrono::milliseconds{ 300 });
+    if (backend.hasPendingResponses()) {
+        const auto lock = lockForGame();
+        backend.run(gameInventory, std::chrono::milliseconds{ 300 });
+    }
 
     // New items can be worn once their responses are through. The game has to load everything again after that,
     // what you already hold would get the paint of the old model and the gloves over the default ones.
@@ -1463,6 +1525,7 @@ void InventoryChanger::onRoundMVP(const csgo::GameEvent& event)
         return;
 
     if (music->statTrak > -1) {
+        const auto lock = lockForGame();
         event.setInt("musickitmvps", music->statTrak + 1);
         backend.getItemModificationHandler().updateStatTrak(item, music->statTrak + 1);
     }
@@ -1491,8 +1554,10 @@ void InventoryChanger::updateStatTrak(const csgo::GameEvent& event)
     if (!skin)
         return;
 
-    if (skin->statTrak > -1)
+    if (skin->statTrak > -1) {
+        const auto lock = lockForGame();
         backend.getItemModificationHandler().updateStatTrak(item, skin->statTrak + 1);
+    }
 }
 
 void InventoryChanger::overrideHudIcon(const Memory& memory, const csgo::GameEvent& event)
@@ -1535,6 +1600,7 @@ void InventoryChanger::overrideHudIcon(const Memory& memory, const csgo::GameEve
 
 void InventoryChanger::getArgAsStringHook(const PanoramaMarshallHelperHooks& panoramaMarshallHelperHooks, const Memory& memory, const char* string, ReturnAddress returnAddress, void* params)
 {
+    const auto lock = lockForGame();
     if (returnAddress == returnAddresses.useToolGetArgAsString) {
         const auto toolItemID = stringToUint64(string);
         const auto destItemIdString = panoramaMarshallHelperHooks.getOriginalGetArgAsString()(memory.panoramaMarshallHelper, params, 1);
@@ -1705,6 +1771,7 @@ void InventoryChanger::onUserTextMsg(const Memory& memory, const void*& data, in
 
 void InventoryChanger::onItemEquip(csgo::Team team, int slot, std::uint64_t& itemID)
 {
+    const auto lock = lockForGame();
     if (const auto itemOptional = backend.itemFromID(ItemId{ itemID }); itemOptional.has_value()) {
         const auto& itemIterator = *itemOptional;
 
@@ -1754,6 +1821,7 @@ void InventoryChanger::fixKnifeAnimation(const csgo::Entity& viewModelWeapon, lo
 
 void InventoryChanger::reset(const Memory& memory)
 {
+    const auto lock = lockForGame();
     clearInventory(backend);
     backend.getPickEmHandler().clearPicks();
     backend.run(gameInventory, std::chrono::milliseconds{ 0 });
@@ -1766,6 +1834,7 @@ void InventoryChanger::placePickEmPick(csgo::Tournament tournament, std::uint16_
         return;
 
     const auto tournamentTeam = getGameItemLookup().getStorage().getStickerKit(*sticker).tournamentTeam;
+    const auto lock = lockForGame();
     backend.getPickEmHandler().pickSticker(backend::PickEm::PickPosition{ tournament, group, indexInGroup }, tournamentTeam);
 }
 

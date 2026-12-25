@@ -47,6 +47,13 @@ void Glow::render(const EngineInterfaces& engineInterfaces, const ClientInterfac
 
     Glow::clearCustomObjects();
 
+    // going through all entities takes a while, after the last glow is turned off it is done once more
+    const auto isOn = [](const GlowItem& item) noexcept { return item.enabled; };
+    const bool anyOn = std::ranges::any_of(glow, isOn, [](const auto& item) -> const GlowItem& { return item.second; })
+        || std::ranges::any_of(playerGlowConfig, [&isOn](const auto& item) { return isOn(item.second.all) || isOn(item.second.visible) || isOn(item.second.occluded); });
+    if (static bool wasOn = false; !std::exchange(wasOn, anyOn) && !anyOn)
+        return;
+
     if (glowToggleKey.isSet()) {
         if (!glowToggleKey.isToggled() && !glowHoldKey.isDown())
             return;
