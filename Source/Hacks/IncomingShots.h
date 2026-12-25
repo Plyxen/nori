@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <CSGO/Vector.h>
@@ -17,6 +18,7 @@ struct Shot {
     float time = 0.0f;
     float beside = 0.0f;  // how far the bullet's line passes from our head, in units
     bool stopped = false; // it hit something before it got to us
+    bool hit = false;
 };
 
 struct Path {
@@ -54,12 +56,12 @@ public:
     // Further away than this it wasn't meant for us
     static constexpr float close = 40.0f;
 
-    // every impact of one bullet, and every pellet of a shotgun, arrives at the same time
+    // every impact of one bullet, and every pellet of a shotgun, arrives at about the same time
     void impact(int shooter, const Path& path, float time)
     {
         if (path.besideBody > close)
             return;
-        if (const auto shot = find(shooter, time); shot != shots.end()) {
+        if (const auto shot = find(shooter, time); shot != shots.end()) { // may have hit us already and gone on
             shot->beside = (std::min)(shot->beside, path.besideHead);
             shot->stopped = shot->stopped && path.stopped; // it went through what it hit first
         } else if (shots.size() < 64) {
@@ -67,25 +69,27 @@ public:
         }
     }
 
-    // the damage arrives together with the impacts or right after them
-    void hurt(int shooter, float time) noexcept
+    // The damage arrives before, between or after the impacts. Returns false if this shot did some already, a shotgun's
+    // pellets do it one by one.
+    bool hurt(int shooter, float time)
     {
-        for (auto shot = shots.begin(); shot != shots.end(); ++shot) {
-            if (shot->shooter == shooter && time >= shot->time && time - shot->time < answerTime) {
-                shots.erase(shot);
-                return;
-            }
-        }
+        if (const auto shot = find(shooter, time); shot != shots.end())
+            return !std::exchange(shot->hit, true);
+        if (shots.size() < 64)
+            shots.push_back({ shooter, time, 0.0f, false, true });
+        return true;
     }
 
     // call until it returns nothing
     [[nodiscard]] std::optional<Shot> nextMiss(float time) noexcept
     {
-        if (shots.empty() || (time >= shots.front().time && time - shots.front().time < answerTime))
-            return std::nullopt;
-        const auto shot = shots.front();
-        shots.erase(shots.begin());
-        return shot;
+        while (!shots.empty() && (time < shots.front().time || time - shots.front().time >= answerTime)) {
+            const auto shot = shots.front();
+            shots.erase(shots.begin());
+            if (!shot.hit)
+                return shot;
+        }
+        return std::nullopt;
     }
 
     void clear() noexcept { shots.clear(); }
@@ -95,7 +99,7 @@ private:
 
     [[nodiscard]] std::vector<Shot>::iterator find(int shooter, float time) noexcept
     {
-        return std::find_if(shots.begin(), shots.end(), [&](const Shot& shot) { return shot.shooter == shooter && shot.time == time; });
+        return std::find_if(shots.begin(), shots.end(), [&](const Shot& shot) { return shot.shooter == shooter && time >= shot.time && time - shot.time < answerTime; });
     }
 
     std::vector<Shot> shots;

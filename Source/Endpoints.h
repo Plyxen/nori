@@ -87,7 +87,7 @@ void fireGameEvent(csgo::GameEventPOD* eventPointer)
         break;
     case fnv::hash(csgo::bullet_impact):
         globalContext->features->visuals.bulletTracer(event);
-        globalContext->features->misc.shotDebugOnImpact(event);
+        globalContext->features->misc.shotDebugOnImpact(event, globalContext->features->antiAim);
         break;
     }
 }

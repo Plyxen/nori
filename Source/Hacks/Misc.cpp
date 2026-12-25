@@ -2027,8 +2027,18 @@ void Misc::logMapTotals() noexcept
     mapTotals = { };
 }
 
-// What we and somebody who shot at us did. shotTime is when we heard of it; what they shot at is older, at least by our
-// ping. Theirs and how far back the server went for them isn't known, so the anti-aim is only about what they saw.
+float Misc::ping() const noexcept
+{
+    const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();
+    if (!netChannel)
+        return 0.0f;
+    const auto channel = csgo::NetworkChannel::from(retSpoofGadgets->client, netChannel);
+    return channel.getLatency(0) + channel.getLatency(1);
+}
+
+// What we and somebody who shot at us did. shotTime is when we heard of it. The server had a packet from our ping ago
+// then, and what they saw was older by their ping and their interpolation. Those aren't known, so the packets they may
+// have shot at are listed with their age.
 std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) const noexcept
 {
     if (!localPlayer)
@@ -2048,25 +2058,27 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
     if (autoPeekState.active)
         result += autoPeekState.returning ? ", auto peek going back" : ", auto peek";
 
-    float latency = 0.0f;
-    if (const auto netChannel = engineInterfaces.getEngine().getNetworkChannel()) {
-        const auto channel = csgo::NetworkChannel::from(retSpoofGadgets->client, netChannel);
-        latency = channel.getLatency(0) + channel.getLatency(1);
-    }
-
+    const float latency = ping();
     const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(enemy));
     const bool known = entity.getPOD() != nullptr && !entity.getNetworkable().isDormant();
-    const auto look = antiAim.lookAt(shotTime - latency);
-    if (!look.faked) {
-        result += antiAim.isEnabled() ? " | anti-aim: not on at that moment" : " | anti-aim: off";
+    if (!antiAim.isEnabled()) {
+        result += " | anti-aim: off";
     } else {
-        result += " | anti-aim:";
-        if (known) { // 0 is facing them, 180 is the back
-            std::snprintf(buffer, sizeof(buffer), " turned %+.0f deg away from them,", ServerBody::wrap(look.viewYaw - (entity.getAbsOrigin() - player.getAbsOrigin()).toAngle().y));
+        result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left):";
+        const auto looks = antiAim.looksBetween(shotTime - latency - 0.25f, shotTime - latency);
+        constexpr std::size_t most = 8;
+        for (std::size_t i = 0; i < looks.size() && i < most; ++i) {
+            const auto& look = looks[i];
+            std::snprintf(buffer, sizeof(buffer), "%s %.0f ms ", i ? "," : "", (shotTime - latency - look.time) * 1000.0f);
             result += buffer;
+            if (!look.faked) {
+                result += "real angles";
+            } else { // a view of 0 faces them, 180 is the back
+                const float toThem = known ? (entity.getAbsOrigin() - look.feet).toAngle().y : look.viewYaw;
+                std::snprintf(buffer, sizeof(buffer), "%+.0f %+.0f", ServerBody::wrap(look.viewYaw - toThem), look.bodyOffset);
+                result += buffer;
+            }
         }
-        std::snprintf(buffer, sizeof(buffer), " body %.0f deg to the %s", std::abs(look.bodyOffset), look.bodyOffset >= 0.0f ? "left" : "right");
-        result += buffer;
     }
     if (const std::string_view keys = antiAim.keysInUse(); !keys.empty())
         result += " (" + std::string{ keys } + ")";
@@ -2113,10 +2125,11 @@ void Misc::logDamageTaken(const csgo::GameEvent& event, const AntiAim& antiAim) 
     const int hitgroup = event.getInt("hitgroup");
     const auto time = memory.globalVars->realtime;
     if (isBullet(weapon)) {
-        incomingShots.hurt(attacker, time);
-        ++roundTotals.shotsAtUs;
-        ++roundTotals.hitsAtUs;
-        roundTotals.headsAtUs += hitgroup == 1;
+        if (incomingShots.hurt(attacker, time)) {
+            ++roundTotals.shotsAtUs;
+            ++roundTotals.hitsAtUs;
+            roundTotals.headsAtUs += hitgroup == 1;
+        }
     }
     char buffer[128];
     std::snprintf(buffer, sizeof(buffer), " for %d (%s) with %s, %d hp left", event.getInt("dmg_health"), hitgroupName(hitgroup), weapon.c_str(), event.getInt("health"));
@@ -2131,7 +2144,7 @@ void Misc::logIncomingShots(const AntiAim& antiAim) noexcept
             continue;
         char buffer[128];
         ++roundTotals.shotsAtUs;
-        std::snprintf(buffer, sizeof(buffer), " shot at us and missed, about %.0fu beside the head%s", shot->beside, shot->stopped ? ", it hit something before us" : "");
+        std::snprintf(buffer, sizeof(buffer), " shot at us and missed, about %.0fu or more beside the head%s", shot->beside, shot->stopped ? ", it hit something before us" : "");
         appendShotLog(nameOf(shot->shooter) + buffer + situation(shot->shooter, shot->time, antiAim));
     }
 }
@@ -2320,9 +2333,11 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
 
     if (isBullet(weapon)) { // the others do damage on their own while a shot is on its way
         if (const auto shot = shotTracker.hurt(memory.globalVars->realtime)) {
-            ++roundTotals.shots;
-            ++roundTotals.hits;
-            roundTotals.heads += hitgroup == 1;
+            if (shot->timesHurt == 1) {
+                ++roundTotals.shots;
+                ++roundTotals.hits;
+                roundTotals.heads += hitgroup == 1;
+            }
             if (const auto profile = profileOf(victim)) {
                 ++profile->shots;
                 ++profile->hits;
@@ -2342,7 +2357,7 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
     logEvent(buffer, details);
 }
 
-void Misc::shotDebugOnImpact(const csgo::GameEvent& event) noexcept
+void Misc::shotDebugOnImpact(const csgo::GameEvent& event, const AntiAim& antiAim) noexcept
 {
     if (!needsShotEvents() || !localPlayer)
         return;
@@ -2359,8 +2374,17 @@ void Misc::shotDebugOnImpact(const csgo::GameEvent& event) noexcept
     const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(shooter));
     if (shooter <= 0 || entity.getPOD() == nullptr || entity.getNetworkable().isDormant() || !entity.isOtherEnemy(memory, localPlayer.get()))
         return;
-    if (const auto path = incoming_shots::pathOf(entity.getEyePosition(), position, localPlayer.get().getAbsOrigin(), localPlayer.get().getEyePosition()))
-        incomingShots.impact(shooter, *path, memory.globalVars->realtime);
+
+    // moving, we were somewhere else when they shot: take the closest of the places they may have seen us at
+    const auto from = entity.getEyePosition();
+    const float now = memory.globalVars->realtime;
+    auto closest = incoming_shots::pathOf(from, position, localPlayer.get().getAbsOrigin(), localPlayer.get().getEyePosition());
+    for (const auto& look : antiAim.looksBetween(now - ping() - 0.25f, now)) {
+        if (const auto path = incoming_shots::pathOf(from, position, look.feet, look.head); path && (!closest || path->besideHead < closest->besideHead))
+            closest = path;
+    }
+    if (closest)
+        incomingShots.impact(shooter, *closest, now);
 }
 
 void Misc::shotDebugOnDeath(const csgo::GameEvent& event) noexcept

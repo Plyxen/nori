@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <random>
+#include <vector>
 
 #include <CSGO/Vector.h>
 #include "../InputUtil.h"
@@ -30,8 +31,10 @@ public:
         bool faked = false; // false: the anti-aim was off or we needed the real angles, for a shot for example
         float viewYaw = 0.0f;
         float bodyOffset = 0.0f; // of the body from the view, positive is to the left
+        csgo::Vector feet{ };
+        csgo::Vector head{ };
     };
-    [[nodiscard]] Look lookAt(float time) const noexcept;
+    [[nodiscard]] std::vector<Look> looksBetween(float from, float to) const; // the newest one first
     [[nodiscard]] const char* keysInUse() const noexcept; // "" if there are none
     void updateInput() noexcept;
 

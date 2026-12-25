@@ -132,7 +132,7 @@ public:
     void shotDebugAim(const AimInfo& aim) noexcept;
     void updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept;
     void shotDebugOnHurt(const csgo::GameEvent& event) noexcept;
-    void shotDebugOnImpact(const csgo::GameEvent& event) noexcept;
+    void shotDebugOnImpact(const csgo::GameEvent& event, const AntiAim& antiAim) noexcept;
     void shotDebugOnDeath(const csgo::GameEvent& event) noexcept;
     // these are only for the shot log
     void logDamageTaken(const csgo::GameEvent& event, const AntiAim& antiAim) noexcept;
@@ -187,6 +187,7 @@ private:
     void logMiss(const shot_tracker::Shot& shot) noexcept;
     void logCheats() noexcept;
     [[nodiscard]] std::string nameOf(int entityIndex) const noexcept;
+    [[nodiscard]] float ping() const noexcept; // seconds, there and back
     [[nodiscard]] std::string cheatOf(int entityIndex) const noexcept; // for the shot log, "" if nothing is known
     [[nodiscard]] std::string situation(int enemy, float shotTime, const AntiAim& antiAim) const noexcept;
     void logChangedSettings(int player) noexcept;

@@ -336,15 +336,16 @@ void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd, boo
     const auto animState = player.getAnimstate();
     serverBody.advance(memory.globalVars->serverTime(), cmd->viewangles.y, player.velocity().length2D(), player.getMaxDesyncAngle(), animState ? animState->stopToFullRunningFraction : 0.0f);
     if (sendPacket)
-        looks[looksSize++ % looks.size()] = { memory.globalVars->realtime, anglesFaked, cmd->viewangles.y, ServerBody::wrap(serverBody.feetYaw - cmd->viewangles.y) };
+        looks[looksSize++ % looks.size()] = { memory.globalVars->realtime, anglesFaked, cmd->viewangles.y, ServerBody::wrap(serverBody.feetYaw - cmd->viewangles.y), player.getAbsOrigin(), player.getEyePosition() };
 }
 
-AntiAim::Look AntiAim::lookAt(float time) const noexcept
+std::vector<AntiAim::Look> AntiAim::looksBetween(float from, float to) const
 {
-    Look result;
-    for (const auto& look : looks) {
-        if (look.time >= 0.0f && look.time <= time && look.time > result.time)
-            result = look;
+    std::vector<Look> result;
+    for (std::size_t i = 0; i < looks.size(); ++i) {
+        const auto& look = looks[(looksSize + looks.size() - 1 - i) % looks.size()];
+        if (look.time >= 0.0f && look.time >= from && look.time <= to)
+            result.push_back(look);
     }
     return result;
 }
