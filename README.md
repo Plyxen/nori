@@ -35,10 +35,6 @@ It is meant for legacy community servers without VAC. Loading it on a server wit
 |---|---|
 | <img src="docs/menu-esp.png" alt="The ESP page"> | <img src="docs/menu-skins.png" alt="The skins page with the ready-made grey and black set"> |
 
-**In the game**, with the ESP and chams of `Nori HvH` on a local server with bots:
-
-<img src="docs/game-esp.jpg" alt="Bots with boxes, names, weapons, skeletons and green chams" width="780">
-
 ## Install
 
 1. Download [`NoriLoader.exe`](https://github.com/Plyxen/nori/releases/latest/download/NoriLoader.exe).
