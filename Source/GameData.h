@@ -148,6 +148,7 @@ struct PlayerData : BaseData {
     csgo::Vector headMins, headMaxs;
     csgo::Vector origin;
     std::string activeWeapon;
+    const void* namedWeapon = nullptr; // the weapon info activeWeapon is the name of
     const char* cheat = nullptr; // see CheatRevealer.h
     std::vector<std::pair<csgo::Vector, csgo::Vector>> bones;
 };

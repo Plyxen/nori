@@ -250,7 +250,6 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     features->misc.antiAfkKick(cmd);
     features->misc.fastStop(cmd);
     features->misc.prepareRevolver(cmd);
-    features->visuals.removeShadows();
     features->misc.runReportbot();
     features->misc.bunnyHop(cmd);
     features->misc.autoStrafe(cmd);
@@ -389,6 +388,8 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
     if (static bool inGame = false; std::exchange(inGame, globalContext->getEngineInterfaces().getEngine().isInGame()) && !inGame)
         features->misc.forgetSlots();
 
+    features->visuals.removeShadows(globalContext->getEngineInterfaces().getEngine().isInGame());
+
     if (stage == csgo::FrameStage::START)
         features->misc.updateGrenadeWarnings();
 
@@ -424,6 +425,7 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
             features->visuals.removeVisualRecoil(stage);
             features->visuals.applyZoom(stage);
             features->misc.fixAnimationLOD(stage);
+            features->misc.updatePlayersBehindWalls(features->chams, stage);
         }
         features->misc.recordEnemyUpdates(stage);
         features->misc.runResolver(features->backtrack, stage);
@@ -492,7 +494,7 @@ void FASTCALL_CONV ClientModeHooks::overrideView(FASTCALL_THIS(csgo::ClientMode*
 
 int FASTCALL_CONV BspQueryHooks::listLeavesInBox(FASTCALL_THIS(void* thisptr), const csgo::Vector& mins, const csgo::Vector& maxs, unsigned short* list, int listMax) noexcept
 {
-    if (const auto newVectors = globalContext->features->misc.listLeavesInBoxHook(RETURN_ADDRESS(), FRAME_ADDRESS()))
+    if (const auto newVectors = globalContext->features->misc.listLeavesInBoxHook(globalContext->features->chams, RETURN_ADDRESS(), FRAME_ADDRESS()))
         return globalContext->hooks->bspQueryHooks.getOriginalListLeavesInBox()(thisptr, &newVectors->first, &newVectors->second, list, listMax);
     return globalContext->hooks->bspQueryHooks.getOriginalListLeavesInBox()(thisptr, &mins, &maxs, list, listMax);
 }

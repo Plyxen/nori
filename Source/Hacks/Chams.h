@@ -39,6 +39,7 @@ public:
 
     bool render(Backtrack& backtrack, void*, void*, const csgo::ModelRenderInfo&, csgo::matrix3x4*) noexcept;
     void updateInput() noexcept;
+    [[nodiscard]] bool showThroughWalls(const csgo::Entity& player) const noexcept;
 
     void setModelRenderHooks(const ModelRenderHooks* modelRenderHooks) noexcept
     {
@@ -74,6 +75,9 @@ public:
     void useThemeColors() noexcept;
 
 private:
+    [[nodiscard]] bool keysAllow() const noexcept;
+    [[nodiscard]] bool isOn(ChamsCategory category) const noexcept;
+    [[nodiscard]] ChamsCategory categoryOf(const csgo::Entity& player) const noexcept;
     void renderPlayer(Backtrack& backtrack, const csgo::Entity& player) noexcept;
     void renderWeapons() noexcept;
     void renderHands() noexcept;

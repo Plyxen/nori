@@ -1,6 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -95,6 +99,15 @@ public:
     void fixKnifeAnimation(const csgo::Entity& viewModelWeapon, long& sequence, Helpers::RandomGenerator& randomGenerator);
 
     void reset(const Memory& memory);
+    void stop(const Memory& memory); // takes everything off for the unload, nothing is changed after that
+
+    // The game changes and reads the items on its main thread, the menu is drawn on another one. So the menu leaves its
+    // changes for the main thread, and only looks at the items while it has this lock. Check that it got it: the menu
+    // doesn't wait long, the main thread could be waiting for it.
+    using Lock = std::unique_lock<std::recursive_timed_mutex>;
+    [[nodiscard]] Lock lockForMenu() const;
+    void changeLater(std::function<void()> change);
+    [[nodiscard]] unsigned changeCount() const noexcept { return sync->changeCount; }
 
     void drawGUI(const Memory& memory, bool contentOnly);
 
@@ -109,6 +122,16 @@ public:
     void clearUnusedItemIconTextures() noexcept;
 
 private:
+    struct Sync {
+        std::recursive_timed_mutex items;
+        std::mutex pending;
+        std::vector<std::function<void()>> changes; // guarded by pending
+        std::atomic<unsigned> changeCount = 0;
+        std::atomic<bool> stopped = false;
+    };
+
+    [[nodiscard]] Lock lockForGame() const { return Lock{ sync->items }; }
+    void applyChanges();
     void placePickEmPick(csgo::Tournament tournament, std::uint16_t group, std::uint8_t indexInGroup, csgo::StickerId stickerID);
 
     [[nodiscard]] auto getRequestBuilder()
@@ -121,6 +144,7 @@ private:
     OtherInterfaces otherInterfaces;
     backend::BackendSimulator backend;
     backend::RequestBuilderParams requestBuilderParams;
+    std::unique_ptr<Sync> sync = std::make_unique<Sync>(); // can't be moved itself
     bool panoramaCodeInXrayScanner = false;
     bool fullUpdateWanted = false;
     std::vector<char> userTextMsgBuffer;

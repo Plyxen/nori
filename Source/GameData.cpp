@@ -426,7 +426,9 @@ PlayerData::PlayerData(const EngineInterfaces& engineInterfaces, const OtherInte
 
 void PlayerData::update(const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const csgo::Entity& entity) noexcept
 {
-    name = entity.getPlayerName(interfaces, memory);
+    // the game puts the name together anew every time, that takes longer than everything else here
+    if (name.empty() || shouldUpdatePlayerVisibility(memory))
+        name = entity.getPlayerName(interfaces, memory);
     cheat = cheat_revealer::players.cheatOf(entity.getNetworkable().index(), entity.getUserId(engineInterfaces.getEngine()), memory.globalVars->realtime);
 
     dormant = entity.getNetworkable().isDormant();
@@ -464,8 +466,10 @@ void PlayerData::update(const EngineInterfaces& engineInterfaces, const OtherInt
 
     if (const auto weapon = csgo::Entity::from(retSpoofGadgets->client, entity.getActiveWeapon()); weapon.getPOD() != nullptr) {
         audible = audible || isEntityAudible(weapon.getNetworkable().index());
-        if (const auto weaponInfo = weapon.getWeaponData())
+        if (const auto weaponInfo = weapon.getWeaponData(); weaponInfo && weaponInfo != namedWeapon) {
+            namedWeapon = weaponInfo;
             activeWeapon = interfaces.getLocalize().findAsUTF8(weaponInfo->name);
+        }
     }
 
     if (!alive || !inViewFrustum)

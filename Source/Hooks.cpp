@@ -173,7 +173,7 @@ void Hooks::uninstall(Misc& misc, Glow& glow, Visuals& visuals, inventory_change
     Netvars::restore();
 
     glow.clearCustomObjects();
-    inventoryChanger.reset(memory);
+    inventoryChanger.stop(memory); // only does something if the main thread could not, while a map loads
 
 #if IS_WIN32()
     keyValuesSystemHooks.forceUninstall();

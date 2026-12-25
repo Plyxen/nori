@@ -35,6 +35,7 @@ class AntiAim;
 class GameEvent;
 struct ImDrawList;
 class EngineInterfaces;
+class Chams;
 class Glow;
 class Visuals;
 class Backtrack;
@@ -151,6 +152,7 @@ public:
     void knifebot(csgo::UserCmd* cmd, const csgo::EngineTrace& engineTrace) noexcept;
     void antiAfkKick(csgo::UserCmd* cmd) noexcept;
     void fixAnimationLOD(csgo::FrameStage stage) noexcept;
+    void updatePlayersBehindWalls(const Chams& chams, csgo::FrameStage stage) noexcept;
     void autoPistol(csgo::UserCmd* cmd) noexcept;
     void autoReload(csgo::UserCmd* cmd) noexcept;
     void revealRanks(csgo::UserCmd* cmd) noexcept;
@@ -170,7 +172,7 @@ public:
 
     bool isPlayingDemoHook(ReturnAddress returnAddress, std::uintptr_t frameAddress) const;
     const csgo::DemoPlaybackParameters* getDemoPlaybackParametersHook(ReturnAddress returnAddress, const csgo::DemoPlaybackParameters& demoPlaybackParameters) const;
-    std::optional<std::pair<csgo::Vector, csgo::Vector>> listLeavesInBoxHook(ReturnAddress returnAddress, std::uintptr_t frameAddress) const;
+    std::optional<std::pair<csgo::Vector, csgo::Vector>> listLeavesInBoxHook(const Chams& chams, ReturnAddress returnAddress, std::uintptr_t frameAddress) const;
     void dispatchUserMessageHook(csgo::UserMessageType type, int size, const void* data);
 
     void updateEventListeners(bool forceRemove = false) noexcept;

@@ -2909,6 +2909,28 @@ void Misc::fixAnimationLOD(csgo::FrameStage stage) noexcept
 #endif
 }
 
+// The game only asks listLeavesInBoxHook() again about players who move. The others have to be put in place again when
+// the chams change, or they would show up late.
+void Misc::updatePlayersBehindWalls(const Chams& chams, csgo::FrameStage stage) noexcept
+{
+#if IS_WIN32()
+    static std::array<bool, 65> shown{ };
+    if (stage != csgo::FrameStage::RENDER_START || !localPlayer)
+        return;
+
+    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients() && i < static_cast<int>(shown.size()); ++i) {
+        const auto player = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
+        if (player.getPOD() == nullptr || player.getNetworkable().isDormant()) {
+            shown[i] = false;
+            continue;
+        }
+
+        if (const bool show = miscConfig.disableModelOcclusion && chams.showThroughWalls(player); std::exchange(shown[i], show) != show)
+            clientInterfaces.getLeafSystem().putInPlaceAgain(player.getRenderable());
+    }
+#endif
+}
+
 void Misc::autoPistol(csgo::UserCmd* cmd) noexcept
 {
     if (miscConfig.autoPistol && localPlayer) {
@@ -3467,7 +3489,7 @@ const csgo::DemoPlaybackParameters* Misc::getDemoPlaybackParametersHook(ReturnAd
     return &demoPlaybackParameters;
 }
 
-std::optional<std::pair<csgo::Vector, csgo::Vector>> Misc::listLeavesInBoxHook(ReturnAddress returnAddress, std::uintptr_t frameAddress) const
+std::optional<std::pair<csgo::Vector, csgo::Vector>> Misc::listLeavesInBoxHook(const Chams& chams, ReturnAddress returnAddress, std::uintptr_t frameAddress) const
 {
     if (!miscConfig.disableModelOcclusion || returnAddress != insertIntoTree)
         return {};
@@ -3478,7 +3500,10 @@ std::optional<std::pair<csgo::Vector, csgo::Vector>> Misc::listLeavesInBoxHook(R
 
     struct Dummy : GameClass<Dummy, Dummy> {};
     const auto ent = Dummy::from(retSpoofGadgets->client, reinterpret_cast<Dummy*>(std::uintptr_t(info->renderable) - sizeof(std::uintptr_t))).call<csgo::EntityPOD*, WIN32_LINUX(7, 8)>();
-    if (!ent || !csgo::Entity::from(retSpoofGadgets->client, ent).isPlayer())
+    if (!ent)
+        return {};
+    // drawing everybody behind walls costs a lot of frames, so only those who can be seen through them
+    if (const auto entity = csgo::Entity::from(retSpoofGadgets->client, ent); !entity.isPlayer() || !chams.showThroughWalls(entity))
         return {};
 
     constexpr float maxCoord = 16384.0f;

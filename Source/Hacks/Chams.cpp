@@ -39,14 +39,45 @@ void Chams::updateInput() noexcept
     toggleKey.handleToggle();
 }
 
+bool Chams::keysAllow() const noexcept
+{
+    if (toggleKey.isSet())
+        return toggleKey.isToggled() || holdKey.isDown();
+    return !holdKey.isSet() || holdKey.isDown();
+}
+
+// Whether the player can be seen behind a wall, so the game has to draw them there
+bool Chams::showThroughWalls(const csgo::Entity& player) const noexcept
+{
+    if (!localPlayer || !player.isAlive() || !keysAllow())
+        return false;
+
+    const auto category = categoryOf(player);
+    // the place of the past can be in view while the player isn't
+    return std::ranges::any_of(chamsMaterials[static_cast<std::size_t>(category)].materials, [](const ChamsLayer& layer) { return layer.enabled && layer.ignorez; })
+        || (category == ChamsCategory::Enemies && isOn(ChamsCategory::Backtrack));
+}
+
+bool Chams::isOn(ChamsCategory category) const noexcept
+{
+    return std::ranges::any_of(chamsMaterials[static_cast<std::size_t>(category)].materials, [](const ChamsLayer& layer) { return layer.enabled; });
+}
+
+ChamsCategory Chams::categoryOf(const csgo::Entity& player) const noexcept
+{
+    if (const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon()); activeWeapon.getPOD() != nullptr && activeWeapon.getNetworkable().getClientClass()->classId == ClassId::C4 && activeWeapon.c4StartedArming() && isOn(ChamsCategory::Planting))
+        return ChamsCategory::Planting;
+    if (player.isDefusing() && isOn(ChamsCategory::Defusing))
+        return ChamsCategory::Defusing;
+    if (player.getPOD() == localPlayer.get().getPOD())
+        return ChamsCategory::LocalPlayer;
+    return localPlayer.get().isOtherEnemy(memory, player) ? ChamsCategory::Enemies : ChamsCategory::Allies;
+}
+
 bool Chams::render(Backtrack& backtrack, void* ctx, void* state, const csgo::ModelRenderInfo& info, csgo::matrix3x4* customBoneToWorld) noexcept
 {
-    if (toggleKey.isSet()) {
-        if (!toggleKey.isToggled() && !holdKey.isDown())
-            return false;
-    } else if (holdKey.isSet() && !holdKey.isDown()) {
+    if (!keysAllow())
         return false;
-    }
 
     appliedChams = false;
     this->ctx = ctx;
@@ -80,25 +111,17 @@ void Chams::renderPlayer(Backtrack& backtrack, const csgo::Entity& player) noexc
 
     const auto health = player.health();
 
-    if (const auto activeWeapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon()); activeWeapon.getPOD() != nullptr && activeWeapon.getNetworkable().getClientClass()->classId == ClassId::C4 && activeWeapon.c4StartedArming() && std::ranges::any_of(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Planting)].materials, [](const ChamsLayer& mat) { return mat.enabled; })) {
-        applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Planting)].materials, health);
-    } else if (player.isDefusing() && std::ranges::any_of(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Defusing)].materials, [](const ChamsLayer& mat) { return mat.enabled; })) {
-        applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Defusing)].materials, health);
-    } else if (player.getPOD() == localPlayer.get().getPOD()) {
-        applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::LocalPlayer)].materials, health);
-    } else if (localPlayer.get().isOtherEnemy(memory, player)) {
-        applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Enemies)].materials, health);
+    const auto category = categoryOf(player);
+    applyChams(chamsMaterials[static_cast<std::size_t>(category)].materials, health);
 
+    if (category == ChamsCategory::Enemies && isOn(ChamsCategory::Backtrack)) {
         const auto records = backtrack.getRecords(player.getNetworkable().index());
-        const auto& backtrackChams = chamsMaterials[static_cast<std::size_t>(ChamsCategory::Backtrack)].materials;
-        if (std::ranges::any_of(backtrackChams, [](const ChamsLayer& layer) { return layer.enabled; }) && records && !records->empty() && backtrack.valid(engineInterfaces.getEngine(), memory, records->front().simulationTime)) {
+        if (records && !records->empty() && backtrack.valid(engineInterfaces.getEngine(), memory, records->front().simulationTime)) {
             if (!appliedChams)
                 modelRenderHooks->getOriginalDrawModelExecute()(std::get<csgo::ModelRenderPOD*>(engineInterfaces.getPODs()), ctx, state, info, customBoneToWorld);
-            applyChams(backtrackChams, health, records->back().matrix);
+            applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Backtrack)].materials, health, records->back().matrix);
             interfaces.getStudioRender().forcedMaterialOverride(nullptr);
         }
-    } else {
-        applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Allies)].materials, health);
     }
 }
 

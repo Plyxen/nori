@@ -43,7 +43,7 @@ public:
     // Skins are kept apart from the configs, in files of their own, so any skins can be used with any config
     void listSkins() noexcept;
     // these return false if the file could not be read or written
-    bool loadSkins(const Memory& memory, const std::u8string& name) noexcept;
+    bool loadSkins(const Memory& memory, const std::u8string& name) noexcept; // the items change in the next frame
     bool saveSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept;
     bool addSkins(const OtherInterfaces& interfaces, const Memory& memory, const std::u8string& name) noexcept;
     bool removeSkins(const std::u8string& name) noexcept;
