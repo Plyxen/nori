@@ -38,9 +38,12 @@
 
 #include "EnginePrediction.h"
 #include "GrenadeMath.h"
+#include "IncomingShots.h"
 #include "PlayerProfilesFile.h"
 #include "ResolverLogic.h"
+#include "ServerBody.h"
 #include "ShotTracker.h"
+#include "AntiAim.h"
 #include "Features.h"
 #include "Misc.h"
 #include "../RiceTheme.h"
@@ -1647,6 +1650,9 @@ namespace {
     std::optional<Misc::AimInfo> currentAim; // of the command being created
     shot_tracker::ShotTracker shotTracker;
     std::string loggedMap;
+    incoming_shots::Tracker incomingShots;
+    incoming_shots::Totals roundTotals, mapTotals;
+    std::array<std::pair<int, std::string>, 65> loggedCheats; // user id and cheat
 
     // Only used by the game's main thread
     player_profiles::Profiles profiles;
@@ -1848,6 +1854,10 @@ void Misc::forgetSlots() noexcept
     profileUserIds = { };
     profileWatchers = { };
     shotTracker.clear();
+    incomingShots.clear();
+    logMapTotals();
+    loggedMap.clear(); // the next server may have the same map
+    loggedCheats.fill({ });
 
     GameData::Lock lock;
     cheat_revealer::players = { };
@@ -1958,6 +1968,174 @@ static void logMemoryUse() noexcept
     }
 }
 
+std::string Misc::nameOf(int entityIndex) const noexcept
+{
+    csgo::PlayerInfo info{ };
+    return engineInterfaces.getEngine().getPlayerInfo(entityIndex, info) ? info.name : "player";
+}
+
+std::string Misc::cheatOf(int entityIndex) const noexcept
+{
+    csgo::PlayerInfo info{ };
+    if (!engineInterfaces.getEngine().getPlayerInfo(entityIndex, info))
+        return "";
+    GameData::Lock lock;
+    const auto cheat = cheat_revealer::players.cheatOf(entityIndex, info.userId, memory.globalVars->realtime);
+    return cheat ? cheat : "";
+}
+
+void Misc::logCheats() noexcept
+{
+    static float nextLook = 0.0f;
+    const auto time = memory.globalVars->realtime;
+    if (!miscConfig.eventLog || !miscConfig.cheatRevealer || (time < nextLook && nextLook - time < 2.0f))
+        return;
+    nextLook = time + 1.0f;
+
+    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients() && i < static_cast<int>(loggedCheats.size()); ++i) {
+        const auto cheat = cheatOf(i);
+        csgo::PlayerInfo info{ };
+        if (cheat.empty() || !engineInterfaces.getEngine().getPlayerInfo(i, info) || loggedCheats[i] == std::pair{ info.userId, cheat })
+            continue;
+        loggedCheats[i] = { info.userId, cheat };
+        appendShotLog(std::string{ info.name } + " uses " + cheat);
+    }
+}
+
+static std::string totalsText(const incoming_shots::Totals& totals)
+{
+    char buffer[256];
+    std::snprintf(buffer, sizeof(buffer), "%d shots, %d hits (%d heads), missed: %d resolver, %d spread, %d other | %d kills, %d deaths | shot at %d times, hit %d times (%d heads)",
+        totals.shots, totals.hits, totals.heads, totals.resolver, totals.spread, totals.otherMisses, totals.kills, totals.deaths, totals.shotsAtUs, totals.hitsAtUs, totals.headsAtUs);
+    return buffer;
+}
+
+void Misc::logRound() noexcept
+{
+    if (!miscConfig.eventLog)
+        return;
+    if (!roundTotals.empty())
+        appendShotLog("Round over: " + totalsText(roundTotals));
+    mapTotals += std::exchange(roundTotals, { });
+}
+
+void Misc::logMapTotals() noexcept
+{
+    mapTotals += std::exchange(roundTotals, { });
+    if (miscConfig.eventLog && !mapTotals.empty())
+        appendShotLog("Total on " + loggedMap + ": " + totalsText(mapTotals));
+    mapTotals = { };
+}
+
+// What we and somebody who shot at us did. shotTime is when we heard of it; what they shot at is older, at least by our
+// ping. Theirs and how far back the server went for them isn't known, so the anti-aim is only about what they saw.
+std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) const noexcept
+{
+    if (!localPlayer)
+        return "";
+
+    const auto player = localPlayer.get();
+    char buffer[256];
+    std::snprintf(buffer, sizeof(buffer), " | me: %d hp, speed %.0f%s%s%s", player.health(), player.velocity().length2D(), player.isOnGround() ? "" : ", in air",
+        player.flags() & 2 ? ", ducking" : "", player.isScoped() ? ", scoped" : "");
+    std::string result = buffer;
+    if (const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon()); weapon.getPOD() != nullptr && weapon.isGun()) {
+        if (const float ourShot = memory.globalVars->serverTime() - weapon.lastShotTime(); ourShot >= 0.0f && ourShot < 1.0f) {
+            std::snprintf(buffer, sizeof(buffer), ", shot %.0f ms ago", ourShot * 1000.0f);
+            result += buffer;
+        }
+    }
+    if (autoPeekState.active)
+        result += autoPeekState.returning ? ", auto peek going back" : ", auto peek";
+
+    float latency = 0.0f;
+    if (const auto netChannel = engineInterfaces.getEngine().getNetworkChannel()) {
+        const auto channel = csgo::NetworkChannel::from(retSpoofGadgets->client, netChannel);
+        latency = channel.getLatency(0) + channel.getLatency(1);
+    }
+
+    const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(enemy));
+    const bool known = entity.getPOD() != nullptr && !entity.getNetworkable().isDormant();
+    const auto look = antiAim.lookAt(shotTime - latency);
+    if (!look.faked) {
+        result += antiAim.isEnabled() ? " | anti-aim: not on at that moment" : " | anti-aim: off";
+    } else {
+        result += " | anti-aim:";
+        if (known) { // 0 is facing them, 180 is the back
+            std::snprintf(buffer, sizeof(buffer), " turned %+.0f deg away from them,", ServerBody::wrap(look.viewYaw - (entity.getAbsOrigin() - player.getAbsOrigin()).toAngle().y));
+            result += buffer;
+        }
+        std::snprintf(buffer, sizeof(buffer), " body %.0f deg to the %s", std::abs(look.bodyOffset), look.bodyOffset >= 0.0f ? "left" : "right");
+        result += buffer;
+    }
+    if (const std::string_view keys = antiAim.keysInUse(); !keys.empty())
+        result += " (" + std::string{ keys } + ")";
+
+    result += " | they:";
+    if (known) {
+        std::snprintf(buffer, sizeof(buffer), " distance %.0f, speed %.0f%s", (entity.getAbsOrigin() - player.getAbsOrigin()).length(), entity.velocity().length2D(), entity.isScoped() ? ", scoped" : "");
+        result += buffer;
+    } else {
+        result += " not seen by us";
+    }
+    if (const auto cheat = cheatOf(enemy); !cheat.empty())
+        result += ", uses " + cheat;
+    std::snprintf(buffer, sizeof(buffer), " | ping %.0f ms", latency * 1000.0f);
+    return result + buffer;
+}
+
+static constexpr const char* hitgroupNames[]{ "generic", "head", "chest", "stomach", "left arm", "right arm", "left leg", "right leg" };
+
+[[nodiscard]] static const char* hitgroupName(int hitgroup) noexcept
+{
+    return hitgroup >= 1 && hitgroup < static_cast<int>(std::size(hitgroupNames)) ? hitgroupNames[hitgroup] : "body";
+}
+
+// grenades, fire and knives
+[[nodiscard]] static bool isBullet(std::string_view weapon) noexcept
+{
+    return weapon != "hegrenade" && weapon != "inferno" && weapon != "molotov" && weapon != "flashbang" && weapon != "smokegrenade" && weapon != "decoy" && weapon.find("knife") == std::string_view::npos && weapon != "bayonet";
+}
+
+void Misc::logDamageTaken(const csgo::GameEvent& event, const AntiAim& antiAim) noexcept
+{
+    if (!miscConfig.eventLog || !localPlayer)
+        return;
+
+    const auto engine = engineInterfaces.getEngine();
+    if (event.getInt("userid") != localPlayer.get().getUserId(engine))
+        return;
+    const int attacker = engine.getPlayerForUserID(event.getInt("attacker"));
+    if (attacker <= 0 || attacker == localPlayer.get().getNetworkable().index())
+        return; // fell down or hurt ourselves
+
+    const std::string weapon = event.getString("weapon");
+    const int hitgroup = event.getInt("hitgroup");
+    const auto time = memory.globalVars->realtime;
+    if (isBullet(weapon)) {
+        incomingShots.hurt(attacker, time);
+        ++roundTotals.shotsAtUs;
+        ++roundTotals.hitsAtUs;
+        roundTotals.headsAtUs += hitgroup == 1;
+    }
+    char buffer[128];
+    std::snprintf(buffer, sizeof(buffer), " for %d (%s) with %s, %d hp left", event.getInt("dmg_health"), hitgroupName(hitgroup), weapon.c_str(), event.getInt("health"));
+    appendShotLog("Hit by " + nameOf(attacker) + buffer + situation(attacker, time, antiAim));
+}
+
+void Misc::logIncomingShots(const AntiAim& antiAim) noexcept
+{
+    logCheats();
+    while (const auto shot = incomingShots.nextMiss(memory.globalVars->realtime)) {
+        if (!miscConfig.eventLog)
+            continue;
+        char buffer[128];
+        ++roundTotals.shotsAtUs;
+        std::snprintf(buffer, sizeof(buffer), " shot at us and missed, about %.0fu beside the head%s", shot->beside, shot->stopped ? ", it hit something before us" : "");
+        appendShotLog(nameOf(shot->shooter) + buffer + situation(shot->shooter, shot->time, antiAim));
+    }
+}
+
 void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
 {
     const auto aim = std::exchange(currentAim, std::nullopt);
@@ -1971,7 +2149,12 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
         int width = 0, height = 0;
         engine.getScreenSize(width, height);
         char buffer[256];
-        std::snprintf(buffer, sizeof(buffer), "Map: %s, %d player slots, %.0f tick, %dx%d", map, engine.getMaxClients(), 1.0f / memory.globalVars->intervalPerTick, width, height);
+        const auto number = [this](const char* name) {
+            const auto variable = interfaces.getCvar().findVar(name);
+            return variable ? csgo::ConVar::from(retSpoofGadgets->client, variable).getFloat() : -1.0f;
+        };
+        std::snprintf(buffer, sizeof(buffer), "Map: %s, %d player slots, %.0f tick, %dx%d | sv_maxunlag %.2f, no spread %.0f, commands in a packet %.0f, friendly fire %.0f", map, engine.getMaxClients(), 1.0f / memory.globalVars->intervalPerTick, width, height,
+            number(csgo::sv_maxunlag), number("weapon_accuracy_nospread"), number("sv_maxusrcmdprocessticks"), number("mp_friendlyfire"));
         appendShotLog(buffer);
     }
 
@@ -2047,6 +2230,14 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
         std::snprintf(buffer, sizeof(buffer), " | they shot %.0f ms ago", theirShot * 1000.0f);
         shot.details += buffer;
     }
+    if (const auto cheat = cheatOf(shot.target); !cheat.empty())
+        shot.details += " | they use " + cheat;
+    std::string keys;
+    for (const auto& [held, name] : { std::pair{ aim->bodyOnly, "body aim" }, { aim->overrideDamage, "damage override" }, { autoPeekState.active && !backtrackPeekHeld(), "auto peek" }, { autoPeekState.active && backtrackPeekHeld(), "backtrack peek" } }) {
+        if (held)
+            keys += (keys.empty() ? " | keys: " : ", ") + std::string{ name };
+    }
+    shot.details += keys;
     if (const auto resolved = resolvedPlayer(shot.target)) {
         std::snprintf(buffer, sizeof(buffer), " | sides right %.0f%%, none %.0f%%, left %.0f%% | stays %.0f%%, switches when shot at %.0f%%, hit %.0f%%, missed %.0f%%, follows the view %.0f%%", resolved->probability[0] * 100.0f, resolved->probability[1] * 100.0f, resolved->probability[2] * 100.0f,
             resolved->believed[resolver::Stays] * 100.0f, resolved->believed[resolver::SwitchesWhenShotAt] * 100.0f, resolved->believed[resolver::SwitchesWhenHit] * 100.0f,
@@ -2070,12 +2261,11 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
 
 void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
 {
-    std::string name = "player";
-    if (csgo::PlayerInfo info{ }; engineInterfaces.getEngine().getPlayerInfo(shot.target, info))
-        name = info.name;
-
+    const auto name = nameOf(shot.target);
     char buffer[256];
     const auto reason = shot_tracker::missReason(shot);
+    ++roundTotals.shots;
+    ++(reason == shot_tracker::MissReason::Resolver ? roundTotals.resolver : reason == shot_tracker::MissReason::Spread ? roundTotals.spread : roundTotals.otherMisses);
     if (reason != shot_tracker::MissReason::AimNotOnTarget && reason != shot_tracker::MissReason::Blocked && resolvedPlayer(shot.target)) {
         const auto fits = shot.resolverFits(0);
         learnFromShot(shot.target, fits, shot.fireTime, false);
@@ -2119,24 +2309,20 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
     if (victim == localPlayer.get().getNetworkable().index())
         return;
 
-    std::string name = "player";
-    if (csgo::PlayerInfo info{ }; engine.getPlayerInfo(victim, info))
-        name = info.name;
-
+    const auto name = nameOf(victim);
     const int hitgroup = event.getInt("hitgroup");
-    static constexpr const char* hitgroupNames[] = { "generic", "head", "chest", "stomach", "left arm", "right arm", "left leg", "right leg" };
-    const char* groupName = (hitgroup >= 1 && hitgroup <= 7) ? hitgroupNames[hitgroup] : "body";
 
     char buffer[256];
-    std::snprintf(buffer, sizeof(buffer), "Hit %s for %d (%s)", name.c_str(), event.getInt("dmg_health"), groupName);
+    std::snprintf(buffer, sizeof(buffer), "Hit %s for %d (%s)", name.c_str(), event.getInt("dmg_health"), hitgroupName(hitgroup));
 
     const std::string_view weapon = event.getString("weapon");
     std::string details = " | " + std::string{ weapon } + ", " + std::to_string(event.getInt("health")) + " hp left";
 
-    // grenades, fire and knives do damage on their own while a shot is on its way
-    const bool bullet = weapon != "hegrenade" && weapon != "inferno" && weapon != "molotov" && weapon != "flashbang" && weapon != "smokegrenade" && weapon != "decoy" && weapon.find("knife") == std::string_view::npos && weapon != "bayonet";
-    if (bullet) {
+    if (isBullet(weapon)) { // the others do damage on their own while a shot is on its way
         if (const auto shot = shotTracker.hurt(memory.globalVars->realtime)) {
+            ++roundTotals.shots;
+            ++roundTotals.hits;
+            roundTotals.heads += hitgroup == 1;
             if (const auto profile = profileOf(victim)) {
                 ++profile->shots;
                 ++profile->hits;
@@ -2161,10 +2347,20 @@ void Misc::shotDebugOnImpact(const csgo::GameEvent& event) noexcept
     if (!needsShotEvents() || !localPlayer)
         return;
 
-    if (event.getInt("userid") != localPlayer.get().getUserId(engineInterfaces.getEngine()))
+    const csgo::Vector position{ event.getFloat("x"), event.getFloat("y"), event.getFloat("z") };
+    if (event.getInt("userid") == localPlayer.get().getUserId(engineInterfaces.getEngine())) {
+        shotTracker.impact(position, memory.globalVars->realtime);
         return;
+    }
 
-    shotTracker.impact(csgo::Vector{ event.getFloat("x"), event.getFloat("y"), event.getFloat("z") }, memory.globalVars->realtime);
+    if (!miscConfig.eventLog || !localPlayer.get().isAlive())
+        return;
+    const int shooter = engineInterfaces.getEngine().getPlayerForUserID(event.getInt("userid"));
+    const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(shooter));
+    if (shooter <= 0 || entity.getPOD() == nullptr || entity.getNetworkable().isDormant() || !entity.isOtherEnemy(memory, localPlayer.get()))
+        return;
+    if (const auto path = incoming_shots::pathOf(entity.getEyePosition(), position, localPlayer.get().getAbsOrigin(), localPlayer.get().getEyePosition()))
+        incomingShots.impact(shooter, *path, memory.globalVars->realtime);
 }
 
 void Misc::shotDebugOnDeath(const csgo::GameEvent& event) noexcept
@@ -2173,10 +2369,27 @@ void Misc::shotDebugOnDeath(const csgo::GameEvent& event) noexcept
     const int victim = engine.getPlayerForUserID(event.getInt("userid"));
     shotTracker.targetDied(victim);
 
-    if (!miscConfig.playerProfiles || !localPlayer)
+    if (!localPlayer)
         return;
     const int attacker = engine.getPlayerForUserID(event.getInt("attacker"));
     const int me = localPlayer.get().getNetworkable().index();
+    if (attacker == me && victim != me)
+        ++roundTotals.kills;
+    if (victim == me)
+        ++roundTotals.deaths;
+    if (miscConfig.eventLog && victim == me) {
+        std::string how;
+        for (const auto& [name, text] : { std::pair{ "headshot", "headshot" }, { "noscope", "not scoped" }, { "thrusmoke", "through smoke" }, { "attackerblind", "they were flashed" } }) {
+            if (event.getInt(name))
+                how += std::string{ ", " } + text;
+        }
+        if (event.getInt("penetrated"))
+            how += ", through a wall";
+        appendShotLog(attacker > 0 && attacker != me ? "Killed by " + nameOf(attacker) + " with " + event.getString("weapon") + how : "Died without an enemy"); // the hit is in the line before
+    }
+
+    if (!miscConfig.playerProfiles)
+        return;
     if (attacker == me && victim != me) {
         if (const auto profile = profileOf(victim)) {
             ++profile->kills;

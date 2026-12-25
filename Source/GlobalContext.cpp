@@ -158,8 +158,11 @@ void GlobalContext::renderFrame()
 
         const bool menuWasOpen = gui->isOpen();
         gui->handleToggle(features->misc, getOtherInterfaces());
-        if (menuWasOpen && !gui->isOpen())
-            config->logSettings();
+        // once a second, but not while a slider is being moved
+        if (static double nextLook = 0.0; menuWasOpen && (!gui->isOpen() || (ImGui::GetTime() >= nextLook && !ImGui::IsAnyItemActive()))) {
+            nextLook = ImGui::GetTime() + 1.0;
+            config->logChangedSettings();
+        }
 
         if (gui->isOpen())
             gui->render(*hooks, getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getOtherInterfaces(), *memory, *config);
@@ -206,6 +209,7 @@ bool GlobalContext::removeListenersIfUnhooking() noexcept
         features->visuals.remove3dSky(true);
         features->visuals.reduceFlashEffect(true);
         features->misc.saveProfiles(true);
+        features->misc.logMapTotals();
         listenersRemoved = true;
     }
     return true;

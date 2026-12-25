@@ -57,6 +57,7 @@ void fireGameEvent(csgo::GameEventPOD* eventPointer)
         GameData::clearProjectileList();
         globalContext->features->misc.preserveKillfeed(true);
         globalContext->features->misc.resetResolver();
+        globalContext->features->misc.logRound();
         [[fallthrough]];
     case fnv::hash(csgo::round_freeze_end):
         globalContext->features->misc.purchaseList(&event);
@@ -73,6 +74,7 @@ void fireGameEvent(csgo::GameEventPOD* eventPointer)
         globalContext->features->visuals.hitEffect(&event);
         globalContext->features->visuals.hitMarker(&event);
         globalContext->features->misc.shotDebugOnHurt(event);
+        globalContext->features->misc.logDamageTaken(event, globalContext->features->antiAim);
         break;
     case fnv::hash(csgo::vote_cast):
         globalContext->features->misc.voteRevealer(event);
@@ -288,6 +290,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
 
     features->misc.autoPeek(cmd, currentViewAngles.y, features->aimbot.backtrackSpot(), aimbotHasTarget);
     features->misc.updateShotDebug(cmd, aimAdjusted);
+    features->misc.logIncomingShots(features->antiAim);
 
     if (!aimAdjusted)
         features->misc.recoilControl(cmd, *globalContext->config);
@@ -321,7 +324,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade, features->misc.isCockingRevolver(), sendPacketNow)) // faked angles would throw the grenade the wrong way
         features->misc.fixMovement(cmd, movementYaw, true);
 
-    features->antiAim.commandCreated(*globalContext->memory, cmd);
+    features->antiAim.commandCreated(*globalContext->memory, cmd, sendPacketNow);
 
     return false;
 }

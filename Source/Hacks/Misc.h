@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <array>
+#include <string>
 #include <vector>
 
 #include <CSGO/Vector.h>
@@ -27,6 +28,7 @@ namespace csgo { enum class UserMessageType; }
 namespace csgo { struct Vector; }
 namespace csgo { struct GameEvent; }
 
+class AntiAim;
 class GameEvent;
 struct ImDrawList;
 class EngineInterfaces;
@@ -56,6 +58,8 @@ public:
         std::vector<bullet_math::Capsule> body{ }; // the target's hitboxes
         std::array<std::vector<bullet_math::BodyPart>, 3> sidePoses{ }; // see resolver::Sides
         int weaponIndex = 0; // the settings used, see weaponConfigNames
+        bool bodyOnly = false; // the key for it was held
+        bool overrideDamage = false; // ... this one as well
     };
 
     Misc(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& otherInterfaces, const Memory& memory, const ClientPatternFinder& clientPatternFinder, const EnginePatternFinder& enginePatternFinder);
@@ -130,6 +134,11 @@ public:
     void shotDebugOnHurt(const csgo::GameEvent& event) noexcept;
     void shotDebugOnImpact(const csgo::GameEvent& event) noexcept;
     void shotDebugOnDeath(const csgo::GameEvent& event) noexcept;
+    // these are only for the shot log
+    void logDamageTaken(const csgo::GameEvent& event, const AntiAim& antiAim) noexcept;
+    void logIncomingShots(const AntiAim& antiAim) noexcept; // the ones that missed us, call for every command
+    void logRound() noexcept;
+    void logMapTotals() noexcept;
     void drawEventLog(ImDrawList* drawList) noexcept;
     void knifebot(csgo::UserCmd* cmd, const csgo::EngineTrace& engineTrace) noexcept;
     void antiAfkKick(csgo::UserCmd* cmd) noexcept;
@@ -176,6 +185,10 @@ public:
 
 private:
     void logMiss(const shot_tracker::Shot& shot) noexcept;
+    void logCheats() noexcept;
+    [[nodiscard]] std::string nameOf(int entityIndex) const noexcept;
+    [[nodiscard]] std::string cheatOf(int entityIndex) const noexcept; // for the shot log, "" if nothing is known
+    [[nodiscard]] std::string situation(int enemy, float shotTime, const AntiAim& antiAim) const noexcept;
     void logChangedSettings(int player) noexcept;
     void watchSettings(int entityIndex, resolver::Player& player) noexcept;
     void watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept;

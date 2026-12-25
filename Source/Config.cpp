@@ -27,6 +27,7 @@
 
 #include "Config.h"
 #include "RiceTheme.h"
+#include "SettingChanges.h"
 #include "WeaponConfigNames.h"
 #include "Hacks/Backtrack.h"
 #include "Hacks/Glow.h"
@@ -656,9 +657,9 @@ static json gameplaySettings(const Config& config) noexcept
     return j;
 }
 
-void Config::logSettings() noexcept
+[[nodiscard]] static json settingsForLog(const Config& config) noexcept
 {
-    json j = gameplaySettings(*this);
+    json j = gameplaySettings(config);
     removeEmptyObjects(j);
 
     // weapon names instead of 40 numbered entries
@@ -673,14 +674,35 @@ void Config::logSettings() noexcept
         j[section] = std::move(byWeapon);
     }
 
-    // names typed by the user may not be valid UTF-8, a plain dump() would end the program
-    auto settings = j.dump(-1, ' ', false, json::error_handler_t::replace);
+    return j;
+}
+
+void Config::logSettings() noexcept
+{
+    loggedSettings = settingsForLog(*this);
     const std::string name = loadedConfig.empty() ? "none (defaults)" : std::string{ loadedConfig.begin(), loadedConfig.end() };
-    settings = "Config: " + name + " | current settings, only what differs from the defaults: " + settings;
-    if (settings == loggedSettings)
+    // names typed by the user may not be valid UTF-8, a plain dump() would end the program
+    Misc::writeToLog("Config: " + name + " | current settings, only what differs from the defaults: " + loggedSettings.dump(-1, ' ', false, json::error_handler_t::replace));
+}
+
+void Config::logChangedSettings() noexcept
+{
+    json now = settingsForLog(*this);
+    if (now == loggedSettings)
         return;
-    loggedSettings = std::move(settings);
-    Misc::writeToLog(loggedSettings);
+
+    const auto changes = setting_changes::between(loggedSettings, now);
+    if (constexpr std::size_t tooMany = 40; changes.size() > tooMany) { // everything was reset for example
+        logSettings();
+        return;
+    }
+    loggedSettings = std::move(now);
+
+    std::string text;
+    for (const auto& change : changes)
+        text += (text.empty() ? "Changed settings: " : " | ") + change;
+    if (!text.empty())
+        Misc::writeToLog(text);
 }
 
 bool Config::save(size_t id) noexcept
@@ -698,6 +720,8 @@ bool Config::save(size_t id) noexcept
         return false;
 
     loadedConfig = configs[id];
+    logChangedSettings();
+    Misc::writeToLog("Saved config " + std::string{ loadedConfig.begin(), loadedConfig.end() });
     return true;
 }
 
