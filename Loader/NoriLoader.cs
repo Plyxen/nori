@@ -397,8 +397,8 @@ static class Program
         readonly Font font, bold, big;
         readonly StringFormat format;
         readonly Bitmap backdrop;
-        // an onigiri in a brushed circle, without the circle where it is small
-        readonly Image logo = FromResource("logo.png"), mark = FromResource("mark.png"), kanji = FromResource("kanji.png");
+        // a torii in front of the moon, simpler where it is small, and a bowl of rice once Nori is served
+        readonly Image logo = FromResource("logo.png"), bowl = FromResource("bowl.png"), mark = FromResource("mark.png"), kanji = FromResource("kanji.png");
         Point mouse = new Point(-1, -1);
         bool pressed;
         volatile bool closing;
@@ -970,7 +970,8 @@ static class Program
             using (var pen = new Pen(Line)) g.DrawLine(pen, 0, TitleHeight, W, TitleHeight);
 
             Picture(g, kanji, W - Side - 32, 62, 32, 0.22f); // "nori"
-            Picture(g, logo, Side - 3, 62, 66);
+            bool served = !Updating && !Injecting && Selected() != null && Selected().State == GameState.Loaded;
+            Picture(g, served ? bowl : logo, Side, 62, 64);
             Put(g, now.Title, Side + 80, 64, now.Color, big);
             Put(g, now.Text, Side + 80, 99, Fg);
 
