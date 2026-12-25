@@ -462,6 +462,7 @@
     <ClInclude Include="RetSpoof\RetSpoofInvokerWindows.h" />
     <ClInclude Include="RetSpoof\StdcallFunctionInvoker.h" />
     <ClInclude Include="GUI.h" />
+    <ClInclude Include="MenuHelp.h" />
     <ClInclude Include="RiceTheme.h" />
     <ClInclude Include="Version.h" />
     <ClInclude Include="Hooks.h" />

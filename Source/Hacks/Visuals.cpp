@@ -780,13 +780,13 @@ void Visuals::drawWorldGUI() noexcept
         ImGui::OpenPopup("##popup");
 
     if (ImGui::BeginPopup("##popup")) {
-        ImGui::VSliderFloat("##1", { 54.0f, 160.0f }, &colorCorrection.blue, 0.0f, 1.0f, "Blue\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##2", { 54.0f, 160.0f }, &colorCorrection.red, 0.0f, 1.0f, "Red\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##3", { 54.0f, 160.0f }, &colorCorrection.mono, 0.0f, 1.0f, "Mono\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##4", { 54.0f, 160.0f }, &colorCorrection.saturation, 0.0f, 1.0f, "Sat\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##5", { 54.0f, 160.0f }, &colorCorrection.ghost, 0.0f, 1.0f, "Ghost\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##6", { 54.0f, 160.0f }, &colorCorrection.green, 0.0f, 1.0f, "Green\n%.3f"); ImGui::SameLine();
-        ImGui::VSliderFloat("##7", { 54.0f, 160.0f }, &colorCorrection.yellow, 0.0f, 1.0f, "Yellow\n%.3f"); ImGui::SameLine();
+        ImGui::VSliderFloat("##1", { 54.0f, 160.0f }, &colorCorrection.blue, 0.0f, 1.0f, "Blue\n%.3f"); rice::help("Color slider"); ImGui::SameLine();
+        ImGui::VSliderFloat("##2", { 54.0f, 160.0f }, &colorCorrection.red, 0.0f, 1.0f, "Red\n%.3f"); rice::help("Color slider"); ImGui::SameLine();
+        ImGui::VSliderFloat("##3", { 54.0f, 160.0f }, &colorCorrection.mono, 0.0f, 1.0f, "Mono\n%.3f"); rice::help("Color slider"); ImGui::SameLine();
+        ImGui::VSliderFloat("##4", { 54.0f, 160.0f }, &colorCorrection.saturation, 0.0f, 1.0f, "Sat\n%.3f"); rice::help("Color slider"); ImGui::SameLine();
+        ImGui::VSliderFloat("##5", { 54.0f, 160.0f }, &colorCorrection.ghost, 0.0f, 1.0f, "Ghost\n%.3f"); rice::help("Color slider"); ImGui::SameLine();
+        ImGui::VSliderFloat("##6", { 54.0f, 160.0f }, &colorCorrection.green, 0.0f, 1.0f, "Green\n%.3f"); rice::help("Color slider"); ImGui::SameLine();
+        ImGui::VSliderFloat("##7", { 54.0f, 160.0f }, &colorCorrection.yellow, 0.0f, 1.0f, "Yellow\n%.3f"); rice::help("Color slider"); ImGui::SameLine();
         ImGui::EndPopup();
     }
     rice::endGroup();
@@ -825,8 +825,6 @@ void Visuals::drawViewGUI() noexcept
     rice::row("Distance");
     ImGui::SliderInt("##Distance", &visualsConfig.thirdpersonDistance, 0, 1000, "%d");
     rice::toggle("Thirdperson AA", &visualsConfig.thirdpersonAA);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Shows your anti-aim angles on your model in thirdperson.");
     rice::endGroup();
 
     rice::beginGroup("Viewmodel", 0);
@@ -845,8 +843,6 @@ void Visuals::drawViewGUI() noexcept
     rice::toggle("No scope lines", &scopeOverlayRemover.hideLines);
     rice::toggle("No scope zoom", &noScopeZoom);
     rice::toggle("No crosshair", &noCrosshair);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Hides the game's own crosshair. The noscope and recoil crosshairs still show.");
     rice::row("Flash reduction");
     ImGui::SliderInt("##Flash reduction", &visualsConfig.flashReduction, 0, 100, "%d%%");
     rice::endGroup();

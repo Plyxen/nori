@@ -74,6 +74,10 @@ public:
         eraseItemFromMaps(item, noTeam, noTeamReversed);
     }
 
+    void unequipItemCT(ItemIterator item) { eraseItemFromMaps(item, ct, ctReversed); }
+    void unequipItemTT(ItemIterator item) { eraseItemFromMaps(item, tt, ttReversed); }
+    void unequipItemNoTeam(ItemIterator item) { eraseItemFromMaps(item, noTeam, noTeamReversed); }
+
     [[nodiscard]] std::optional<ItemIterator> getItemInSlotCT(Slot slot) const
     {
         if (const auto it = ct.find(slot); it != ct.end())

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 
 #include "Config.h"
 #include "Memory.h"
@@ -51,10 +52,13 @@ private:
     void drawChamsGroup(Config& config) noexcept;
     void drawStyleGroup(Config& config, int column) noexcept;
     void drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory, Config& config) noexcept;
-    ImTextureID getWallpaper() noexcept;
+    struct Picture {
+        Texture texture;
+        bool tried = false;
+    };
+    ImTextureID getPicture(Picture& picture, std::span<const unsigned char> file) noexcept;
 
-    Texture wallpaper;
-    bool wallpaperTried = false;
+    Picture wallpaper, torii, toriiSmall;
     ImGuiContext* gameContext = nullptr;
 
     float timeToNextConfigRefresh = 0.1f;

@@ -3541,29 +3541,19 @@ void Misc::tabItem(Visuals& visuals, inventory_changer::InventoryChanger& invent
 void Misc::drawAccuracyGUI(Config& config, int weaponIndex) noexcept
 {
     rice::toggle("Auto stop", &miscConfig.autoStop);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Counter-strafes while shooting or while the aimbot is aiming.");
     rice::toggle("Early stop", &miscConfig.earlyStop);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Slows down shortly before an enemy comes into view, so the first bullet can leave right away.\nNeeds Auto stop and an aimbot with Auto shot.");
     rice::toggle("Recoil control", &config.aimbot[weaponIndex].recoilControl);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Per-weapon RCS (weapon -> class -> All). Uses this weapon's own scale.");
     if (config.aimbot[weaponIndex].recoilControl) {
         rice::row("RCS scale");
         ImGui::SliderFloat("##RCS scale", &config.aimbot[weaponIndex].recoilControlScale, 0.0f, 100.0f, "%.0f%%");
     }
     rice::toggle("Resolver", &miscConfig.resolver);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Turns the body of enemies with desync anti-aim to where it really is.\nReads their animation and lower body yaw, and tries the other side after a miss.");
 }
 
 void Misc::drawFakeLagGUI() noexcept
 {
     rice::beginGroup("Fake lag", 1);
     rice::toggle("Enabled", &miscConfig.fakeLag);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Chokes outgoing commands (packet choke) to add fake latency.");
     if (miscConfig.fakeLag) {
         rice::row("Mode");
         ImGui::Combo("##Mode", &miscConfig.fakeLagMode, "Static\0Adaptive\0Random\0");
@@ -3577,8 +3567,6 @@ void Misc::drawKnifebotGUI() noexcept
 {
     rice::beginGroup("Knifebot", 1);
     rice::toggle("Enabled", &miscConfig.knifebot);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Trigger: swings only when the crosshair is on an enemy in knife reach.\nAssist: aims at the nearest enemy in knife reach and swings (stabs when it would kill).");
     if (miscConfig.knifebot) {
         rice::row("Mode");
         ImGui::Combo("##knifebotMode", &miscConfig.knifebotMode, "Trigger\0Assist\0");
@@ -3602,16 +3590,10 @@ void Misc::drawMainGUI() noexcept
     rice::toggle("Slowwalk", &miscConfig.slowwalk);
     ImGui::hotkeyBeside("Slowwalk Key", miscConfig.slowwalkKey);
     rice::toggle("Auto peek", &miscConfig.autoPeek);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Hold the key where you are safe, then walk out. After you shoot, or when you let go of the movement keys, you run back to that place.\nYou stay there until the weapon can fire again.");
     ImGui::hotkeyBeside("Auto peek key", miscConfig.autoPeekKey);
     rice::toggle("Backtrack peek", &miscConfig.backtrackPeek);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Stand just behind your corner, with no arm sticking out, and hold the key. When an enemy shows up and goes back, you step out just far enough\nto shoot where they were and run back. It waits for a moment in which they shouldn't see you. Only shots that should kill are taken, nearly always the head.\nNeeds Backtrack and Auto shot.");
     ImGui::hotkeyBeside("Backtrack peek key", miscConfig.backtrackPeekKey);
     rice::toggle("Fake crouch", &miscConfig.fakeCrouch);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Fake duck: while the key is held (or always when unbound) you bob between standing and crouching, but others only see you crouched. Works on the ground and replaces fake lag while active.");
     ImGui::hotkeyBeside("Fake crouch key", miscConfig.fakeCrouchKey);
     rice::toggle("Fast duck", &miscConfig.fastDuck);
     rice::toggle("Fast Stop", &miscConfig.fastStop);
@@ -3631,14 +3613,8 @@ void Misc::drawMainGUI() noexcept
 
     rice::beginGroup("Grenades", 0);
     rice::toggle("Grenade Prediction", &miscConfig.nadePredict);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Shows the path while you hold the pin pulled. While you move it doesn't include Super toss.");
     rice::toggle("Super toss", &miscConfig.superToss);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Grenades thrown while moving go where you aim, as if you stood still. Height from jump throws is kept.\nTurn it off for running-throw lineups.");
     rice::toggle("Grenade warning", &miscConfig.grenadeWarning);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Marks where enemy and your own HE grenades and molotovs will go off. Red means you are in range; walls are not checked.");
     rice::endGroup();
 
     rice::beginGroup("Clan tag", 0);
@@ -3697,18 +3673,27 @@ void Misc::drawMainGUI() noexcept
     if (ImGui::BeginPopup("")) {
         ImGui::PushItemWidth(80.0f);
         ImGui::Combo("Target", &miscConfig.reportbot.target, "Enemies\0Allies\0All\0");
+        rice::help("Target");
         ImGui::InputInt("Delay (s)", &miscConfig.reportbot.delay);
+        rice::help("Delay (s)");
         miscConfig.reportbot.delay = (std::max)(miscConfig.reportbot.delay, 1);
         ImGui::InputInt("Rounds", &miscConfig.reportbot.rounds);
+        rice::help("Rounds");
         miscConfig.reportbot.rounds = (std::max)(miscConfig.reportbot.rounds, 1);
         ImGui::PopItemWidth();
         ImGui::Checkbox("Abusive Communications", &miscConfig.reportbot.textAbuse);
+        rice::help("Abusive Communications");
         ImGui::Checkbox("Griefing", &miscConfig.reportbot.griefing);
+        rice::help("Griefing");
         ImGui::Checkbox("Wall Hacking", &miscConfig.reportbot.wallhack);
+        rice::help("Wall Hacking");
         ImGui::Checkbox("Aim Hacking", &miscConfig.reportbot.aimbot);
+        rice::help("Aim Hacking");
         ImGui::Checkbox("Other Hacking", &miscConfig.reportbot.other);
+        rice::help("Other Hacking");
         if (ImGui::Button("Reset"))
             Misc::resetReportbot();
+        rice::help("Reset");
         ImGui::EndPopup();
     }
     ImGui::PopID();
@@ -3736,16 +3721,22 @@ void Misc::drawInterfaceGUI() noexcept
 
     if (ImGui::BeginPopup("")) {
         ImGui::Checkbox("Player name", &miscConfig.watermark.showName);
+        rice::help("Player name");
         ImGui::SameLine();
         ImGui::Checkbox("FPS", &miscConfig.watermark.showFps);
+        rice::help("FPS");
         ImGui::SameLine();
         ImGui::Checkbox("Ping", &miscConfig.watermark.showPing);
+        rice::help("Ping");
         ImGui::Checkbox("Clock", &miscConfig.watermark.showTime);
+        rice::help("Clock");
         ImGui::SameLine();
         ImGui::Checkbox("Keybinds", &miscConfig.watermark.showBinds);
+        rice::help("Keybinds");
         ImGui::Separator();
-        ImGuiCustom::colorPicker("Accent", miscConfig.watermark.accent);
+        ImGuiCustom::colorPicker("Accent", miscConfig.watermark.accent.color.data());
         ImGui::SliderFloat("Opacity", &miscConfig.watermark.opacity, 0.0f, 1.0f, "%.2f");
+        rice::help("Opacity");
         ImGui::TextDisabled("Drag the panels while the menu is open.");
         ImGui::EndPopup();
     }
@@ -3757,15 +3748,12 @@ void Misc::drawInterfaceGUI() noexcept
 
     if (ImGui::BeginPopup("")) {
         ImGui::Checkbox("No Title Bar", &miscConfig.spectatorList.noTitleBar);
+        rice::help("No Title Bar");
         ImGui::EndPopup();
     }
     ImGui::PopID();
     rice::toggle("Cheat revealer", &miscConfig.cheatRevealer);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Shows which cheat other players use, in a list, in the scoreboard and next to their name.\nKnows Nori with its signature on, and GameSense, Primordial, Fatality, Onetap, Pandora and ev0lve if they share their ESP.");
     rice::toggle("Player profiles", &miscConfig.playerProfiles);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Remembers the enemies and teammates you meet by their Steam ID: the anti-aim setups they use, their cheat and your score against them.\nIt notices when they change their config, and the resolver uses what it learned about that setup before. The list shows while the menu or the scoreboard is open.\nSaved only on this PC, in nori_players.json in your Documents.");
     ImGui::PushID("Player profiles");
     if (rice::gear())
         ImGui::OpenPopup("");
@@ -3774,12 +3762,11 @@ void Misc::drawInterfaceGUI() noexcept
             forgetProfiles = true;
             ImGui::CloseCurrentPopup();
         }
+        rice::help("Forget everybody");
         ImGui::EndPopup();
     }
     ImGui::PopID();
     rice::toggle("Show others I use Nori", &miscConfig.cheatSignature);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Lets other Nori users with the cheat revealer on see that you use it. The server can see it too.\nLeave it off where cheating is not allowed.");
     rice::toggle("Purchase List", &miscConfig.purchaseList.enabled);
     ImGui::PushID("Purchase List");
     if (rice::gear())
@@ -3788,21 +3775,23 @@ void Misc::drawInterfaceGUI() noexcept
     if (ImGui::BeginPopup("")) {
         ImGui::SetNextItemWidth(75.0f);
         ImGui::Combo("Mode", &miscConfig.purchaseList.mode, "Details\0Summary\0");
+        rice::help("Mode");
         ImGui::Checkbox("Only During Freeze Time", &miscConfig.purchaseList.onlyDuringFreezeTime);
+        rice::help("Only During Freeze Time");
         ImGui::Checkbox("Show Prices", &miscConfig.purchaseList.showPrices);
+        rice::help("Show Prices");
         ImGui::Checkbox("No Title Bar", &miscConfig.purchaseList.noTitleBar);
+        rice::help("No Title Bar");
         ImGui::EndPopup();
     }
     ImGui::PopID();
     ImGuiCustom::colorPicker("Bomb timer", miscConfig.bombTimer);
     rice::toggle("Event log", &miscConfig.eventLog);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Shows hits and misses on screen and saves them to the logs folder next to the DLL, one file for each day.");
     rice::endGroup();
 
     rice::beginGroup("Crosshair", 0);
-    ImGuiCustom::colorPicker("Noscope crosshair", miscConfig.noscopeCrosshair);
-    ImGuiCustom::colorPicker("Recoil crosshair", miscConfig.recoilCrosshair);
+    ImGuiCustom::colorPicker("Noscope crosshair", miscConfig.noscopeCrosshair.asColorToggle());
+    ImGuiCustom::colorPicker("Recoil crosshair", miscConfig.recoilCrosshair.asColorToggle());
     rice::endGroup();
 
     rice::beginGroup("Game HUD", 1);
@@ -3813,6 +3802,7 @@ void Misc::drawInterfaceGUI() noexcept
 
     if (ImGui::BeginPopup("")) {
         ImGui::Checkbox("Only Headshots", &miscConfig.preserveKillfeed.onlyHeadshots);
+        rice::help("Only Headshots");
         ImGui::EndPopup();
     }
     ImGui::PopID();
@@ -3829,12 +3819,14 @@ void Misc::drawInterfaceGUI() noexcept
 
     if (ImGui::BeginPopup("")) {
         ImGui::Checkbox("Health Bar", &miscConfig.offscreenEnemies.healthBar.enabled);
+        rice::help("Health Bar");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(95.0f);
         ImGui::Combo("Type", &miscConfig.offscreenEnemies.healthBar.type, "Gradient\0Solid\0Health-based\0");
+        rice::help("Type");
         if (miscConfig.offscreenEnemies.healthBar.type == HealthBar::Solid) {
             ImGui::SameLine();
-            ImGuiCustom::colorPicker("", miscConfig.offscreenEnemies.healthBar.asColor4());
+            ImGuiCustom::colorPicker("Color", miscConfig.offscreenEnemies.healthBar.asColor4());
         }
         ImGui::EndPopup();
     }
@@ -3847,16 +3839,12 @@ void Misc::drawInterfaceGUI() noexcept
     if (miscConfig.hitSound == 5) {
         rice::row("Hit Sound filename");
         ImGui::InputText("##Hit Sound filename", &miscConfig.customHitSound);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("audio file must be put in csgo/sound/ directory");
     }
     rice::row("Kill Sound");
     ImGui::Combo("##Kill Sound", &miscConfig.killSound, "None\0Metal\0Gamesense\0Bell\0Glass\0Custom\0");
     if (miscConfig.killSound == 5) {
         rice::row("Kill Sound filename");
         ImGui::InputText("##Kill Sound filename", &miscConfig.customKillSound);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("audio file must be put in csgo/sound/ directory");
     }
     rice::endGroup();
 

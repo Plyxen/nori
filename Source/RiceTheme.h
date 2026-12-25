@@ -33,12 +33,18 @@ namespace rice
     [[nodiscard]] std::string lower(const char* text); // the menu writes names in lower case
 
     // main window: title bar, sidebar with sections, content pane, status line.
-    // A page with a section name starts that section. Without a wallpaper a drawn forest is used.
+    // A page with a section name starts that section. Every picture may be missing, without a wallpaper a drawn forest is used.
     struct Page {
         const char* section;
         const char* name;
     };
-    void beginShell(const Page* pages, int pageCount, int& currentPage, ImTextureID wallpaper, const ImVec2& wallpaperSize) noexcept;
+    struct Pictures {
+        ImTextureID wallpaper;
+        ImVec2 wallpaperSize;
+        ImTextureID logo;     // 96x96
+        ImTextureID logoMark; // 18x18
+    };
+    void beginShell(const Page* pages, int pageCount, int& currentPage, const Pictures& pictures) noexcept;
     void endShell(const char* pageName, const char* version) noexcept;
 
     // Search box in the title bar. Settings are found by drawing every page once, out of sight, and noting its rows,
@@ -63,6 +69,15 @@ namespace rice
     void beside(float width) noexcept;                    // the next widget goes on the same row, left of what is there
     bool button(const char* label, float height = 0.0f) noexcept; // as wide as the group
     bool gear() noexcept;                                 // "..." button on the same row
+
+    // A small button that is filled with the light color of the selection while it is on. Several of them go next to each other.
+    bool chip(const char* label, bool on) noexcept;
+    void nextChip(const char* label) noexcept; // on the same line if there is room for this one, otherwise on the next
+
+    // What a setting does, shown when the mouse rests on it. The texts are in MenuHelp.h and rows of a group find theirs on
+    // their own. For everything else call one of these after the widget.
+    void help(const char* name, const char* group = "") noexcept;
+    void tip(const char* text) noexcept;
 
     // The heading of a HUD window without a title bar: "# title" and a line under it
     void hudTitle(const char* title) noexcept;

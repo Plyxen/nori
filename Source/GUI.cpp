@@ -36,6 +36,7 @@
 #include "Hacks/Features.h"
 
 #include "Hooks.h"
+#include "Resources/torii.h"
 #include "Resources/wallpaper.h"
 
 #include <stb_image.h>
@@ -307,34 +308,22 @@ void GUI::renderAimbotWindow(Config& config, bool contentOnly) noexcept
     rice::row("Min damage");
     ImGui::InputInt("##Min damage", &config.aimbot[currentWeapon].minDamage);
     config.aimbot[currentWeapon].minDamage = std::clamp(config.aimbot[currentWeapon].minDamage, 0, 250);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Also shoots when it would kill, if the enemy has less health than this.");
     rice::row("Override");
     ImGui::InputInt("##Damage override", &config.aimbot[currentWeapon].damageOverride);
     config.aimbot[currentWeapon].damageOverride = std::clamp(config.aimbot[currentWeapon].damageOverride, 0, 250);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Used instead of the min damage while the key is held. 0 turns it off for this weapon.");
     ImGui::hotkeyRow("Override key", config.damageOverrideKey);
     rice::toggle("Killshot", &config.aimbot[currentWeapon].killshot);
     rice::row("Wait for kill");
     ImGui::InputInt("##Wait for kill", &config.aimbot[currentWeapon].waitForKill, 50, 100);
     config.aimbot[currentWeapon].waitForKill = std::clamp(config.aimbot[currentWeapon].waitForKill, 0, 1000);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("In milliseconds. Holds back a shot that doesn't kill for up to this long,\nif the head is close enough to hit but covered. Needs Best damage and Auto shot, 0 turns it off.");
     ImGui::hotkeyRow("Body aim key", config.bodyAimKey);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("While it is held, the aimbot leaves out the head and the neck.");
     rice::endGroup();
 
     rice::beginGroup("Accuracy", 1);
     rice::row("Hit chance");
     ImGui::SliderInt("##Hit chance", &config.aimbot[currentWeapon].hitChance, 0, 100, "%d%%");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Auto shot waits until this many of 100 bullets would hit for at least the min damage. 0 turns it off.");
     rice::row("Multipoint");
     ImGui::SliderInt("##Multipoint", &config.aimbot[currentWeapon].multipoint, 0, 95, "%d%%");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Also aims at points this far from the middle of a hitbox, for enemies who only show a part. 0 turns it off.");
     rice::row("Max aim inaccuracy");
     ImGui::SliderFloat("##Max aim inaccuracy", &config.aimbot[currentWeapon].maxAimInaccuracy, 0.0f, 1.0f, "%.5f", ImGuiSliderFlags_Logarithmic);
     rice::row("Max shot inaccuracy");
@@ -571,12 +560,8 @@ void GUI::drawStyleGroup(Config& config, int column) noexcept
 
     if (rice::button("Use theme colors for the visuals", 25.0f))
         config.useThemeColors();
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Recolors ESP, chams, glow, tracers and the HUD of the loaded config.\nSave the config to keep it.");
     if (rice::button("Make the world dark", 25.0f))
         config.getFeatures().visuals.useDarkWorld();
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Darkens the map and the sky and adds dark fog.\nCosts some fps. Change it or turn it off under Visuals > World.\nSave the config to keep it.");
 
     if (config.style.menuColors == 3) {
         ImGuiStyle& style = ImGui::GetStyle();
@@ -589,100 +574,106 @@ void GUI::drawStyleGroup(Config& config, int column) noexcept
 // On the page with the configs and above the list of skins
 void GUI::drawSkinFiles(const OtherInterfaces& interfaces, const Memory& memory, Config& config) noexcept
 {
-    static std::u8string selected{ u8"default.json" }; // loaded at startup
     static std::u8string newName;
     static const char* problem = ""; // of the last click
-    static const char* askedFor = nullptr; // button that has to be clicked again
+    static std::string askedFor; // what has to be clicked again
     static double askedUntil = 0.0;
     static bool unsaved = false;
 
-    timeToNextSkinRefresh -= ImGui::GetIO().DeltaTime;
-    if (timeToNextSkinRefresh <= 0.0f) {
+    const auto refresh = [&] {
         config.listSkins();
         unsaved = config.skinsUnsaved(interfaces, memory);
         timeToNextSkinRefresh = 0.5f;
-    }
-
-    const auto& skins = config.getSkins();
-    const bool found = std::ranges::find(skins, selected) != skins.end();
-
-    const auto buttonWidth = [](const char* text) noexcept { return ImGui::CalcTextSize(text).x + ImGui::GetStyle().FramePadding.x * 2.0f; };
-    // for what can't be undone
-    const auto clickedTwice = [buttonWidth](const char* text) noexcept {
-        const bool asked = askedFor == text && ImGui::GetTime() < askedUntil;
-        ImGui::PushID(text);
-        const bool clicked = ImGui::Button(asked ? "Sure?###button" : (std::string{ text } + "###button").c_str(), { buttonWidth(text), 0.0f });
-        ImGui::PopID();
-        if (clicked) {
-            askedFor = asked ? nullptr : text;
-            askedUntil = ImGui::GetTime() + 3.0;
-        }
-        return clicked && asked;
     };
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float space = (std::min)(ImGui::GetContentRegionAvail().x, 520.0f);
+    timeToNextSkinRefresh -= ImGui::GetIO().DeltaTime;
+    if (timeToNextSkinRefresh <= 0.0f)
+        refresh();
+
+    const auto text = [](const std::u8string& name) { return std::string{ name.begin(), name.end() }; };
+    const auto isAsked = [](const std::string& what) { return askedFor == what && ImGui::GetTime() < askedUntil; };
+    // for what can't be undone, true with the second click
+    const auto confirm = [&isAsked](const std::string& what) {
+        const bool asked = isAsked(what);
+        askedFor = asked ? "" : what;
+        askedUntil = ImGui::GetTime() + 3.0;
+        return asked;
+    };
+    const auto buttonWidth = [](const char* label) noexcept { return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f; };
+    const auto dangerousButton = [&](const char* label) {
+        return ImGui::Button((std::string{ isAsked(label) ? "Sure?" : label } + "###" + label).c_str(), { buttonWidth(label), 0.0f }) && confirm(label);
+    };
+    auto& inventoryChanger = config.getFeatures().inventoryChanger;
 
     ImGui::PushID("skin files");
-    ImGui::SetNextItemWidth(found ? space - buttonWidth("Load") - buttonWidth("Save") - buttonWidth("Delete") - spacing * 3.0f : space);
-    if (ImGui::BeginCombo("##files", found ? reinterpret_cast<const char*>(selected.c_str()) : "choose skins")) {
-        for (const auto& name : skins) {
-            if (ImGui::Selectable(reinterpret_cast<const char*>(name.c_str()), name == selected))
-                selected = name;
+    ImGui::PushID("files");
+    const auto skins = config.getSkins(); // a copy, the list can change below
+    const auto loaded = config.getLoadedSkins();
+    for (std::size_t i = 0; i < skins.size(); ++i) {
+        const auto file = text(skins[i]);
+        const auto label = (file.ends_with(".json") ? file.substr(0, file.size() - 5) : file) + "###" + file;
+        if (i > 0)
+            rice::nextChip(label.c_str());
+        if (rice::chip(label.c_str(), skins[i] == loaded)) {
+            refresh();
+            if (!unsaved && skins[i] == loaded) {
+                problem = "";
+            } else if (!unsaved || confirm("file " + file)) {
+                problem = config.loadSkins(memory, skins[i]) ? "" : "Could not read this file";
+                refresh();
+            }
         }
-        ImGui::EndCombo();
+        rice::tip(skins[i] == u8"default.json" ? "Click to use these skins. The cheat config stays as it is.\nThey are loaded when the game starts." : "Click to use these skins. The cheat config stays as it is.");
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Skins work with every config. default.json is loaded when the game starts.");
+    ImGui::PopID();
+    if (skins.empty())
+        ImGui::TextDisabled("No skin configs yet");
 
-    if (found) {
-        ImGui::SameLine();
-        if (ImGui::Button("Load")) {
-            problem = config.loadSkins(memory, selected) ? "" : "Could not read this file";
-            timeToNextSkinRefresh = 0.0f;
-            config.getFeatures().inventoryChanger.scheduleHudUpdate();
-        }
-        ImGui::SameLine();
+    if (!loaded.empty()) {
         if (ImGui::Button("Save")) {
-            problem = config.saveSkins(interfaces, memory, selected) ? "" : "Could not save, is the file write-protected?";
-            timeToNextSkinRefresh = 0.0f;
+            problem = config.saveSkins(interfaces, memory, loaded) ? "" : "Could not save, is the file write-protected?";
+            refresh();
         }
+        rice::help("Save", "skins");
         ImGui::SameLine();
-        if (clickedTwice("Delete")) {
-            problem = config.removeSkins(selected) ? "" : "Could not delete this file";
-            timeToNextSkinRefresh = 0.0f;
+        if (dangerousButton("Delete")) {
+            problem = config.removeSkins(loaded) ? "" : "Could not delete this file";
+            refresh();
         }
+        rice::help("Delete", "skins");
+        ImGui::SameLine();
     }
+    if (dangerousButton("Remove all")) {
+        inventoryChanger.reset(memory);
+        inventoryChanger.scheduleHudUpdate();
+        refresh();
+    }
+    rice::help("Remove all", "skins");
 
-    ImGui::SetNextItemWidth(space - buttonWidth("Create") - buttonWidth("Remove all") - spacing * 2.0f);
-    ImGui::InputTextWithHint("##name", "name for new skins", &newName);
+    const float space = (std::min)(ImGui::GetContentRegionAvail().x, 520.0f);
+    ImGui::SetNextItemWidth(space - buttonWidth("Create") - ImGui::GetStyle().ItemSpacing.x);
+    ImGui::InputTextWithHint("##name", "name for a new skin config", &newName);
+    rice::help("name", "skins");
     ImGui::SameLine();
     if (ImGui::Button("Create") && !newName.empty()) {
         if (config.addSkins(interfaces, memory, newName)) {
-            selected = newName;
             newName.clear();
             problem = "";
         } else {
             problem = "This name is taken or can't be used for a file";
         }
-        timeToNextSkinRefresh = 0.0f;
+        refresh();
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Saves the skins you have now under this name.");
-    ImGui::SameLine();
-    if (clickedTwice("Remove all")) {
-        timeToNextSkinRefresh = 0.0f;
-        config.getFeatures().inventoryChanger.reset(memory);
-        config.getFeatures().inventoryChanger.scheduleHudUpdate();
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Empties your inventory. The file stays as it is until you save.");
+    rice::help("Create", "skins");
 
-    if (problem[0] != '\0') {
+    const auto& inUse = config.getLoadedSkins();
+    if (std::ranges::any_of(skins, [&](const auto& name) { return isAsked("file " + text(name)); }))
+        ImGui::TextUnformatted("Your changes aren't saved. Click again to drop them.");
+    else if (problem[0] != '\0')
         ImGui::TextUnformatted(problem);
-    } else {
-        const auto& loaded = config.getLoadedSkins();
-        ImGui::TextDisabled("%s%s", loaded.empty() ? "No file in use" : ("In use: " + std::string{ loaded.begin(), loaded.end() }).c_str(), unsaved ? ", changes not saved" : "");
-    }
+    else if (inUse.empty())
+        ImGui::TextDisabled("Not saved in a skin config");
+    else
+        ImGui::TextDisabled("In use: %s%s", text(inUse).c_str(), unsaved ? ", changes not saved" : "");
     ImGui::PopID();
 }
 
@@ -838,28 +829,28 @@ void GUI::renderConfigWindow(const OtherInterfaces& interfaces, const Memory& me
             ImGui::End();
 }
 
-ImTextureID GUI::getWallpaper() noexcept
+ImTextureID GUI::getPicture(Picture& picture, std::span<const unsigned char> file) noexcept
 {
     // a texture only works on the device it was made on, so it is kept to the game's own ImGui context
     if (ImGui::GetCurrentContext() != gameContext)
         return nullptr;
 
-    if (!wallpaperTried) {
-        wallpaperTried = true;
+    if (!picture.tried) {
+        picture.tried = true;
         int width, height;
         stbi_set_flip_vertically_on_load_thread(false);
-        if (const auto data = stbi_load_from_memory(Resource::wallpaper, sizeof(Resource::wallpaper), &width, &height, nullptr, STBI_rgb_alpha)) {
-            wallpaper.init(width, height, data);
+        if (const auto data = stbi_load_from_memory(file.data(), static_cast<int>(file.size()), &width, &height, nullptr, STBI_rgb_alpha)) {
+            picture.texture.init(width, height, data);
             stbi_image_free(data);
         }
     }
-    return wallpaper.get();
+    return picture.texture.get();
 }
 
 void GUI::releaseTextures() noexcept
 {
-    wallpaper.clear();
-    wallpaperTried = false;
+    for (auto picture : { &wallpaper, &torii, &toriiSmall })
+        *picture = { };
 }
 
 void GUI::renderGuiStyle2(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, Config& config) noexcept
@@ -867,7 +858,7 @@ void GUI::renderGuiStyle2(const EngineInterfaces& engineInterfaces, const Client
     static constexpr rice::Page pages[]{
         { "AIMBOT", "Aimbot" }, { nullptr, "Anti-aim" }, { nullptr, "Triggerbot" },
         { "VISUALS", "ESP" }, { nullptr, "Models" }, { nullptr, "World" }, { nullptr, "View" },
-        { "MISCELLANEOUS", "Main" }, { nullptr, "Interface" }, { nullptr, "Inventory" }, { nullptr, "Sound" }, { nullptr, "Configs" }
+        { "MISCELLANEOUS", "Main" }, { nullptr, "Interface" }, { nullptr, "Skins" }, { nullptr, "Sound" }, { nullptr, "Configs" }
     };
     static int currentPage = 0;
 
@@ -890,8 +881,11 @@ void GUI::renderGuiStyle2(const EngineInterfaces& engineInterfaces, const Client
         case 7: features.misc.drawMainGUI(); break;
         case 8: features.misc.drawInterfaceGUI(); break;
         case 9:
+            ImGui::TextDisabled("Skin configs, separate from the cheat configs");
             drawSkinFiles(interfaces, memory, config);
+            ImGui::Dummy(ImVec2{ 0.0f, 2.0f });
             ImGui::Separator();
+            ImGui::Dummy(ImVec2{ 0.0f, 2.0f });
             features.inventoryChanger.drawGUI(memory, true);
             break;
         case 10: features.sound.drawGUI(true); break;
@@ -909,7 +903,7 @@ void GUI::renderGuiStyle2(const EngineInterfaces& engineInterfaces, const Client
         }
     }
 
-    rice::beginShell(pages, IM_ARRAYSIZE(pages), currentPage, getWallpaper(), ImVec2{ 736.0f, 414.0f });
+    rice::beginShell(pages, IM_ARRAYSIZE(pages), currentPage, { getPicture(wallpaper, Resource::wallpaper), ImVec2{ 736.0f, 414.0f }, getPicture(torii, Resource::torii), getPicture(toriiSmall, Resource::toriiSmall) });
     const int shownPage = currentPage;
     if (rice::searching())
         rice::drawSearchResults(pages, IM_ARRAYSIZE(pages), currentPage);

@@ -866,8 +866,10 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
         if (ImGui::BeginPopup("")) {
             ImGui::SetNextItemWidth(150.0f);
             ImGui::Combo("Type", &sharedConfig.box.type, "2D\0" "2D corners\0" "3D\0" "3D corners\0");
+            rice::help("Type");
             ImGui::SetNextItemWidth(275.0f);
             ImGui::SliderFloat3("Scale", sharedConfig.box.scale.data(), 0.0f, 0.50f, "%.2f");
+            rice::help("Scale");
             ImGuiCustom::colorPicker("Fill", sharedConfig.box.fill);
             ImGui::EndPopup();
         }
@@ -896,8 +898,10 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
             if (ImGui::BeginPopup("")) {
                 ImGui::SetNextItemWidth(150.0f);
                 ImGui::Combo("Type", &playerConfig.headBox.type, "2D\0" "2D corners\0" "3D\0" "3D corners\0");
+                rice::help("Type");
                 ImGui::SetNextItemWidth(275.0f);
                 ImGui::SliderFloat3("Scale", playerConfig.headBox.scale.data(), 0.0f, 0.50f, "%.2f");
+                rice::help("Scale");
                 ImGuiCustom::colorPicker("Fill", playerConfig.headBox.fill);
                 ImGui::EndPopup();
             }
@@ -914,9 +918,10 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
             if (ImGui::BeginPopup("")) {
                 ImGui::SetNextItemWidth(150.0f);
                 ImGui::Combo("Type", &playerConfig.healthBar.type, "Gradient\0Solid\0Health-based\0");
+                rice::help("Type");
                 if (playerConfig.healthBar.type == HealthBar::Solid) {
                     ImGui::SameLine();
-                    ImGuiCustom::colorPicker("", playerConfig.healthBar.asColor4());
+                    ImGuiCustom::colorPicker("Color", playerConfig.healthBar.asColor4());
                 }
                 ImGui::EndPopup();
             }
@@ -941,9 +946,11 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
                     ImGui::SameLine(170.0f);
                     ImGui::SetNextItemWidth(150.0f);
                     ImGui::Combo("", &trail.type, "Line\0Circles\0Filled Circles\0");
+                    rice::help("Trail");
                     ImGui::SameLine();
                     ImGui::SetNextItemWidth(120.0f);
                     ImGui::InputFloat("Time", &trail.time, 0.1f, 0.5f, "%.1fs");
+                    rice::help("Time");
                     trail.time = std::clamp(trail.time, 1.0f, 60.0f);
                     ImGui::PopID();
                 };

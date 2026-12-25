@@ -26,6 +26,11 @@ public:
         std::erase_if(responses, [item](const std::pair<typename Clock::time_point, Response>& pair) { return responseContainsItem(pair.second, item); });
     }
 
+    [[nodiscard]] bool empty() const noexcept
+    {
+        return responses.empty();
+    }
+
     template <typename Visitor>
     void visit(Visitor&& visitor, std::chrono::milliseconds delay)
     {
