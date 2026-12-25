@@ -3734,7 +3734,7 @@ void Misc::drawInterfaceGUI() noexcept
         ImGui::Checkbox("Keybinds", &miscConfig.watermark.showBinds);
         rice::help("Keybinds");
         ImGui::Separator();
-        ImGuiCustom::colorPicker("Accent", miscConfig.watermark.accent);
+        ImGuiCustom::colorPicker("Accent", miscConfig.watermark.accent.color.data());
         ImGui::SliderFloat("Opacity", &miscConfig.watermark.opacity, 0.0f, 1.0f, "%.2f");
         rice::help("Opacity");
         ImGui::TextDisabled("Drag the panels while the menu is open.");
@@ -3790,8 +3790,8 @@ void Misc::drawInterfaceGUI() noexcept
     rice::endGroup();
 
     rice::beginGroup("Crosshair", 0);
-    ImGuiCustom::colorPicker("Noscope crosshair", miscConfig.noscopeCrosshair);
-    ImGuiCustom::colorPicker("Recoil crosshair", miscConfig.recoilCrosshair);
+    ImGuiCustom::colorPicker("Noscope crosshair", miscConfig.noscopeCrosshair.asColorToggle());
+    ImGuiCustom::colorPicker("Recoil crosshair", miscConfig.recoilCrosshair.asColorToggle());
     rice::endGroup();
 
     rice::beginGroup("Game HUD", 1);
@@ -3826,7 +3826,7 @@ void Misc::drawInterfaceGUI() noexcept
         rice::help("Type");
         if (miscConfig.offscreenEnemies.healthBar.type == HealthBar::Solid) {
             ImGui::SameLine();
-            ImGuiCustom::colorPicker("", miscConfig.offscreenEnemies.healthBar.asColor4());
+            ImGuiCustom::colorPicker("Color", miscConfig.offscreenEnemies.healthBar.asColor4());
         }
         ImGui::EndPopup();
     }

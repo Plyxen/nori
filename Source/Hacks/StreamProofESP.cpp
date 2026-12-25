@@ -921,7 +921,7 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
                 rice::help("Type");
                 if (playerConfig.healthBar.type == HealthBar::Solid) {
                     ImGui::SameLine();
-                    ImGuiCustom::colorPicker("", playerConfig.healthBar.asColor4());
+                    ImGuiCustom::colorPicker("Color", playerConfig.healthBar.asColor4());
                 }
                 ImGui::EndPopup();
             }
