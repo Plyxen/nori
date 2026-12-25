@@ -53,7 +53,7 @@ public:
             ++shotAt;
 
         // Later than that packet, the server blends their place and view with the next one. We may not have that one yet.
-        const bool between = shotAt < known && time > at(shotAt).simulationTime + tickInterval * 1.5f;
+        const bool between = shotAt < known && time > at(shotAt).simulationTime + tickInterval * 0.5f;
 
         std::string result = " | their packets, newest first (ticks: view away from us/pitch/lower body from the view, * is the one shot at, ~ the next one if it was between the two):";
         const int shown = (std::min)(known, (std::max)(6, shotAt + 3));
