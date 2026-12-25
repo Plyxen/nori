@@ -2036,6 +2036,9 @@ float Misc::ping() const noexcept
     return channel.getLatency(0) + channel.getLatency(1);
 }
 
+// How old the packets are at most which somebody can shoot at, with a high or faked ping
+static constexpr float oldestSeen = 0.4f;
+
 // What we and somebody who shot at us did. shotTime is when we heard of it. The server had a packet from our ping ago
 // then, and what they saw was older by their ping and their interpolation. Those aren't known, so the packets they may
 // have shot at are listed with their age.
@@ -2065,17 +2068,19 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
         result += " | anti-aim: off";
     } else {
         result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left):";
-        const auto looks = antiAim.looksBetween(shotTime - latency - 0.25f, shotTime - latency);
-        constexpr std::size_t most = 8;
+        const auto looks = antiAim.looksBetween(shotTime - latency - oldestSeen, shotTime - latency);
+        constexpr std::size_t most = 13;
         for (std::size_t i = 0; i < looks.size() && i < most; ++i) {
             const auto& look = looks[i];
             std::snprintf(buffer, sizeof(buffer), "%s %.0f ms ", i ? "," : "", (shotTime - latency - look.time) * 1000.0f);
             result += buffer;
             if (!look.faked) {
                 result += "real angles";
-            } else { // a view of 0 faces them, 180 is the back
-                const float toThem = known ? (entity.getAbsOrigin() - look.feet).toAngle().y : look.viewYaw;
-                std::snprintf(buffer, sizeof(buffer), "%+.0f %+.0f", ServerBody::wrap(look.viewYaw - toThem), look.bodyOffset);
+            } else if (known) { // a view of 0 faces them, 180 is the back
+                std::snprintf(buffer, sizeof(buffer), "%+.0f %+.0f", ServerBody::wrap(look.viewYaw - (entity.getAbsOrigin() - look.feet).toAngle().y), look.bodyOffset);
+                result += buffer;
+            } else {
+                std::snprintf(buffer, sizeof(buffer), "? %+.0f", look.bodyOffset);
                 result += buffer;
             }
         }
@@ -2379,7 +2384,7 @@ void Misc::shotDebugOnImpact(const csgo::GameEvent& event, const AntiAim& antiAi
     const auto from = entity.getEyePosition();
     const float now = memory.globalVars->realtime;
     auto closest = incoming_shots::pathOf(from, position, localPlayer.get().getAbsOrigin(), localPlayer.get().getEyePosition());
-    for (const auto& look : antiAim.looksBetween(now - ping() - 0.25f, now)) {
+    for (const auto& look : antiAim.looksBetween(now - ping() - oldestSeen, now)) {
         if (const auto path = incoming_shots::pathOf(from, position, look.feet, look.head); path && (!closest || path->besideHead < closest->besideHead))
             closest = path;
     }
