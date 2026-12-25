@@ -261,6 +261,10 @@ namespace
         std::array<HitboxCapsule, static_cast<std::size_t>(Hitbox::Max)> capsules;
         int count = 0;
         float simulationTime = -1.0f; // below 0: the player as they are on the screen
+        float exactTime = -1.0f;      // ... but exactly in the update with this simulation time, see resolver::Player::exactUpdate()
+
+        // The hitboxes the game has for them are somewhere else
+        [[nodiscard]] bool differsFromScreen() const noexcept { return simulationTime >= 0.0f || exactTime >= 0.0f; }
 
         [[nodiscard]] std::span<const HitboxCapsule> parts() const noexcept { return { capsules.data(), static_cast<std::size_t>(count) }; }
 
@@ -505,13 +509,38 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             return;
         csgo::matrix3x4 bones[MAXSTUDIOBONES];
         const float limit = entity.getMaxDesyncAngle();
+        const auto exact = resolved->exactUpdate();
+        const auto origin = exact ? backtrack.originAt(index, exact->simulationTime) : std::nullopt;
+        const float viewYaw = origin ? exact->eyeYaw : entity.eyeAngles().y;
         for (const int side : { -1, 0, 1 }) {
-            if (entity.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, resolved->bodyYaw(side, entity.eyeAngles().y, limit))) {
-                sidePoses[resolver::Player::index(side)] = makePose(bones, hitboxSet, -1.0f);
-            } else {
+            const auto turnedPose = [&](float eyeYaw) noexcept -> std::optional<Pose> {
+                if (!entity.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, resolved->bodyYaw(side, viewYaw, limit), viewYaw, eyeYaw))
+                    return std::nullopt;
+                if (origin) {
+                    for (auto& bone : bones)
+                        bone.move(*origin - entity.getAbsOrigin());
+                }
+                auto pose = makePose(bones, hitboxSet, -1.0f);
+                if (origin)
+                    pose.exactTime = exact->simulationTime;
+                return pose;
+            };
+            auto turned = turnedPose(viewYaw);
+            // The server turns their body back to that update, but the head follows where they look when the shot arrives.
+            // That can be either side of the jitter. The two heads are close together, so aim between them.
+            if (turned && origin && exact->otherYaw != viewYaw) {
+                if (const auto other = turnedPose(exact->otherYaw); other && other->count == turned->count) {
+                    for (int i = 0; i < turned->count; ++i) {
+                        turned->capsules[i].start = (turned->capsules[i].start + other->capsules[i].start) * 0.5f;
+                        turned->capsules[i].end = (turned->capsules[i].end + other->capsules[i].end) * 0.5f;
+                    }
+                }
+            }
+            if (!turned) {
                 resolved = nullptr;
                 return;
             }
+            sidePoses[resolver::Player::index(side)] = *turned;
         }
     };
 
@@ -600,12 +629,12 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
                 // another part of the body may be in front of the point
                 int expectedHitgroup = capsule->hitgroup;
-                if (pose.simulationTime < 0.0f) {
+                if (!pose.differsFromScreen()) {
                     if (const int inFront = bullet_math::hitgroupOnRay(eyePosition, bullet_math::unit(point.position - eyePosition), pose.parts()); inFront > 0 && inFront < static_cast<int>(hitgroupDamage.size()) && hitgroupDamage[inFront] > hitgroupDamage[expectedHitgroup])
                         expectedHitgroup = inFront;
                 }
                 const auto scanFrom = [&](const csgo::Vector& eyes, const WallScan& walls) noexcept {
-                    return scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyes, point.position, pose.simulationTime >= 0.0f ? capsule->hitgroup : -1, worldFilter, cfg.friendlyFire, walls);
+                    return scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyes, point.position, pose.differsFromScreen() ? capsule->hitgroup : -1, worldFilter, cfg.friendlyFire, walls);
                 };
                 auto scan = scanFrom(eyePosition, { usefulDamage, expectedHitgroup, tryWalls, everyPoint ? &fullScanBudget : &wallBudget });
                 if (tryWalls && scan.throughWall && !scan.unfinished && scan.damage < usefulDamage)
@@ -898,11 +927,13 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         if (!entity.setupBones(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime))
             continue;
 
-        const auto pose = makePose(bones, *hitboxSet, -1.0f);
+        auto pose = makePose(bones, *hitboxSet, -1.0f);
         const auto scanNow = [&]() noexcept {
             // Always before the scan, even if nothing can be hit: it makes the game forget the bones it has for them.
             // Without that the traces meet older ones, miss the player, and an old position gets shot instead.
             makeSidePoses(entity, i, *hitboxSet);
+            if (resolved && sidePoses[resolver::Player::index(resolved->side)].exactTime >= 0.0f)
+                pose = sidePoses[resolver::Player::index(resolved->side)];
             const bool hittable = scanPose(entity, i, pose, 0);
             resolved = nullptr; // the poses are the ones of now, not of the records
             return hittable;
@@ -996,7 +1027,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         if (!best.sidePosesKnown || best.pose.simulationTime >= 0.0f || standingFor >= memory.globalVars->intervalPerTick)
             return false;
         const auto resolved = misc.resolvedPlayer(best.index);
-        return resolved && resolved->turningBack(backtrack.targetTime(memory) - turnBackReserve);
+        return resolved && resolved->turningBack(best.pose.exactTime >= 0.0f ? best.pose.exactTime : backtrack.targetTime(memory) - turnBackReserve);
     };
 
     // Would the head be a kill and big enough at this distance? If yes, wait a moment for it before shooting at the body.
@@ -1063,6 +1094,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
     if (best.pose.simulationTime >= 0.0f)
         cmd->tickCount = backtrack.commandTick(memory, best.pose.simulationTime);
+    else if (best.pose.exactTime >= 0.0f)
+        cmd->tickCount = backtrack.commandTick(memory, best.pose.exactTime);
     else if (cmd->buttons & csgo::UserCmd::IN_ATTACK)
         cmd->tickCount = standsOnUpdate && !updateTooOld ? backtrack.commandTick(memory, newestUpdate) : backtrack.drawnTick(memory);
 
@@ -1071,6 +1104,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     info.point = best.point.position;
     info.resolverOffset = misc.resolverOffset(best.index);
     info.record = best.pose.simulationTime >= 0.0f;
+    info.poseTime = best.pose.simulationTime;
     info.hitbox = best.point.hitbox;
     info.damage = best.damage;
     info.hitChance = hitChance;

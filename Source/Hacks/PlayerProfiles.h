@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +18,7 @@ namespace player_profiles
 {
 
 // What somebody's body does. Two configs can look the same and only differ in this.
-enum class Habit { Unclear, Left, Right, Switches };
+enum class Habit { Unclear, Left, Right, Switches, SwitchesWhenHit, SwitchesWhenMissed, FollowsView };
 
 [[nodiscard]] inline Habit habitOf(const resolver::Habits& habits) noexcept
 {
@@ -25,6 +26,12 @@ enum class Habit { Unclear, Left, Right, Switches };
         return Habit::Unclear;
     if (habits.switching > 0.6f)
         return Habit::Switches;
+    if (habits.switchingWhenHit > 0.6f)
+        return Habit::SwitchesWhenHit;
+    if (habits.switchingWhenMissed > 0.6f)
+        return Habit::SwitchesWhenMissed;
+    if (habits.followingView > 0.6f)
+        return Habit::FollowsView;
     if (habits.sides[resolver::Player::index(1)] > 0.55f)
         return Habit::Left;
     if (habits.sides[resolver::Player::index(-1)] > 0.55f)
@@ -99,6 +106,47 @@ struct Profile {
 
 constexpr std::size_t mostSetups = 8;
 
+// What older versions didn't save: below 0 if it isn't known
+inline constexpr float resolver::Habits::* newerShares[]{ &resolver::Habits::switchingWhenHit, &resolver::Habits::switchingWhenMissed, &resolver::Habits::followingView };
+
+// The average of several habits. A share somebody doesn't have doesn't count for that share.
+struct Average {
+    resolver::Habits sum{ .sides = { }, .switchingWhenHit = 0.0f, .switchingWhenMissed = 0.0f, .followingView = 0.0f, .viewSides = { } };
+    float total = 0.0f;
+    std::array<float, std::size(newerShares)> totals{ };
+
+    void add(const resolver::Habits& habits, float weight) noexcept
+    {
+        for (std::size_t i = 0; i < sum.sides.size(); ++i) {
+            sum.sides[i] += habits.sides[i] * weight;
+            sum.viewSides[i] += habits.viewSides[i] * weight;
+        }
+        sum.switching += habits.switching * weight;
+        for (std::size_t i = 0; i < totals.size(); ++i) {
+            if (const float share = habits.*newerShares[i]; share >= 0.0f) {
+                sum.*newerShares[i] += share * weight;
+                totals[i] += weight;
+            }
+        }
+        total += weight;
+    }
+
+    // doubt: as if we had also met this many who are on every side equally often. Only call if something was added.
+    [[nodiscard]] resolver::Habits get(int results, float doubt = 0.0f) const noexcept
+    {
+        auto result = sum;
+        for (auto* const sides : { &result.sides, &result.viewSides }) {
+            for (auto& side : *sides)
+                side = (side + doubt / 3.0f) / (total + doubt);
+        }
+        result.switching /= total;
+        for (std::size_t i = 0; i < totals.size(); ++i)
+            result.*newerShares[i] = totals[i] > 0.0f ? result.*newerShares[i] / totals[i] : -1.0f;
+        result.results = results;
+        return result;
+    }
+};
+
 using Profiles = std::unordered_map<std::uint64_t, Profile>;
 
 // The file can be edited by hand or broken, the resolver should never see such numbers
@@ -115,14 +163,18 @@ using Profiles = std::unordered_map<std::uint64_t, Profile>;
         profile.setups.resize(mostSetups);
     for (auto& setup : profile.setups) {
         auto& habits = setup.habits;
-        float total = 0.0f;
-        bool valid = habits.switching >= 0.0f && habits.switching <= 1.0f;
-        for (const float side : habits.sides) {
-            valid = valid && side >= 0.0f && side <= 1.0f; // false for NaN
-            total += side;
-        }
-        if (!valid || total < 0.9f || total > 1.1f)
+        const auto valid = [](const resolver::Sides& sides) {
+            const float total = sides[0] + sides[1] + sides[2];
+            return std::all_of(sides.begin(), sides.end(), [](float side) { return side >= 0.0f && side <= 1.0f; }) && total >= 0.9f && total <= 1.1f; // false for NaN
+        };
+        if (!(habits.switching >= 0.0f && habits.switching <= 1.0f) || !valid(habits.sides))
             habits = { };
+        for (const auto share : newerShares) {
+            if (!(habits.*share >= 0.0f && habits.*share <= 1.0f))
+                habits.*share = -1.0f;
+        }
+        if (!valid(habits.viewSides))
+            habits.viewSides = resolver::Habits{ }.viewSides;
         habits.results = std::clamp(habits.results, 0, 1000);
         setup.uses = std::clamp(setup.uses, 0, 1'000'000);
         for (float* value : { &setup.look.pitch, &setup.look.jitter, &setup.look.held, &setup.look.bodyBreak }) {
@@ -171,26 +223,16 @@ inline void forgetOldest(Profiles& profiles, std::size_t limit) noexcept
             newest = (std::max)(newest, setup.lastSeen);
     }
 
-    resolver::Habits result;
-    result.sides = { };
-    float total = 0.0f, results = 0.0f;
+    Average average;
+    float results = 0.0f;
     for (const auto& setup : profile.setups) {
         if (!setup.look.similar(look) || habitOf(setup.habits) == Habit::Unclear)
             continue;
         const float weight = static_cast<float>(std::clamp(setup.uses, 1, 10)) * (setup.lastSeen == newest ? 2.0f : 1.0f);
-        for (std::size_t i = 0; i < result.sides.size(); ++i)
-            result.sides[i] += setup.habits.sides[i] * weight;
-        result.switching += setup.habits.switching * weight;
+        average.add(setup.habits, weight);
         results += static_cast<float>(setup.habits.results) * weight;
-        total += weight;
     }
-    if (total <= 0.0f)
-        return { };
-    for (auto& side : result.sides)
-        side /= total;
-    result.switching /= total;
-    result.results = static_cast<int>(results / total);
-    return result;
+    return average.total > 0.0f ? average.get(static_cast<int>(results / average.total)) : resolver::Habits{ };
 }
 
 // For the first moments, until we have seen how they look today: the setup they used last
@@ -207,31 +249,16 @@ inline void forgetOldest(Profiles& profiles, std::size_t limit) noexcept
 // What the players we know do on average: the best first guess for somebody we never met
 [[nodiscard]] inline resolver::Habits mostCommon(const Profiles& profiles) noexcept
 {
-    resolver::Habits result;
-    constexpr float doubt = 2.0f; // as if we had met this many players who are on every side equally often
-    float total = doubt;
-    for (auto& side : result.sides)
-        side *= doubt;
-
+    Average average;
     int known = 0;
     for (const auto& [id, profile] : profiles) {
         const auto habits = lastUsed(profile);
         if (habitOf(habits) == Habit::Unclear)
             continue;
-        for (std::size_t i = 0; i < result.sides.size(); ++i)
-            result.sides[i] += habits.sides[i];
-        result.switching += habits.switching;
-        total += 1.0f;
+        average.add(habits, 1.0f);
         ++known;
     }
-    if (known == 0)
-        return { };
-
-    for (auto& side : result.sides)
-        side /= total;
-    result.switching /= static_cast<float>(known);
-    result.results = (std::min)(known, 8);
-    return result;
+    return known ? average.get((std::min)(known, 8), 2.0f) : resolver::Habits{ };
 }
 
 // Follows which setup somebody uses at the moment
@@ -328,10 +355,10 @@ inline bool remember(Profile& profile, const resolver::Look& look, const resolve
         current = -1;
     } else {
         // slowly, the last shots before they change something don't fit to it any more
-        for (std::size_t i = 0; i < habits.sides.size(); ++i)
-            found->habits.sides[i] += (habits.sides[i] - found->habits.sides[i]) * 0.25f;
-        found->habits.switching += (habits.switching - found->habits.switching) * 0.25f;
-        found->habits.results = (std::max)(found->habits.results, habits.results);
+        Average average;
+        average.add(found->habits, 0.75f);
+        average.add(habits, 0.25f);
+        found->habits = average.get((std::max)(found->habits.results, habits.results));
         found->look.bodyBreak = (std::max)(found->look.bodyBreak, look.bodyBreak);
     }
 
@@ -350,6 +377,9 @@ inline bool remember(Profile& profile, const resolver::Look& look, const resolve
     case Habit::Left: return "stays left";
     case Habit::Right: return "stays right";
     case Habit::Switches: return "switches when shot at";
+    case Habit::SwitchesWhenHit: return "switches when hit";
+    case Habit::SwitchesWhenMissed: return "switches when missed";
+    case Habit::FollowsView: return "changes with the view";
     default: return "side not known yet";
     }
 }

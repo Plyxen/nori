@@ -198,9 +198,9 @@ float Backtrack::drawnTime() noexcept
     return drawnAt - getLerp();
 }
 
-float Backtrack::targetTime(const Memory& memory) noexcept
+float Backtrack::targetTime(const Memory& memory, float drawnAt) noexcept
 {
-    return static_cast<float>(drawnTick(memory) - timeToTicks(memory, getLerp())) * memory.globalVars->intervalPerTick;
+    return static_cast<float>(timeToTicks(memory, drawnAt) - timeToTicks(memory, getLerp())) * memory.globalVars->intervalPerTick;
 }
 
 std::deque<Backtrack::Record>* Backtrack::getRecords(std::size_t index) noexcept
@@ -208,6 +208,18 @@ std::deque<Backtrack::Record>* Backtrack::getRecords(std::size_t index) noexcept
     if (!enabled)
         return nullptr;
     return &records[index];
+}
+
+std::optional<csgo::Vector> Backtrack::originAt(std::size_t index, float simulationTime) const noexcept
+{
+    const auto find = [simulationTime](const auto& updates) noexcept {
+        const auto update = std::find_if(updates.begin(), updates.end(), [simulationTime](const auto& u) { return u.simulationTime == simulationTime; });
+        return update != updates.end() ? std::optional{ update->origin } : std::nullopt;
+    };
+    if (!enabled)
+        return std::nullopt;
+    const auto drawn = find(records[index]);
+    return drawn ? drawn : find(notDrawnYet[index]);
 }
 
 bool Backtrack::valid(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept

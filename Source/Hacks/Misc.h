@@ -32,6 +32,7 @@ struct ImDrawList;
 class EngineInterfaces;
 class Glow;
 class Visuals;
+class Backtrack;
 class Config;
 struct DemoPlaybackParameters;
 
@@ -47,6 +48,7 @@ public:
         csgo::Vector point{ };
         float resolverOffset = 0.0f;
         bool record = false; // at an old position of the player
+        float poseTime = -1.0f; // ... from the update with this simulation time
         int hitbox = -1;
         float damage = 0.0f;
         float hitChance = -1.0f; // -1 if it was not calculated
@@ -111,7 +113,7 @@ public:
     [[nodiscard]] bool earlyStopEnabled() const noexcept;
     void fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept;
     void fakeCrouch(csgo::UserCmd* cmd) noexcept;
-    void runResolver(csgo::FrameStage stage) noexcept;
+    void runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept;
     float resolverOffset(int entityIndex) noexcept;
     // null if there is nothing to resolve
     const resolver::Player* resolvedPlayer(int entityIndex) const noexcept;
@@ -177,7 +179,7 @@ private:
     void logChangedSettings(int player) noexcept;
     void watchSettings(int entityIndex, resolver::Player& player) noexcept;
     void watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept;
-    void learnFromShot(int player, const resolver::Sides& fits, float fireTime) noexcept;
+    void learnFromShot(int player, const resolver::Sides& fits, float fireTime, bool hit) noexcept;
     void countSigns(const shot_tracker::Shot& shot, const resolver::Sides& fits) noexcept;
     player_profiles::Profile* profileOf(int entityIndex) noexcept;
     void onVoteStart(const void* data, int size) noexcept;

@@ -27,14 +27,15 @@ bool Entity::setupBones(matrix3x4* out, int maxBones, int boneMask, float curren
     return getRenderable().setupBones(out, maxBones, boneMask, currentTime);
 }
 
-bool Entity::setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float currentTime, float feetYaw) const noexcept
+bool Entity::setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float currentTime, float feetYaw, float viewYaw, float eyeYaw) const noexcept
 {
 #if IS_WIN32()
     constexpr int leanDirection = 2, bodyYaw = 11;
 
     auto& angles = const_cast<Vector&>(getAbsAngle());
+    auto& eyes = const_cast<Vector&>(eyeAngles()); // the head is turned by these as well
     auto& poses = poseParameters();
-    const float previousYaw = angles.y;
+    const float previousYaw = angles.y, previousEyeYaw = eyes.y;
     const auto previousPoses = std::pair{ poses[leanDirection], poses[bodyYaw] };
     const auto forgetBones = [this] {
         mostRecentBoneCounter() = 0;
@@ -42,8 +43,9 @@ bool Entity::setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float 
     };
 
     // The upper body is turned back to the view, up to 60 degrees. Compared with the game's own values, also of moving players.
-    const float turnBack = std::clamp(std::remainder(eyeAngles().y - feetYaw, 360.0f), -60.0f, 60.0f);
+    const float turnBack = std::clamp(std::remainder(viewYaw - feetYaw, 360.0f), -60.0f, 60.0f);
     angles.y = feetYaw;
+    eyes.y = eyeYaw;
     // they lean the way they accelerate, whichever way the feet point
     const float lean = poses[leanDirection] + std::remainder(feetYaw - previousYaw, 360.0f) / 360.0f;
     poses[leanDirection] = lean - std::floor(lean);
@@ -53,6 +55,7 @@ bool Entity::setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float 
     const bool success = setupBones(out, maxBones, boneMask, currentTime);
 
     angles.y = previousYaw;
+    eyes.y = previousEyeYaw;
     std::tie(poses[leanDirection], poses[bodyYaw]) = previousPoses;
     forgetBones();
     return success;

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <deque>
+#include <optional>
 
 #include "../JsonForward.h"
 
@@ -37,6 +38,8 @@ public:
     };
 
     std::deque<Record>* getRecords(std::size_t index) noexcept;
+    // where the player was in that update, nothing if we don't know it any more
+    [[nodiscard]] std::optional<csgo::Vector> originAt(std::size_t index, float simulationTime) const noexcept;
     bool valid(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept;
     // the tick count of a command that shoots at the players as they were at that time
     [[nodiscard]] int commandTick(const Memory& memory, float simulationTime) noexcept;
@@ -47,7 +50,8 @@ public:
     // Is everything on the screen covered by a packet? If our own packets are late, the game lets the players run on by itself
     [[nodiscard]] bool packetsInTime() noexcept { return drawnTime() <= newestPacket; }
     // the time the server goes back to for a command with that tick count: it takes off the interpolation in whole ticks
-    [[nodiscard]] float targetTime(const Memory& memory) noexcept;
+    [[nodiscard]] float targetTime(const Memory& memory) noexcept { return targetTime(memory, drawnAt); }
+    [[nodiscard]] float targetTime(const Memory& memory, float drawnAt) noexcept; // ... if a frame is drawn at that time
 
     // GUI
     void menuBarItem() noexcept;

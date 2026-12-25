@@ -61,6 +61,12 @@ namespace player_profiles
             number(s, "None", setup.habits.sides[1]);
             number(s, "Left", setup.habits.sides[2]);
             number(s, "Switches", setup.habits.switching);
+            number(s, "Switches when hit", setup.habits.switchingWhenHit);
+            number(s, "Switches when missed", setup.habits.switchingWhenMissed);
+            number(s, "Follows view", setup.habits.followingView);
+            number(s, "View right", setup.habits.viewSides[0]);
+            number(s, "View none", setup.habits.viewSides[1]);
+            number(s, "View left", setup.habits.viewSides[2]);
             number(s, "Results", setup.habits.results);
             number(s, "Uses", setup.uses);
             number(s, "Last seen", setup.lastSeen);
@@ -78,6 +84,8 @@ namespace player_profiles
         setups.push_back({
             { "Pitch", setup.look.pitch }, { "Jitter", setup.look.jitter }, { "Held ticks", setup.look.held }, { "Breaks lower body", setup.look.bodyBreak },
             { "Right", setup.habits.sides[0] }, { "None", setup.habits.sides[1] }, { "Left", setup.habits.sides[2] }, { "Switches", setup.habits.switching },
+            { "Switches when hit", setup.habits.switchingWhenHit }, { "Switches when missed", setup.habits.switchingWhenMissed }, { "Follows view", setup.habits.followingView },
+            { "View right", setup.habits.viewSides[0] }, { "View none", setup.habits.viewSides[1] }, { "View left", setup.habits.viewSides[2] },
             { "Results", setup.habits.results }, { "Uses", setup.uses }, { "Last seen", setup.lastSeen }
         });
     }
