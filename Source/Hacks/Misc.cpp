@@ -38,6 +38,8 @@
 
 #include "EnginePrediction.h"
 #include "GrenadeMath.h"
+#include "EnemyUpdates.h"
+#include "HeldShots.h"
 #include "IncomingShots.h"
 #include "PlayerProfilesFile.h"
 #include "ResolverLogic.h"
@@ -567,8 +569,12 @@ void Misc::voiceMessage(const csgo::VoiceData& message) noexcept
     fields.fieldsSet = message.fieldsSet;
     fields.hasSound = (message.fieldsSet & 0x10) && message.sound && !message.sound->empty();
 
+    auto cheat = cheat_revealer::identify(fields, index, info.xuidLow);
+    if (!cheat && !fields.hasSound)
+        cheat = unknownVoiceMessage(index, info, fields);
+
     GameData::Lock lock;
-    cheat_revealer::players.seen(index, info.userId, cheat_revealer::identify(fields, index, info.xuidLow), memory.globalVars->realtime);
+    cheat_revealer::players.seen(index, info.userId, cheat, memory.globalVars->realtime);
 }
 
 void Misc::cheatRevealerList() noexcept
@@ -1653,6 +1659,15 @@ namespace {
     incoming_shots::Tracker incomingShots;
     incoming_shots::Totals roundTotals, mapTotals;
     std::array<std::pair<int, std::string>, 65> loggedCheats; // user id and cheat
+    std::array<enemy_updates::History, 65> enemyUpdates; // only while the log is on
+    held_shots::Watch heldShots;
+    struct UnknownVoice {
+        int userId = 0;
+        int logged = 0;
+        float lastTime = 0.0f;
+        cheat_revealer::NeverloseSigns neverlose;
+    };
+    std::array<UnknownVoice, 65> unknownVoice; // silent messages from a cheat we don't know
 
     // Only used by the game's main thread
     player_profiles::Profiles profiles;
@@ -1858,6 +1873,9 @@ void Misc::forgetSlots() noexcept
     logMapTotals();
     loggedMap.clear(); // the next server may have the same map
     loggedCheats.fill({ });
+    enemyUpdates.fill({ });
+    heldShots.clear();
+    unknownVoice.fill({ });
 
     GameData::Lock lock;
     cheat_revealer::players = { };
@@ -2008,6 +2026,72 @@ static std::string totalsText(const incoming_shots::Totals& totals)
     std::snprintf(buffer, sizeof(buffer), "%d shots, %d hits (%d heads), missed: %d resolver, %d spread, %d other | %d kills, %d deaths | shot at %d times, hit %d times (%d heads)",
         totals.shots, totals.hits, totals.heads, totals.resolver, totals.spread, totals.otherMisses, totals.kills, totals.deaths, totals.shotsAtUs, totals.hitsAtUs, totals.headsAtUs);
     return buffer;
+}
+
+// A voice message without sound is from a cheat. The log gets some of them, to find out how to recognize it: a few in a
+// row and then one every now and then. Returns the cheat if there are signs of one.
+const char* Misc::unknownVoiceMessage(int index, const csgo::PlayerInfo& info, const cheat_revealer::VoiceMessage& message) noexcept
+{
+    if (index < 1 || index >= static_cast<int>(unknownVoice.size()))
+        return nullptr;
+    auto& player = unknownVoice[index];
+    if (player.userId != info.userId)
+        player = { .userId = info.userId };
+
+    const char* const cheat = player.neverlose.add(message) ? cheat_revealer::NeverloseSigns::name : nullptr;
+
+    constexpr int inARow = 30, most = 50;
+    const float time = memory.globalVars->realtime;
+    if (!miscConfig.eventLog || player.logged >= most || (player.logged >= inARow && std::abs(time - player.lastTime) < 10.0f))
+        return cheat;
+    ++player.logged;
+    player.lastTime = time;
+    char buffer[192];
+    std::snprintf(buffer, sizeof(buffer), " sent a silent voice message of an unknown cheat: %08X %08X, format %u, %08X %08X %08X, fields %X",
+        static_cast<unsigned>(message.xuid >> 32), static_cast<unsigned>(message.xuid), message.format, message.sequenceBytes, message.sectionNumber, message.uncompressedSampleOffset, message.fieldsSet);
+    appendShotLog(std::string{ info.name } + buffer);
+    return cheat;
+}
+
+// What the enemies send, call after every update of the server
+void Misc::recordEnemyUpdates(csgo::FrameStage stage) noexcept
+{
+    if (stage != csgo::FrameStage::NET_UPDATE_END || !miscConfig.eventLog || !localPlayer)
+        return;
+
+    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients() && i < static_cast<int>(enemyUpdates.size()); ++i) {
+        const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
+        if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, localPlayer.get()))
+            continue;
+        const auto origin = entity.origin();
+        enemyUpdates[i].add({ .simulationTime = entity.simulationTime(), .yaw = entity.eyeAngles().y, .pitch = entity.eyeAngles().x, .lowerBodyYaw = entity.lby(),
+            .x = origin.x, .y = origin.y, .inAir = !entity.isOnGround(), .ducking = (entity.flags() & 2) != 0 }, memory.globalVars->intervalPerTick);
+    }
+}
+
+void Misc::heldBack(const held_shots::Moment& moment) noexcept
+{
+    if (!miscConfig.eventLog || !localPlayer)
+        return;
+    const auto target = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(moment.target));
+    if (target.getPOD() == nullptr)
+        return;
+    const auto player = localPlayer.get();
+    heldShots.add(moment, { (target.getAbsOrigin() - player.getAbsOrigin()).length(), player.velocity().length2D(), target.velocity().length2D(), target.health(), player.isScoped() },
+        memory.globalVars->realtime, memory.globalVars->intervalPerTick);
+}
+
+void Misc::logHeldShots() noexcept
+{
+    while (const auto held = heldShots.next(memory.globalVars->realtime)) {
+        if (!miscConfig.eventLog)
+            continue;
+        char buffer[192];
+        std::snprintf(buffer, sizeof(buffer), "Didn't shoot at %s in %.2f s -> ", nameOf(held->target).c_str(), held->last - held->start + memory.globalVars->intervalPerTick);
+        std::string line = buffer + held->text();
+        std::snprintf(buffer, sizeof(buffer), " | distance %.0f, me: speed %.0f%s | target: %d hp, speed %.0f", held->situation.distance, held->situation.speed, held->situation.scoped ? ", scoped" : "", held->situation.health, held->situation.theirSpeed);
+        appendShotLog(line + buffer);
+    }
 }
 
 void Misc::logRound() noexcept
@@ -2178,6 +2262,7 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
 
     while (const auto miss = shotTracker.nextMiss(memory.globalVars->realtime))
         logMiss(*miss);
+    logHeldShots();
 
     if (!aimed || !aim || !(cmd->buttons & csgo::UserCmd::IN_ATTACK))
         return;
@@ -2273,6 +2358,15 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
         }
         // the bullet has to get to them and their answer to us; their ping isn't known, so take it to be like ours
         resolverPlayers[shot.target].shotFired(shot.fireTime, shot.fireTime + shot.latency * 2.0f + 0.03f, aim->poseTime);
+    }
+    if (miscConfig.eventLog && shot.target > 0 && shot.target < static_cast<int>(enemyUpdates.size())) {
+        if (const auto held = heldShots.fired(shot.target, shot.fireTime))
+            shot.details += " | not earlier because: " + held->text();
+        if (const auto target = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(shot.target)); target.getPOD() != nullptr) {
+            // the time the server goes back to for this command
+            const float time = aim->poseTime >= 0.0f ? aim->poseTime : aim->exactTime >= 0.0f ? aim->exactTime : aim->serverTime;
+            shot.details += enemyUpdates[shot.target].text(time, (player.getAbsOrigin() - target.getAbsOrigin()).toAngle().y);
+        }
     }
     shotTracker.fired(std::move(shot));
 }

@@ -85,15 +85,20 @@ namespace detail
             return "gamesense";
 
         switch (message.xuid & 0xFFFF) {
-        case 0x7FFA: return "fatality";
+        case 0x7FFA:
+        case 0x7FFB: return "fatality";
         case 0x57FA: return "onetap";
         case 0x7FFC:
         case 0x7FFD: return "ev0lve";
         case 0x695B:
         case 0xAFF1:
         case 0x1B39: return "pandora";
-        default: return nullptr;
+        case 0x234:
+        case 0x134: return "rifk7";
         }
+        if ((message.uncompressedSampleOffset & 0xFFFF) == 0x7275)
+            return "plaguecheat";
+        return nullptr;
     }
 
     // primordial sends the index of the player it is about, which has to be the sender
@@ -103,6 +108,43 @@ namespace detail
         return "primordial";
     return nullptr;
 }
+
+// Neverlose encrypts everything and has no fixed mark. But a part of its messages comes again a few messages later, while
+// GameSense never sends the same thing twice. The Cheat Revealer script for GameSense finds it by that as well
+// (https://github.com/dave8x3/revealer-lua). It is a sign and no proof, so the name has a question mark.
+class NeverloseSigns {
+public:
+    static constexpr const char* name = "neverlose?";
+
+    // Call for every message that isn't from a known cheat. Returns whether it looks like Neverlose.
+    [[nodiscard]] bool add(const VoiceMessage& message) noexcept
+    {
+        const auto value = static_cast<std::uint32_t>(message.xuid >> 32);
+        if (message.hasSound || message.format != 0 || (message.fieldsSet & 0x1C5) != 0x1C5 || value == 0)
+            return false;
+
+        values[static_cast<std::size_t>(count++) % values.size()] = value;
+        if (count < static_cast<int>(values.size()))
+            return false;
+
+        const auto at = [this](std::size_t i) noexcept { return values[(static_cast<std::size_t>(count) + i) % values.size()]; };
+        int different = 0, again = 0;
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            bool seen = false, seenLongAgo = false;
+            for (std::size_t k = 0; k < i; ++k) {
+                seen |= at(k) == at(i);
+                seenLongAgo |= at(k) == at(i) && i - k >= 4;
+            }
+            different += seen ? 0 : 1;
+            again += seenLongAgo ? 1 : 0;
+        }
+        return different >= 6 && again >= 2; // with only a few values it is a cheat that always sends the same
+    }
+
+private:
+    std::array<std::uint32_t, 24> values{ };
+    int count = 0;
+};
 
 // What we know about the players. One message may look like a cheat's by accident, several in a row don't.
 class Players {

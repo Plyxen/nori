@@ -1,0 +1,93 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <string>
+
+// What an enemy sent in their last packets, for the shot log. The resolver only keeps what it needs, this is what is
+// needed to find out afterwards why it was wrong. No game access in here.
+namespace enemy_updates
+{
+
+struct Update {
+    float simulationTime = 0.0f;
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    float lowerBodyYaw = 0.0f;
+    float x = 0.0f, y = 0.0f; // where they are
+    bool inAir = false;
+    bool ducking = false;
+    // filled in by add()
+    int ticks = 0;            // how many commands came together
+    float moved = 0.0f;       // since the packet before
+};
+
+class History {
+public:
+    void add(Update update, float tickInterval) noexcept
+    {
+        const float elapsed = count ? update.simulationTime - newest().simulationTime : 0.0f;
+        if (count && elapsed == 0.0f)
+            return; // nothing new came
+        if (elapsed < 0.0f || elapsed > 0.5f) // out of sight, a new round or somebody else
+            count = 0;
+        if (count) {
+            update.ticks = static_cast<int>(std::lround(elapsed / tickInterval));
+            update.moved = std::hypot(update.x - newest().x, update.y - newest().y);
+        }
+        updates[static_cast<std::size_t>(count++) % updates.size()] = update;
+    }
+
+    // time: what the server goes back to for the shot, yawToUs: from them to us
+    [[nodiscard]] std::string text(float time, float yawToUs) const
+    {
+        const int known = (std::min)(count, static_cast<int>(updates.size()));
+        if (!known)
+            return "";
+
+        int shotAt = 0; // the newest one that isn't later, as the server chooses it
+        while (shotAt < known && at(shotAt).simulationTime > time + 0.001f)
+            ++shotAt;
+
+        std::string result = " | their packets, newest first (ticks: view away from us/pitch/lower body from the view, * is the one shot at):";
+        const int shown = (std::min)(known, (std::max)(6, shotAt + 3));
+        for (int i = 0; i < shown; ++i) {
+            const auto& update = at(i);
+            char buffer[128];
+            std::snprintf(buffer, sizeof(buffer), "%s %s%dt: %+.0f/%.0f/%+.0f", i ? "," : "", i == shotAt ? "*" : "", update.ticks, delta(update.yaw, yawToUs), update.pitch, delta(update.lowerBodyYaw, update.yaw));
+            result += buffer;
+            if (update.inAir)
+                result += " air";
+            if (update.ducking)
+                result += " duck";
+            if (update.moved > tooFar) {
+                std::snprintf(buffer, sizeof(buffer), " moved %.0fu", update.moved);
+                result += buffer;
+            }
+        }
+        if (shotAt == known)
+            result += ", the one shot at is older";
+        return result;
+    }
+
+private:
+    // the server doesn't go back past a packet in which somebody moved further than this
+    static constexpr float tooFar = 64.0f;
+
+    [[nodiscard]] static float delta(float to, float from) noexcept
+    {
+        const float result = std::remainder(to - from, 360.0f);
+        return std::isfinite(result) ? result : 0.0f;
+    }
+
+    [[nodiscard]] const Update& at(int age) const noexcept { return updates[static_cast<std::size_t>(count - 1 - age) % updates.size()]; }
+    [[nodiscard]] const Update& newest() const noexcept { return at(0); }
+
+    std::array<Update, 24> updates{ };
+    int count = 0;
+};
+
+}

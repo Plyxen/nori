@@ -13,6 +13,7 @@
 #include "Aimbot.h"
 #include "BulletMath.h"
 #include "Features.h"
+#include "HeldShots.h"
 #include "../Config.h"
 #include "../InputUtil.h"
 #include "../Memory.h"
@@ -456,8 +457,25 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     if (!canFire && (!cfg.betweenShots || cfg.silent))
         return false;
 
-    if (!cfg.ignoreFlash && localPlayer.get().isFlashed())
+    // For the shot log: why nothing is fired although somebody can be seen. Only if it is the aimbot's turn to shoot.
+    const bool logHeldBack = misc.eventLogEnabled() && canFire && cfg.autoShot && (!config.aimbotOnKey || keyPressed) && !freezePeriod(memory);
+    const auto inSight = [&](const csgo::Entity& entity) noexcept {
+        const auto eyes = localPlayer.get().getEyePosition();
+        const auto head = entity.getEyePosition();
+        return !mapInTheWay(engineInterfaces.engineTrace(), eyes, head) || !mapInTheWay(engineInterfaces.engineTrace(), eyes, head - csgo::Vector{ 0.0f, 0.0f, 18.0f });
+    };
+    const auto heldBackFromAll = [&](held_shots::Reason reason, float value = -1.0f, float needed = -1.0f) noexcept {
+        for (int i = 1; logHeldBack && i <= engineInterfaces.getEngine().getMaxClients(); ++i) {
+            const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
+            if (entity.getPOD() != nullptr && entity.getPOD() != localPlayer.get().getPOD() && !entity.getNetworkable().isDormant() && entity.isAlive() && entity.isOtherEnemy(memory, localPlayer.get()) && !entity.gunGameImmunity() && inSight(entity))
+                misc.heldBack({ i, reason, value, needed });
+        }
+    };
+
+    if (!cfg.ignoreFlash && localPlayer.get().isFlashed()) {
+        heldBackFromAll(held_shots::Reason::Flashed);
         return false;
+    }
 
     if (config.aimbotOnKey && !keyPressed)
         return false;
@@ -467,16 +485,20 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
     const auto weaponData = activeWeapon.getWeaponData();
     const float inaccuracy = activeWeapon.getInaccuracy();
-    if (!weaponData || inaccuracy > cfg.maxAimInaccuracy)
+    if (!weaponData || inaccuracy > cfg.maxAimInaccuracy) {
+        heldBackFromAll(held_shots::Reason::Inaccuracy, inaccuracy, cfg.maxAimInaccuracy);
         return false;
+    }
 
     const bool needsScope = activeWeapon.isSniperRifle() && !localPlayer.get().isScoped();
     // After a scoped shot the game zooms in again by itself when the next bullet is ready. Pressing the button in the
     // same moment zooms out instead, and then the scope can't be used for 0.3 seconds.
     const bool scopeReturns = needsScope && localPlayer.get().resumeZoom() && now - activeWeapon.nextPrimaryAttack() < 0.2f;
     const bool willScope = needsScope && cfg.autoScope && !scopeReturns;
-    if (needsScope && cfg.scopedOnly && !willScope)
+    if (needsScope && cfg.scopedOnly && !willScope) {
+        heldBackFromAll(held_shots::Reason::Scope);
         return false;
+    }
 
     const auto eyePosition = localPlayer.get().getEyePosition();
     const float spread = activeWeapon.getSpread();
@@ -579,6 +601,12 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         return onBody ? static_cast<float>(arrived) / static_cast<float>(onBody) : 1.0f;
     };
 
+    // why the player being looked at can't be hit, only for the shot log
+    struct {
+        bool hittable = false, outsideFov = false, smoke = false;
+        float mostDamage = 0.0f, neededDamage = 0.0f;
+    } scanned;
+
     bool nowScannedFully = false; // the current position of this player, with all points and walls
     bool nowWanted = false; // an old position can be hit, so make sure first that the current one can't
 
@@ -618,8 +646,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 const auto& point = points[i];
                 const auto angle = calculateRelativeAngle(eyePosition, point.position, cmd->viewangles + viewPunch);
                 const float fov = std::hypot(angle.x, angle.y);
-                if (fov > cfg.fov || (!bestDamage && best.entity && fov >= best.fov))
+                if (fov > cfg.fov || (!bestDamage && best.entity && fov >= best.fov)) {
+                    scanned.outsideFov = true;
                     continue;
+                }
 
                 auto& blocked = blockedPoints[index][poseNumber][static_cast<std::size_t>(hitbox)][i];
                 const float usefulDamage = (std::max)(neededDamage, 1.0f);
@@ -629,8 +659,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 if (!tryWalls && mapInTheWay(engineInterfaces.engineTrace(), eyePosition, point.position))
                     continue;
 
-                if (!cfg.ignoreSmoke && memory.lineGoesThroughSmoke(eyePosition, point.position, 1))
+                if (!cfg.ignoreSmoke && memory.lineGoesThroughSmoke(eyePosition, point.position, 1)) {
+                    scanned.smoke = true;
                     continue;
+                }
 
                 // another part of the body may be in front of the point
                 int expectedHitgroup = capsule->hitgroup;
@@ -656,10 +688,16 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                         }
                     }
                 }
-                if (scan.damage < 1.0f || scan.damage < neededDamage || (scan.throughWall && cfg.visibleOnly))
+                if (scan.damage < 1.0f || scan.damage < neededDamage || (scan.throughWall && cfg.visibleOnly)) {
+                    if (!scan.throughWall || !cfg.visibleOnly) {
+                        scanned.mostDamage = (std::max)(scanned.mostDamage, scan.damage);
+                        scanned.neededDamage = neededDamage;
+                    }
                     continue;
+                }
 
                 hittableTime = now;
+                scanned.hittable = true;
                 if (poseNumber > 0 && !nowScannedFully) {
                     nowWanted = true;
                     return false;
@@ -908,6 +946,18 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             oldPositionSpot = unsureSpot;
     };
 
+    const auto logNotHittable = [&](const csgo::Entity& entity, int index) noexcept {
+        // it could be hit, but somebody else is the better target
+        if (!logHeldBack || scanned.hittable || !inSight(entity))
+            return;
+        if (scanned.mostDamage >= 1.0f)
+            misc.heldBack({ index, held_shots::Reason::Damage, scanned.mostDamage, scanned.neededDamage });
+        else if (scanned.smoke)
+            misc.heldBack({ index, held_shots::Reason::Smoke });
+        else if (!scanned.outsideFov) // that is where the player looks
+            misc.heldBack({ index, held_shots::Reason::NoLine });
+    };
+
     // who comes first gets the walls of this tick, so the others get their turn on the next one
     static int firstPlayer = 0;
     const int maxPlayers = (std::min)(engineInterfaces.getEngine().getMaxClients(), static_cast<int>(blockedPoints.size()) - 1);
@@ -942,6 +992,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             resolved = nullptr; // the poses are the ones of now, not of the records
             return hittable;
         };
+        scanned = { };
         if (scanNow())
             continue;
 
@@ -950,8 +1001,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
         // Not to be hit now, so try where the player was: the oldest moment the server still accepts, then the middle
         const auto records = backtrack.getRecords(i);
-        if (!records || records->empty())
+        if (!records || records->empty()) {
+            logNotHittable(entity, i);
             continue;
+        }
         const auto engine = engineInterfaces.getEngine();
         bool found = false;
         int poseNumber = 0;
@@ -976,6 +1029,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             if (found)
                 break;
         }
+        if (!found)
+            logNotHittable(entity, i);
         if (!found && peekFrom)
             findBacktrackSpot(entity, i, pose, *hitboxSet, *records);
     }
@@ -1061,10 +1116,12 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     };
 
     float hitChance = -1.0f;
+    held_shots::Moment held{ best.index }; // without a reason if it shoots
     if (canFire && scopeReturns && cfg.autoScope) {
-        // nothing to do yet
+        held.reason = held_shots::Reason::Scope; // nothing to do yet
     } else if (canFire && willScope) {
         cmd->buttons |= csgo::UserCmd::IN_ATTACK2;
+        held.reason = held_shots::Reason::Scope;
     } else if (canFire && cfg.autoShot && !freezePeriod(memory) && !clamped && arrived && inaccuracy <= cfg.maxShotInaccuracy) {
         if (cfg.hitChance > 0) {
             // only hitgroups that take enough damage count
@@ -1080,13 +1137,27 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         }
         if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance)) {
             holdingBack = cfg.waitForKill > 0 && bestDamage && !bodyOnly && !overrideDamage && headMayShowUp();
-            if (!holdingBack && !turningBack() && !waitForNext)
+            if (holdingBack)
+                held.reason = held_shots::Reason::Head;
+            else if (turningBack())
+                held.reason = held_shots::Reason::TurningBack;
+            else if (waitForNext)
+                held.reason = held_shots::Reason::NextUpdate;
+            else
                 cmd->buttons |= csgo::UserCmd::IN_ATTACK;
+        } else {
+            held = { best.index, held_shots::Reason::HitChance, hitChance, static_cast<float>(cfg.hitChance) };
         }
+    } else if (clamped || !arrived) {
+        held.reason = held_shots::Reason::AimMoving;
+    } else if (inaccuracy > cfg.maxShotInaccuracy) {
+        held = { best.index, held_shots::Reason::Inaccuracy, inaccuracy, cfg.maxShotInaccuracy };
     }
 
     if (clamped)
         cmd->buttons &= ~csgo::UserCmd::IN_ATTACK;
+    if (logHeldBack && !(cmd->buttons & csgo::UserCmd::IN_ATTACK))
+        misc.heldBack(held);
 
     const bool stillTurning = clamped || cfg.smooth > 1.0f;
     if (cfg.silent && !cfg.aimlock && !stillTurning && !(cmd->buttons & csgo::UserCmd::IN_ATTACK)) {
@@ -1119,6 +1190,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     info.weaponIndex = weaponIndex;
     info.bodyOnly = bodyOnly;
     info.overrideDamage = overrideDamage;
+    info.exactTime = best.pose.exactTime;
+    info.serverTime = standsOnUpdate && !updateTooOld ? newestUpdate : backtrack.targetTime(memory);
     misc.shotDebugAim(info);
 
     lastAngles = stillTurning ? cmd->viewangles : csgo::Vector{ 0.0f, 0.0f, 0.0f };

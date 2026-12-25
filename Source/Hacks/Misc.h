@@ -9,6 +9,8 @@
 
 #include "../JsonForward.h"
 #include "BulletMath.h"
+#include "CheatRevealer.h"
+#include "HeldShots.h"
 #include "PlayerProfiles.h"
 #include "ResolverLogic.h"
 #include "../Memory.h"
@@ -27,6 +29,7 @@ namespace csgo { enum class FrameStage; }
 namespace csgo { enum class UserMessageType; }
 namespace csgo { struct Vector; }
 namespace csgo { struct GameEvent; }
+namespace csgo { struct PlayerInfo; }
 
 class AntiAim;
 class GameEvent;
@@ -60,6 +63,8 @@ public:
         int weaponIndex = 0; // the settings used, see weaponConfigNames
         bool bodyOnly = false; // the key for it was held
         bool overrideDamage = false; // ... this one as well
+        float exactTime = -1.0f; // the update aimed at if they jitter, see Pose
+        float serverTime = -1.0f; // what the server goes back to otherwise
     };
 
     Misc(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& otherInterfaces, const Memory& memory, const ClientPatternFinder& clientPatternFinder, const EnginePatternFinder& enginePatternFinder);
@@ -138,6 +143,8 @@ public:
     void logDamageTaken(const csgo::GameEvent& event, const AntiAim& antiAim) noexcept;
     void logIncomingShots(const AntiAim& antiAim) noexcept; // the ones that missed us, call for every command
     void logRound() noexcept;
+    void recordEnemyUpdates(csgo::FrameStage stage) noexcept;
+    void heldBack(const held_shots::Moment& moment) noexcept; // the aimbot could have fired and didn't
     void logMapTotals() noexcept;
     void drawEventLog(ImDrawList* drawList) noexcept;
     void knifebot(csgo::UserCmd* cmd, const csgo::EngineTrace& engineTrace) noexcept;
@@ -186,6 +193,8 @@ public:
 private:
     void logMiss(const shot_tracker::Shot& shot) noexcept;
     void logCheats() noexcept;
+    void logHeldShots() noexcept;
+    const char* unknownVoiceMessage(int index, const csgo::PlayerInfo& info, const cheat_revealer::VoiceMessage& message) noexcept;
     [[nodiscard]] std::string nameOf(int entityIndex) const noexcept;
     [[nodiscard]] float ping() const noexcept; // seconds, there and back
     [[nodiscard]] std::string cheatOf(int entityIndex) const noexcept; // for the shot log, "" if nothing is known
