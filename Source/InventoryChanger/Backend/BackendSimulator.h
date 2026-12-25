@@ -135,6 +135,11 @@ public:
         items.responseQueue.visit(ResponseHandler{ gameItemLookup.getStorage(), items.itemIDMap, items.storageUnitManager, gameInventory }, delay);
     }
 
+    [[nodiscard]] bool hasPendingResponses() const noexcept
+    {
+        return !items.responseQueue.empty();
+    }
+
     [[nodiscard]] bool isInXRayScan() const noexcept
     {
         return items.xRayScanner.getItems().has_value();

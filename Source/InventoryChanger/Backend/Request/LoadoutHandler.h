@@ -38,6 +38,16 @@ public:
         }
     }
 
+    void unequipItem(ItemIterator item, csgo::Team team) const
+    {
+        switch (team) {
+        case csgo::Team::None: loadout.unequipItemNoTeam(item); break;
+        case csgo::Team::TT: loadout.unequipItemTT(item); break;
+        case csgo::Team::CT: loadout.unequipItemCT(item); break;
+        default: break;
+        }
+    }
+
 private:
     Loadout& loadout;
     ResponseAccumulator responseAccumulator;

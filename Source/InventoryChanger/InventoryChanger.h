@@ -99,7 +99,7 @@ public:
     void drawGUI(const Memory& memory, bool contentOnly);
 
     void run(const Memory& memory, csgo::FrameStage frameStage) noexcept;
-    void scheduleHudUpdate() noexcept;
+    void scheduleHudUpdate() noexcept; // shows changed skins on what the player already holds
     void onSoUpdated(const csgo::SharedObject& object) noexcept;
 
     void menuBarItem() noexcept;
@@ -122,6 +122,7 @@ private:
     backend::BackendSimulator backend;
     backend::RequestBuilderParams requestBuilderParams;
     bool panoramaCodeInXrayScanner = false;
+    bool fullUpdateWanted = false;
     std::vector<char> userTextMsgBuffer;
     InventoryChangerReturnAddresses returnAddresses;
     game_integration::Inventory gameInventory;

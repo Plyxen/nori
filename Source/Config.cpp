@@ -834,6 +834,7 @@ bool Config::loadSkins(const Memory& memory, const std::u8string& name) noexcept
 
     features.inventoryChanger.reset(memory);
     fromJson(j, features.inventoryChanger);
+    features.inventoryChanger.scheduleHudUpdate();
     loadedSkins = name;
     savedSkins = std::move(j);
     return true;

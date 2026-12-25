@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -31,6 +33,7 @@
 #include <imgui/imgui_stdlib.h>
 #include "InventoryChanger.h"
 #include "../ProtobufReader.h"
+#include "../RiceTheme.h"
 #include "../Texture.h"
 
 #include <nlohmann/json.hpp>
@@ -247,6 +250,9 @@ static void updatePaint(const csgo::Entity& weapon, PaintChange change) noexcept
         weapon.econItemView().visualDataProcessors().size = 0;
         weapon.econItemView().customMaterials().size = 0;
         //
+#if IS_WIN32()
+        weapon.customMaterialsBuilt() = false; // otherwise a weapon that is already held stays without paint
+#endif
         if (weapon.fallbackStatTrak() < 0)
             removeStatTrakAttributes(weapon.econItemView());
     }
@@ -402,6 +408,13 @@ static std::optional<std::list<inventory_changer::inventory::Item>::const_iterat
     return {};
 }
 
+static std::optional<std::list<inventory_changer::inventory::Item>::const_iterator> getWeaponSkin(const inventory_changer::backend::BackendSimulator& backend, csgo::Team team, std::uint8_t loadoutSlot, WeaponId weaponID) noexcept
+{
+    if (const auto item = getItemFromLoadout(backend.getLoadout(), team, loadoutSlot); item.has_value() && (*item)->gameItem().getWeaponID() == weaponID)
+        return item;
+    return findSkinForWeapon(backend, weaponID);
+}
+
 // The skin a weapon was painted with without the item server.
 static std::optional<std::list<inventory_changer::inventory::Item>::const_iterator> findPaintedSkin(const inventory_changer::InventoryChanger& inventoryChanger, const csgo::Entity& weapon) noexcept
 {
@@ -443,9 +456,7 @@ static void applyWeapons(const inventory_changer::InventoryChanger& inventoryCha
             continue;
 
         const auto loadoutSlot = csgo::EconItemDefinition::from(retSpoofGadgets->client, def).getLoadoutSlot(localTeam);
-        auto optionalItem = getItemFromLoadout(inventoryChanger.getBackend().getLoadout(), localTeam, loadoutSlot);
-        if (!optionalItem.has_value() || (*optionalItem)->gameItem().getWeaponID() != definitionIndex)
-            optionalItem = findSkinForWeapon(inventoryChanger.getBackend(), definitionIndex);
+        const auto optionalItem = getWeaponSkin(inventoryChanger.getBackend(), localTeam, loadoutSlot, definitionIndex);
         if (!optionalItem.has_value())
             continue;
 
@@ -623,230 +634,214 @@ void inventory_changer::InventoryChanger::tabItem(const Memory& memory) noexcept
 
 static ImTextureID getItemIconTexture(const OtherInterfaces& interfaces, std::string_view iconpath) noexcept;
 
-namespace ImGui
+namespace
 {
-    static bool SkinSelectable(const inventory_changer::InventoryChanger& inventoryChanger, const OtherInterfaces& interfaces, const Memory& memory, const inventory_changer::game_items::Item& item, const ImVec2& iconSizeSmall, const ImVec2& iconSizeLarge, ImU32 rarityColor, int* toAddCount = nullptr) noexcept
-    {
-        ImGuiWindow* window = GetCurrentWindow();
-        if (window->SkipItems)
-            return false;
 
-        ImGuiContext& g = *GImGui;
-        const ImGuiStyle& style = g.Style;
+using inventory_changer::backend::BackendSimulator;
+using inventory_changer::backend::ItemIterator;
+using inventory_changer::backend::Loadout;
 
-        const auto itemName = inventory_changer::WeaponNames::instance(interfaces, memory).getWeaponName(item.getWeaponID()).data();
-        const auto itemNameSize = CalcTextSize(itemName, nullptr);
+// Who can wear an item: each team on its own, or everybody at once (music kits and medals)
+struct Side {
+    const char* name;
+    csgo::Team team;
+};
 
-        const auto paintKitName = getItemName(inventoryChanger.getGameItemLookup().getStorage(), item).forDisplay.data();
-        const auto paintKitNameSize = CalcTextSize(paintKitName, nullptr);
+constexpr Side counterTerrorists{ "ct", csgo::Team::CT };
+constexpr Side terrorists{ "t", csgo::Team::TT };
+constexpr Side bothTeams[]{ counterTerrorists, terrorists };
+constexpr Side noTeam[]{ { "on", csgo::Team::None } };
 
-        PushID(itemName);
-        PushID(paintKitName);
-        const auto id = window->GetID(0);
-        PopID();
-        PopID();
+[[nodiscard]] bool isWeaponSkin(const inventory_changer::game_items::Item& item) noexcept
+{
+    return item.isSkin() && !Helpers::isKnife(item.getWeaponID());
+}
 
-        const auto height = ImMax(paintKitNameSize.y, ImMax(itemNameSize.y, iconSizeSmall.y));
-        const auto rarityBulletRadius = IM_FLOOR(height * 0.2f);
-        const auto size = ImVec2{ iconSizeSmall.x + rarityBulletRadius * 2.0f + itemNameSize.x + paintKitNameSize.x, height };
-        
-        ImVec2 pos = window->DC.CursorPos;
-        pos.y += window->DC.CurrLineTextBaseOffset;
-        ItemSize(size, 0.0f);
+[[nodiscard]] std::span<const Side> getSides(const inventory_changer::game_items::Item& item) noexcept
+{
+    if (item.isGloves() || item.isAgent())
+        return bothTeams;
+    if (item.isMusic() || item.isCollectible() || item.isServiceMedal() || item.isTournamentCoin())
+        return noTeam;
+    if (!item.isSkin())
+        return {};
 
-        const auto smallIconMin = pos;
-        const auto smallIconMax = smallIconMin + iconSizeSmall;
+    switch (item.getWeaponID()) {
+    case WeaponId::Hkp2000:
+    case WeaponId::Usp_s:
+    case WeaponId::Fiveseven:
+    case WeaponId::Mag7:
+    case WeaponId::Mp9:
+    case WeaponId::Famas:
+    case WeaponId::M4A1:
+    case WeaponId::M4a1_s:
+    case WeaponId::Aug:
+    case WeaponId::Scar20:
+        return std::span{ bothTeams }.first(1);
+    case WeaponId::Glock:
+    case WeaponId::Tec9:
+    case WeaponId::Sawedoff:
+    case WeaponId::Mac10:
+    case WeaponId::GalilAr:
+    case WeaponId::Ak47:
+    case WeaponId::Sg553:
+    case WeaponId::G3SG1:
+        return std::span{ bothTeams }.last(1);
+    default:
+        return bothTeams;
+    }
+}
 
-        const auto rarityBulletPos = ImVec2{ pos.x + iconSizeSmall.x + 5.0f + rarityBulletRadius, pos.y + IM_FLOOR(size.y * 0.5f) };
+[[nodiscard]] std::optional<Loadout::Slot> getSlot(const Memory& memory, const inventory_changer::game_items::Item& item, csgo::Team team) noexcept
+{
+    if (item.isGloves())
+        return Loadout::Slot{ 41 };
+    if (item.isAgent())
+        return Loadout::Slot{ 38 };
+    if (item.isMusic())
+        return Loadout::Slot{ 54 };
+    if (item.isCollectible() || item.isServiceMedal() || item.isTournamentCoin())
+        return Loadout::Slot{ 55 };
+    if (!item.isSkin())
+        return {};
+    if (Helpers::isKnife(item.getWeaponID()))
+        return Loadout::Slot{ 0 };
 
-        const auto itemNameMin = ImVec2{ rarityBulletPos.x + rarityBulletRadius + 5.0f, pos.y };
-        const auto itemNameMax = itemNameMin + ImVec2{ itemNameSize.x, size.y };
-        
-        const auto separatorHeightInv = IM_FLOOR(height * 0.2f);
-        const auto separatorMin = ImVec2{ itemNameMax.x + 5.0f, pos.y + separatorHeightInv };
-        const auto separatorMax = separatorMin + ImVec2{ 1.0f, height - 2.0f * separatorHeightInv };
+    const auto def = csgo::ItemSchema::from(retSpoofGadgets->client, memory.itemSystem().getItemSchema()).getItemDefinitionInterface(item.getWeaponID());
+    if (!def)
+        return {};
+    const auto slot = csgo::EconItemDefinition::from(retSpoofGadgets->client, def).getLoadoutSlot(team);
+    return slot > 0 && slot < 0xFF ? std::make_optional(static_cast<Loadout::Slot>(slot)) : std::nullopt;
+}
 
-        const auto paintKitNameMin = ImVec2{ separatorMax.x + 5.0f, pos.y };
-        const auto paintKitNameMax = paintKitNameMin + ImVec2{ paintKitNameSize.x, size.y };
+[[nodiscard]] bool isWorn(const BackendSimulator& backend, const Memory& memory, ItemIterator item, csgo::Team team) noexcept
+{
+    const auto& gameItem = item->gameItem();
+    const auto slot = getSlot(memory, gameItem, team);
+    if (!slot.has_value())
+        return false;
+    return (isWeaponSkin(gameItem) ? getWeaponSkin(backend, team, *slot, gameItem.getWeaponID()) : getItemFromLoadout(backend.getLoadout(), team, *slot)) == item;
+}
 
-        // Selectables are meant to be tightly packed together with no click-gap, so we extend their box to cover spacing between selectable.
-        ImRect bb(pos, pos + ImVec2{ ImMax(size.x, window->WorkRect.Max.x - pos.x), size.y });
-        const float spacingX = style.ItemSpacing.x;
-        const float spacingY = style.ItemSpacing.y;
-        const float spacingL = IM_FLOOR(spacingX * 0.50f);
-        const float spacingU = IM_FLOOR(spacingY * 0.50f);
-        bb.Min.x -= spacingL;
-        bb.Min.y -= spacingU;
-        bb.Max.x += (spacingX - spacingL);
-        bb.Max.y += (spacingY - spacingU);
+void wear(BackendSimulator& backend, const Memory& memory, ItemIterator item, csgo::Team team)
+{
+    const auto& gameItem = item->gameItem();
+    const auto slot = getSlot(memory, gameItem, team);
+    if (!slot.has_value())
+        return;
 
-        if (!ItemAdd(bb, id))
-            return false;
-
-        const ImRect selectableBB{ bb.Min, ImVec2{ bb.Max.x - 130.0f, bb.Max.y} };
-        // We use NoHoldingActiveID on menus so user can click and _hold_ on a menu then drag to browse child entries
-        ImGuiButtonFlags buttonFlags = 0;
-        bool hovered, held;
-        bool pressed = false;
-        ButtonBehavior(selectableBB, id, &hovered, &held, buttonFlags);
-
-        // Update NavId when clicking or when Hovering (this doesn't happen on most widgets), so navigation can be resumed with gamepad/keyboard
-        if (pressed) {
-            if (!g.NavDisableMouseHover && g.NavWindow == window && g.NavLayer == window->DC.NavLayerCurrent) {
-                SetNavID(id, window->DC.NavLayerCurrent, window->DC.NavFocusScopeIdCurrent, ImRect(bb.Min - window->Pos, bb.Max - window->Pos));
-                g.NavDisableHighlight = true;
-            }
-            MarkItemEdited(id);
+    const auto loadout = backend.getLoadoutHandler();
+    if (isWeaponSkin(gameItem)) {
+        // The newest skin is used where another weapon has the slot, see findSkinForWeapon().
+        // The other team keeps the skin it has.
+        const auto otherTeam = team == csgo::Team::CT ? csgo::Team::TT : csgo::Team::CT;
+        const bool bothCanBuy = getSides(gameItem).size() == 2;
+        if (const auto otherSlot = getSlot(memory, gameItem, otherTeam); otherSlot.has_value()) {
+            const auto inOtherSlot = getItemFromLoadout(backend.getLoadout(), otherTeam, *otherSlot);
+            const bool sameWeapon = inOtherSlot.has_value() && (*inOtherSlot)->gameItem().getWeaponID() == gameItem.getWeaponID();
+            if (!bothCanBuy && sameWeapon)
+                loadout.equipItem(item, *otherSlot, otherTeam); // a picked up one looks the same
+            else if (const auto newest = findSkinForWeapon(backend, gameItem.getWeaponID()); bothCanBuy && !inOtherSlot.has_value() && newest.has_value())
+                loadout.equipItem(*newest, *otherSlot, otherTeam);
         }
+        if (backend.getItemID(item) == inventory_changer::ItemId{})
+            backend.getInventoryHandler().moveItemToFront(item);
+    }
+    loadout.equipItem(item, *slot, team);
+}
 
-        if (hovered) {
-            const ImU32 col = GetColorU32((held && hovered) ? ImGuiCol_HeaderActive : hovered ? ImGuiCol_HeaderHovered : ImGuiCol_Header);
-            RenderFrame(bb.Min, bb.Max, col, false, 0.0f);
-            RenderNavHighlight(bb, id, ImGuiNavHighlightFlags_TypeThin | ImGuiNavHighlightFlags_NoRounding);
+enum class Category {
+    All,
+    Used,
+    Knives,
+    Gloves,
+    Pistols,
+    Smgs,
+    Rifles,
+    Heavy,
+    Agents,
+    Other
+};
+
+constexpr const char* categoryNames[]{ "all", "in use", "knives", "gloves", "pistols", "smgs", "rifles", "heavy", "agents", "other" };
+
+[[nodiscard]] Category getCategory(const inventory_changer::game_items::Item& item) noexcept
+{
+    if (item.isGloves())
+        return Category::Gloves;
+    if (item.isAgent())
+        return Category::Agents;
+    if (item.isSkin()) {
+        if (Helpers::isKnife(item.getWeaponID()))
+            return Category::Knives;
+        switch (getWeaponClass(item.getWeaponID())) {
+        case 35: return Category::Pistols;
+        case 36: return Category::Heavy;
+        case 37: return Category::Smgs;
+        case 38: return Category::Rifles;
         }
+    }
+    return Category::Other;
+}
 
-        if (const auto icon = getItemIconTexture(interfaces, item.getIconPath())) {
-            window->DrawList->AddImage(icon, smallIconMin, smallIconMax);
-            if (g.HoveredWindow == window && IsMouseHoveringRect(bb.Min, ImVec2{ bb.Min.x + iconSizeSmall.x, bb.Max.y })) {
-                BeginTooltip();
-                Image(icon, iconSizeLarge);
-                EndTooltip();
-            }
+[[nodiscard]] ImU32 getRarityColor(EconRarity rarity) noexcept
+{
+    constexpr auto rarityColors = std::to_array<ImU32>({
+        IM_COL32(106,  97,  85, 255),
+        IM_COL32(176, 195, 217, 255),
+        IM_COL32( 94, 152, 217, 255),
+        IM_COL32( 75, 105, 255, 255),
+        IM_COL32(136,  71, 255, 255),
+        IM_COL32(211,  44, 230, 255),
+        IM_COL32(235,  75,  75, 255),
+        IM_COL32(228, 174,  57, 255)
+    });
+    return rarityColors[static_cast<std::size_t>(rarity) < rarityColors.size() ? static_cast<std::size_t>(rarity) : 0];
+}
+
+constexpr auto rowHeight = 34.0f;
+
+[[nodiscard]] float buttonWidth(const char* text) noexcept
+{
+    return ImGui::CalcTextSize(text, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+}
+
+// Rarity, picture and name. The buttons are drawn over it, placeInRow() puts them at a distance from the right end.
+void drawItemRow(const OtherInterfaces& interfaces, const Memory& memory, const inventory_changer::game_items::Storage& storage, const inventory_changer::game_items::Item& item) noexcept
+{
+    const auto pos = ImGui::GetCursorScreenPos();
+    const auto end = pos + ImVec2{ ImGui::GetContentRegionAvail().x, rowHeight };
+    const auto drawList = ImGui::GetWindowDrawList();
+
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(pos, end))
+        drawList->AddRectFilled(pos, end, ImGui::GetColorU32(ImGuiCol_HeaderHovered), 2.0f);
+    drawList->AddRectFilled(pos + ImVec2{ 0.0f, 6.0f }, ImVec2{ pos.x + 2.0f, end.y - 6.0f }, getRarityColor(item.getRarity()));
+
+    const auto iconMin = pos + ImVec2{ 10.0f, 3.0f };
+    const auto iconMax = iconMin + ImVec2{ 37.0f, 28.0f };
+    if (const auto icon = getItemIconTexture(interfaces, item.getIconPath())) {
+        drawList->AddImage(icon, iconMin, iconMax);
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(iconMin, iconMax)) {
+            ImGui::BeginTooltip();
+            ImGui::Image(icon, ImVec2{ 200.0f, 150.0f });
+            ImGui::EndTooltip();
         }
-
-        window->DrawList->AddCircleFilled(rarityBulletPos, rarityBulletRadius + 1.0f, IM_COL32(0, 0, 0, (std::min)(120u, (rarityColor & IM_COL32_A_MASK))), 12);
-        window->DrawList->AddCircleFilled(rarityBulletPos, rarityBulletRadius, rarityColor, 12);
-
-        RenderTextClipped(itemNameMin, itemNameMax, itemName, nullptr, &itemNameSize, { 0.0f, 0.5f }, &bb);
-        if (paintKitName[0] != '\0')
-            window->DrawList->AddRectFilled(separatorMin, separatorMax, GetColorU32(ImGuiCol_Text));
-        RenderTextClipped(paintKitNameMin, paintKitNameMax, paintKitName, nullptr, &paintKitNameSize, { 0.0f, 0.5f }, &bb);
-
-        if (toAddCount) {
-            const auto cursorPosNext = window->DC.CursorPos.y;
-            SameLine(window->WorkRect.Max.x - pos.x - 130.0f);
-            const auto cursorPosBackup = window->DC.CursorPos.y;
-
-            window->DC.CursorPos.y += (size.y - GetFrameHeight()) * 0.5f;
-            SetNextItemWidth(80.0f);
-            InputInt("", toAddCount);
-            *toAddCount = (std::max)(*toAddCount, 1);
-
-            window->DC.CursorPosPrevLine.y = cursorPosBackup;
-            window->DC.CursorPos.y = cursorPosNext;
-        }
-
-        {
-            const auto cursorPosNext = window->DC.CursorPos.y;
-            SameLine(window->WorkRect.Max.x - pos.x - 40.0f);
-            const auto cursorPosBackup = window->DC.CursorPos.y;
-
-            window->DC.CursorPos.y += (size.y - GetFrameHeight()) * 0.5f;
-            pressed = Button("Add");
-
-            window->DC.CursorPosPrevLine.y = cursorPosBackup;
-            window->DC.CursorPos.y = cursorPosNext;
-        }
-
-        if (pressed && (window->Flags & ImGuiWindowFlags_Popup) && !(window->DC.ItemFlags & ImGuiItemFlags_SelectableDontClosePopup))
-            CloseCurrentPopup();
-
-        return pressed;
     }
 
-    static void SkinItem(const inventory_changer::InventoryChanger& inventoryChanger, const OtherInterfaces& interfaces, const Memory& memory, const inventory_changer::game_items::Item& item, const ImVec2& iconSizeSmall, const ImVec2& iconSizeLarge, ImU32 rarityColor, bool& shouldDelete) noexcept
-    {
-        ImGuiWindow* window = GetCurrentWindow();
-        if (window->SkipItems)
-            return;
+    const std::string name{ inventory_changer::WeaponNames::instance(interfaces, memory).getWeaponName(item.getWeaponID()) };
+    const auto& paint = getItemName(storage, item).forDisplay;
+    const ImVec2 textPos{ iconMax.x + 12.0f, pos.y + (rowHeight - ImGui::GetTextLineHeight()) * 0.5f };
+    drawList->AddText(textPos, ImGui::GetColorU32(ImGuiCol_TextDisabled), name.c_str());
+    drawList->AddText(ImVec2{ textPos.x + (name.empty() ? 0.0f : ImGui::CalcTextSize(name.c_str()).x + ImGui::CalcTextSize("  ").x), textPos.y }, ImGui::GetColorU32(ImGuiCol_Text), paint.data(), paint.data() + paint.size());
 
-        const ImGuiContext& g = *GImGui;
-        const ImGuiStyle& style = g.Style;
+    ImGui::Dummy(ImVec2{ 0.0f, rowHeight });
+}
 
-        const auto itemName = inventory_changer::WeaponNames::instance(interfaces, memory).getWeaponName(item.getWeaponID()).data();
-        const auto itemNameSize = CalcTextSize(itemName, nullptr);
+void placeInRow(const ImVec2& row, float width, float fromRight) noexcept
+{
+    ImGui::SetCursorScreenPos(ImVec2{ row.x + width - fromRight, row.y + (rowHeight - ImGui::GetFrameHeight()) * 0.5f });
+}
 
-        const auto paintKitName = getItemName(inventoryChanger.getGameItemLookup().getStorage(), item).forDisplay.data();
-        const auto paintKitNameSize = CalcTextSize(paintKitName, nullptr);
-
-        PushID(itemName);
-        PushID(paintKitName);
-        const auto id = window->GetID(0);
-        PopID();
-        PopID();
-
-        const auto height = ImMax(paintKitNameSize.y, ImMax(itemNameSize.y, iconSizeSmall.y));
-        const auto rarityBulletRadius = IM_FLOOR(height * 0.2f);
-        const auto size = ImVec2{ iconSizeSmall.x + rarityBulletRadius * 2.0f + itemNameSize.x + paintKitNameSize.x, height };
-
-        ImVec2 pos = window->DC.CursorPos;
-        pos.y += window->DC.CurrLineTextBaseOffset;
-        ItemSize(size, 0.0f);
-
-        const auto smallIconMin = pos;
-        const auto smallIconMax = smallIconMin + iconSizeSmall;
-
-        const auto rarityBulletPos = ImVec2{ pos.x + iconSizeSmall.x + 5.0f + rarityBulletRadius, pos.y + IM_FLOOR(size.y * 0.5f) };
-
-        const auto itemNameMin = ImVec2{ rarityBulletPos.x + rarityBulletRadius + 5.0f, pos.y };
-        const auto itemNameMax = itemNameMin + ImVec2{ itemNameSize.x, size.y };
-
-        const auto separatorHeightInv = IM_FLOOR(height * 0.2f);
-        const auto separatorMin = ImVec2{ itemNameMax.x + 5.0f, pos.y + separatorHeightInv };
-        const auto separatorMax = separatorMin + ImVec2{ 1.0f, height - 2.0f * separatorHeightInv };
-
-        const auto paintKitNameMin = ImVec2{ separatorMax.x + 5.0f, pos.y };
-        const auto paintKitNameMax = paintKitNameMin + ImVec2{ paintKitNameSize.x, size.y };
-
-        // Selectables are meant to be tightly packed together with no click-gap, so we extend their box to cover spacing between selectable.
-        ImRect bb(pos, pos + ImVec2{ ImMax(size.x, window->WorkRect.Max.x - pos.x), size.y });
-        const float spacingX = style.ItemSpacing.x;
-        const float spacingY = style.ItemSpacing.y;
-        const float spacingL = IM_FLOOR(spacingX * 0.50f);
-        const float spacingU = IM_FLOOR(spacingY * 0.50f);
-        bb.Min.x -= spacingL;
-        bb.Min.y -= spacingU;
-        bb.Max.x += (spacingX - spacingL);
-        bb.Max.y += (spacingY - spacingU);
-
-        if (!ItemAdd(bb, id))
-            return;
-
-        if (const bool hovered = (g.HoveredWindow == window && IsMouseHoveringRect(bb.Min, bb.Max))) {
-            const ImU32 col = GetColorU32(ImGuiCol_HeaderHovered);
-            RenderFrame(bb.Min, bb.Max, col, false, 0.0f);
-            RenderNavHighlight(bb, id, ImGuiNavHighlightFlags_TypeThin | ImGuiNavHighlightFlags_NoRounding);
-        }
-
-        if (const auto icon = getItemIconTexture(interfaces, item.getIconPath())) {
-            window->DrawList->AddImage(icon, smallIconMin, smallIconMax);
-            if (g.HoveredWindow == window && IsMouseHoveringRect(bb.Min, ImVec2{ bb.Min.x + iconSizeSmall.x, bb.Max.y })) {
-                BeginTooltip();
-                Image(icon, iconSizeLarge);
-                EndTooltip();
-            }
-        }
-
-        window->DrawList->AddCircleFilled(rarityBulletPos, rarityBulletRadius + 1.0f, IM_COL32(0, 0, 0, (std::min)(120u, (rarityColor & IM_COL32_A_MASK))), 12);
-        window->DrawList->AddCircleFilled(rarityBulletPos, rarityBulletRadius, rarityColor, 12);
-
-        RenderTextClipped(itemNameMin, itemNameMax, itemName, nullptr, &itemNameSize, { 0.0f, 0.5f }, &bb);
-        if (paintKitName[0] != '\0')
-            window->DrawList->AddRectFilled(separatorMin, separatorMax, GetColorU32(ImGuiCol_Text));
-        RenderTextClipped(paintKitNameMin, paintKitNameMax, paintKitName, nullptr, &paintKitNameSize, { 0.0f, 0.5f }, &bb);
-
-        const auto removeButtonSize = CalcTextSize("Delete", nullptr) + style.FramePadding * 2.0f;
-        const auto cursorPosNext = window->DC.CursorPos.y;
-        SameLine(window->WorkRect.Max.x - pos.x - removeButtonSize.x - 7.0f);
-        const auto cursorPosBackup = window->DC.CursorPos.y;
-
-        window->DC.CursorPos.y += (size.y - GetFrameHeight()) * 0.5f;
-        if (Button("Delete"))
-            shouldDelete = true;
-
-        window->DC.CursorPosPrevLine.y = cursorPosBackup;
-        window->DC.CursorPos.y = cursorPosNext;
-    }
 }
 
 namespace inventory_changer
@@ -893,8 +888,7 @@ private:
 
 void InventoryChanger::scheduleHudUpdate() noexcept
 {
-    otherInterfaces.getCvar().findVar(csgo::cl_fullupdate)->changeCallback();
-    hudUpdateRequired = true;
+    fullUpdateWanted = true;
 }
 
 void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
@@ -910,108 +904,214 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
     }
 
     static std::string filter;
-
+    static std::wstring filterUpper;
     static bool isInAddMode = false;
+    static auto category = Category::All;
 
-    if (!isInAddMode && ImGui::Button("Add items.."))
-        isInAddMode = true;
+    const auto& gameItemStorage = getGameItemLookup().getStorage();
+    const auto& weaponNames = inventory_changer::WeaponNames::instance(otherInterfaces, memory);
+    const auto& style = ImGui::GetStyle();
 
-    if (!isInAddMode) {
-        ImGui::SameLine();
-        if (ImGui::Button("Force Update"))
-            scheduleHudUpdate();
+    bool filterChanged = false;
+    const auto switchTo = [&filterChanged](bool addMode) {
+        filterChanged = isInAddMode != addMode;
+        isInAddMode = addMode;
+        if (addMode && category == Category::Used)
+            category = Category::All;
+    };
+
+    if (rice::chip(("my skins (" + std::to_string(backend.getInventory().size()) + ")###my skins").c_str(), !isInAddMode))
+        switchTo(false);
+    ImGui::SameLine();
+    if (rice::chip("add skins", isInAddMode))
+        switchTo(true);
+    ImGui::SameLine();
+    const char* const button = isInAddMode ? "Add all in list" : "Refresh";
+    ImGui::SetNextItemWidth(-(buttonWidth(button) + style.ItemSpacing.x));
+    if (ImGui::InputTextWithHint("##search", isInAddMode ? "search skins, knives, gloves, agents, music kits.." : "search your skins", &filter)) {
+        filterUpper = Helpers::ToUpperConverter{}.toUpper(Helpers::toWideString(filter));
+        filterChanged = true;
+    }
+    ImGui::SameLine();
+    const bool buttonClicked = ImGui::Button(button);
+    if (!isInAddMode && ImGui::IsItemHovered())
+        ImGui::SetTooltip("Loads the skins of the weapons in the game again.");
+
+    for (int i = 0; i < IM_ARRAYSIZE(categoryNames); ++i) {
+        if (isInAddMode && static_cast<Category>(i) == Category::Used)
+            continue;
+        if (i > 0)
+            rice::nextChip(categoryNames[i]);
+        if (rice::chip(categoryNames[i], static_cast<int>(category) == i)) {
+            category = static_cast<Category>(i);
+            filterChanged = true;
+        }
     }
 
-    constexpr auto rarityColor = [](EconRarity rarity) noexcept {
-        constexpr auto rarityColors = std::to_array<ImU32>({
-            IM_COL32(106,  97,  85, 255),
-            IM_COL32(176, 195, 217, 255),
-            IM_COL32( 94, 152, 217, 255),
-            IM_COL32( 75, 105, 255, 255),
-            IM_COL32(136,  71, 255, 255),
-            IM_COL32(211,  44, 230, 255),
-            IM_COL32(235,  75,  75, 255),
-            IM_COL32(228, 174,  57, 255)
-            });
-        return rarityColors[static_cast<std::size_t>(rarity) < rarityColors.size() ? static_cast<std::size_t>(rarity) : 0];
+    const auto passesFilter = [&gameItemStorage, &weaponNames](const game_items::Item& item) {
+        if (category != Category::All && category != Category::Used && getCategory(item) != category)
+            return false;
+        for (const auto word : ranges::views::split(filterUpper, L' ')) {
+            if (ranges::search(weaponNames.getWeaponNameUpper(item.getWeaponID()), word).empty() && ranges::search(getItemName(gameItemStorage, item).forSearch, word).empty())
+                return false;
+        }
+        return true;
     };
 
     if (isInAddMode) {
-        if (ImGui::Button("Back")) {
-            isInAddMode = false;
+        static SortFilter gameItemList{ gameItemStorage.getItems() };
+        static std::vector<int> toAddCount(gameItemList.totalItemCount(), 1);
+        static std::vector<std::pair<std::size_t, const game_items::Item*>> shown;
+
+        if (static bool sorted = false; !sorted) {
+            gameItemList.sort(inventory_changer::NameComparator{ gameItemStorage, weaponNames });
+            sorted = true;
+            filterChanged = true;
+        }
+        if (filterChanged) {
+            gameItemList.filter(passesFilter);
+            shown.clear();
+            for (const auto& [i, gameItem] : gameItemList.getItems())
+                shown.emplace_back(i, &gameItem);
         }
 
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("Add all in list").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x));
-        const bool filterChanged = ImGui::InputTextWithHint("##search", "Search weapon skins, stickers, knives, gloves, music kits..", &filter);
-        ImGui::SameLine();
-        const bool addingAll = ImGui::Button("Add all in list");
-
-        constexpr auto passesFilter = []<typename... Strings>(std::wstring_view filter, Strings&&... strings) {
-            for (const auto filterWord : ranges::views::split(filter, L' ')) {
-                if ((ranges::search(strings, filterWord).empty() && ...))
-                    return false;
-            }
-            return true;
+        const auto add = [this](const game_items::Item& gameItem) {
+            return backend.getInventoryHandler().addItem(inventory::Item{ gameItem, backend.getItemGenerator().createDefaultItemProperties(gameItem) }, true);
         };
 
-        static SortFilter gameItemList{ getGameItemLookup().getStorage().getItems() };
-
-        if (filterChanged) {
-            const std::wstring filterWide{ Helpers::ToUpperConverter{}.toUpper(Helpers::toWideString(filter)) };
-
-            gameItemList.filter([&passesFilter, &filterWide, &weaponNames = inventory_changer::WeaponNames::instance(otherInterfaces, memory), &gameItemStorage = getGameItemLookup().getStorage()](const inventory_changer::game_items::Item& item) {
-                return filterWide.empty() || passesFilter(filterWide, weaponNames.getWeaponNameUpper(item.getWeaponID()), getItemName(gameItemStorage, item).forSearch);
-            });
+        if (buttonClicked) {
+            for (const auto& [_, gameItem] : shown)
+                add(*gameItem);
         }
 
         if (ImGui::BeginChild("##scrollarea", ImVec2{ 0.0f, 0.0f })) {
-            static std::vector<int> toAddCount(gameItemList.totalItemCount(), 1);
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{ style.ItemSpacing.x, 0.0f });
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(shown.size()), rowHeight);
+            while (clipper.Step()) {
+                for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                    const auto& [i, gameItem] = shown[row];
+                    ImGui::PushID(static_cast<int>(i));
+                    const auto pos = ImGui::GetCursorScreenPos();
+                    const auto width = ImGui::GetContentRegionAvail().x;
+                    drawItemRow(otherInterfaces, memory, gameItemStorage, *gameItem);
+                    const auto next = ImGui::GetCursorScreenPos();
 
-            if (static bool sorted = false; !sorted) {
-                gameItemList.sort(inventory_changer::NameComparator{ getGameItemLookup().getStorage(), inventory_changer::WeaponNames::instance(otherInterfaces, memory) });
-                sorted = true;
-            }
+                    const auto addWidth = buttonWidth("Add") + 6.0f;
+                    placeInRow(pos, width, addWidth + 86.0f);
+                    ImGui::SetNextItemWidth(80.0f);
+                    ImGui::InputInt("##count", &toAddCount[i]);
+                    toAddCount[i] = (std::clamp)(toAddCount[i], 1, 1000);
 
-            for (const auto& [i, gameItem] : gameItemList.getItems()) {
-                if (addingAll) {
-                    backend.getInventoryHandler().addItem(inventory::Item{ gameItem, backend.getItemGenerator().createDefaultItemProperties(gameItem) }, true);
+                    placeInRow(pos, width, addWidth);
+                    if (ImGui::Button("Add")) {
+                        for (int j = 1; j < toAddCount[i]; ++j)
+                            add(*gameItem);
+                        const auto added = add(*gameItem);
+                        for (const auto& side : getSides(*gameItem))
+                            wear(backend, memory, added, side.team);
+                        toAddCount[i] = 1;
+                        scheduleHudUpdate();
+                    }
+                    if (ImGui::IsItemHovered() && !getSides(*gameItem).empty())
+                        ImGui::SetTooltip("Adds it to your skins and wears it.");
+
+                    ImGui::SetCursorScreenPos(next);
+                    ImGui::PopID();
                 }
-
-                ImGui::PushID(i);
-
-                if (ImGui::SkinSelectable(*this, otherInterfaces, memory, gameItem, { 37.0f, 28.0f }, { 200.0f, 150.0f }, rarityColor(gameItem.getRarity()), &toAddCount[i])) {
-                    for (int j = 0; j < toAddCount[i]; ++j)
-                        backend.getInventoryHandler().addItem(inventory::Item{ gameItem, backend.getItemGenerator().createDefaultItemProperties(gameItem) }, true);
-                    toAddCount[i] = 1;
-                }
-                ImGui::PopID();
             }
+            ImGui::PopStyleVar();
         }
         ImGui::EndChild();
     } else {
-        if (ImGui::BeginChild("##scrollarea2", ImVec2{ 0.0f, 0.0f })) {
-            const auto& inventory = backend.getInventory();
-            std::size_t i = 0;
-            for (auto it = inventory.rbegin(); it != inventory.rend();) {
-                if (it->getState() != inventory::Item::State::Default) {
-                    ++it;
-                    continue;
-                }
+        if (buttonClicked)
+            scheduleHudUpdate();
 
-                ImGui::PushID(i);
-                bool shouldDelete = false;
-                ImGui::SkinItem(*this, otherInterfaces, memory, it->gameItem(), { 37.0f, 28.0f }, { 200.0f, 150.0f }, rarityColor(it->gameItem().getRarity()), shouldDelete);
-                if (shouldDelete) {
-                    it = std::make_reverse_iterator(backend.getItemRemovalHandler()(std::next(it).base()));
-                } else {
-                    ++it;
+        const auto& inventory = backend.getInventory();
+        static std::vector<ItemIterator> shown; // only valid in this frame
+        shown.clear();
+        for (auto it = inventory.begin(); it != inventory.end(); ++it) {
+            if (it->getState() != inventory::Item::State::Default || !passesFilter(it->gameItem()))
+                continue;
+            if (category == Category::Used && std::ranges::none_of(getSides(it->gameItem()), [&](const auto& side) { return isWorn(backend, memory, it, side.team); }))
+                continue;
+            shown.push_back(it);
+        }
+        // by name, so that the rows stay where they are when another skin is worn. Too slow for a whole game's worth of skins.
+        if (shown.size() <= 2000) {
+            std::ranges::stable_sort(shown, [comparator = NameComparator{ gameItemStorage, weaponNames }](ItemIterator a, ItemIterator b) {
+                const auto categoryA = getCategory(a->gameItem()), categoryB = getCategory(b->gameItem());
+                if (categoryA != categoryB)
+                    return categoryA < categoryB;
+                if (comparator(a->gameItem(), b->gameItem()))
+                    return true;
+                if (comparator(b->gameItem(), a->gameItem()))
+                    return false;
+                return std::less{}(std::to_address(a), std::to_address(b));
+            });
+        }
+
+        std::optional<ItemIterator> toDelete, toWear;
+        auto wearTeam = csgo::Team::None;
+        bool takeOff = false;
+
+        if (ImGui::BeginChild("##scrollarea2", ImVec2{ 0.0f, 0.0f })) {
+            if (shown.empty())
+                ImGui::TextDisabled(inventory.empty() ? "No skins yet, choose some under \"add skins\"." : "Nothing found.");
+
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{ style.ItemSpacing.x, 0.0f });
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(shown.size()), rowHeight);
+            while (clipper.Step()) {
+                for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                    const auto item = shown[row];
+                    const auto& gameItem = item->gameItem();
+                    ImGui::PushID(std::to_address(item));
+                    const auto pos = ImGui::GetCursorScreenPos();
+                    const auto width = ImGui::GetContentRegionAvail().x;
+                    drawItemRow(otherInterfaces, memory, gameItemStorage, gameItem);
+                    const auto next = ImGui::GetCursorScreenPos();
+
+                    const auto deleteWidth = buttonWidth("Delete") + 6.0f;
+                    placeInRow(pos, width, deleteWidth);
+                    if (ImGui::Button("Delete"))
+                        toDelete = item;
+
+                    const auto terroristsAt = deleteWidth + 14.0f + buttonWidth("t");
+                    const auto counterTerroristsAt = terroristsAt + 6.0f + buttonWidth("ct");
+                    for (const auto& side : getSides(gameItem)) {
+                        const bool worn = isWorn(backend, memory, item, side.team);
+                        placeInRow(pos, width, side.team == csgo::Team::TT ? terroristsAt : counterTerroristsAt);
+                        const bool clicked = rice::chip(side.name, worn);
+                        // a weapon always has the newest skin made for it, unless another one is chosen
+                        const bool canTakeOff = !isWeaponSkin(gameItem);
+                        if (clicked && (!worn || canTakeOff)) {
+                            toWear = item;
+                            wearTeam = side.team;
+                            takeOff = worn;
+                        }
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip(!worn ? "Not worn, click to wear it" : canTakeOff ? "Worn, click to take it off" : "Worn. Click another skin of this weapon to change it.");
+                    }
+
+                    ImGui::SetCursorScreenPos(next);
+                    ImGui::PopID();
                 }
-                ImGui::PopID();
-                ++i;
             }
+            ImGui::PopStyleVar();
         }
         ImGui::EndChild();
+
+        if (toDelete.has_value()) {
+            backend.getItemRemovalHandler()(*toDelete);
+            scheduleHudUpdate();
+        } else if (toWear.has_value()) {
+            if (takeOff)
+                backend.getLoadoutHandler().unequipItem(*toWear, wearTeam);
+            else
+                wear(backend, memory, *toWear, wearTeam);
+            scheduleHudUpdate();
+        }
     }
 
     if (!contentOnly)
@@ -1290,6 +1390,14 @@ void InventoryChanger::run(const Memory& memory, csgo::FrameStage stage) noexcep
 
     processEquipRequests(memory, gameInventory.getEconItemViewFunctions());
     backend.run(gameInventory, std::chrono::milliseconds{ 300 });
+
+    // New items can be worn once their responses are through. The game has to load everything again after that,
+    // what you already hold would get the paint of the old model and the gloves over the default ones.
+    if (fullUpdateWanted && !backend.hasPendingResponses()) {
+        fullUpdateWanted = false;
+        otherInterfaces.getCvar().findVar(csgo::cl_fullupdate)->changeCallback();
+        hudUpdateRequired = true;
+    }
 }
 
 InventoryChanger createInventoryChanger(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, const ClientPatternFinder& clientPatternFinder, Helpers::RandomGenerator& randomGenerator)

@@ -290,6 +290,9 @@ struct Entity : GameClass<Entity, EntityPOD> {
     NETVAR2(reserveAmmoCount, "CBaseCombatWeapon", "m_iPrimaryReserveAmmoCount", int)
     NETVAR2(nextPrimaryAttack, "CBaseCombatWeapon", "m_flNextPrimaryAttack", float)
     NETVAR2(lastShotTime, "CWeaponCSBase", "m_fLastShotTime", float)
+#if IS_WIN32()
+    NETVAR_OFFSET2(customMaterialsBuilt, "CWeaponCSBase", "m_fLastShotTime", -0x48, bool) // the game builds the paint of a weapon once and sets this
+#endif
 
     NETVAR2(burstShotsRemaining, "CWeaponCSBaseGun", "m_iBurstShotsRemaining", int)
 
