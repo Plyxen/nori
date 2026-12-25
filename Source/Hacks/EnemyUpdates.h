@@ -42,7 +42,7 @@ public:
     }
 
     // time: what the server goes back to for the shot, yawToUs: from them to us
-    [[nodiscard]] std::string text(float time, float yawToUs) const
+    [[nodiscard]] std::string text(float time, float yawToUs, float tickInterval) const
     {
         const int known = (std::min)(count, static_cast<int>(updates.size()));
         if (!known)
@@ -52,12 +52,15 @@ public:
         while (shotAt < known && at(shotAt).simulationTime > time + 0.001f)
             ++shotAt;
 
-        std::string result = " | their packets, newest first (ticks: view away from us/pitch/lower body from the view, * is the one shot at):";
+        // Later than that packet, the server blends their place and view with the next one. We may not have that one yet.
+        const bool between = shotAt < known && time > at(shotAt).simulationTime + tickInterval * 1.5f;
+
+        std::string result = " | their packets, newest first (ticks: view away from us/pitch/lower body from the view, * is the one shot at, ~ the next one if it was between the two):";
         const int shown = (std::min)(known, (std::max)(6, shotAt + 3));
         for (int i = 0; i < shown; ++i) {
             const auto& update = at(i);
             char buffer[128];
-            std::snprintf(buffer, sizeof(buffer), "%s %s%dt: %+.0f/%.0f/%+.0f", i ? "," : "", i == shotAt ? "*" : "", update.ticks, delta(update.yaw, yawToUs), update.pitch, delta(update.lowerBodyYaw, update.yaw));
+            std::snprintf(buffer, sizeof(buffer), "%s %s%dt: %+.0f/%.0f/%+.0f", i ? "," : "", i == shotAt ? "*" : between && i == shotAt - 1 ? "~" : "", update.ticks, delta(update.yaw, yawToUs), update.pitch, delta(update.lowerBodyYaw, update.yaw));
             result += buffer;
             if (update.inAir)
                 result += " air";
@@ -70,6 +73,8 @@ public:
         }
         if (shotAt == known)
             result += ", the one shot at is older";
+        else if (between && shotAt == 0)
+            result += ", or one that came later";
         return result;
     }
 

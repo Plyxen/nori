@@ -947,8 +947,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     };
 
     const auto logNotHittable = [&](const csgo::Entity& entity, int index) noexcept {
-        // it could be hit, but somebody else is the better target
-        if (!logHeldBack || scanned.hittable || !inSight(entity))
+        // it could be hit, but somebody else is the better target, or the walls weren't all looked at
+        if (!logHeldBack || scanned.hittable || wallBudget.ranOut || fullScanBudget.ranOut || !inSight(entity))
             return;
         if (scanned.mostDamage >= 1.0f)
             misc.heldBack({ index, held_shots::Reason::Damage, scanned.mostDamage, scanned.neededDamage });

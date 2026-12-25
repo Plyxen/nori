@@ -154,6 +154,9 @@ public:
         if (!cheat || index < 1 || index >= static_cast<int>(players.size()))
             return;
         auto& player = players[index];
+        // only a sign, it doesn't replace a cheat with a clear mark
+        if (cheat == NeverloseSigns::name && player.cheat && player.cheat != cheat && player.userId == userId && !expired(player, time))
+            return;
         if (player.userId != userId || player.cheat != cheat || expired(player, time))
             player = { cheat, userId, 0, time };
         ++player.messages;

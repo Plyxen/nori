@@ -2365,7 +2365,7 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
         if (const auto target = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(shot.target)); target.getPOD() != nullptr) {
             // the time the server goes back to for this command
             const float time = aim->poseTime >= 0.0f ? aim->poseTime : aim->exactTime >= 0.0f ? aim->exactTime : aim->serverTime;
-            shot.details += enemyUpdates[shot.target].text(time, (player.getAbsOrigin() - target.getAbsOrigin()).toAngle().y);
+            shot.details += enemyUpdates[shot.target].text(time, (player.getAbsOrigin() - target.getAbsOrigin()).toAngle().y, memory.globalVars->intervalPerTick);
         }
     }
     shotTracker.fired(std::move(shot));
