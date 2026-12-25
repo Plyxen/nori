@@ -742,10 +742,11 @@ using NewestSkins = std::unordered_map<WeaponId, ItemIterator>;
 }
 
 // The item could be gone by the time a change of the menu is made
-[[nodiscard]] std::optional<ItemIterator> findItem(const BackendSimulator& backend, const inventory_changer::inventory::Item* item)
+// and after a load another one could be at the same address
+[[nodiscard]] std::optional<ItemIterator> findItem(const BackendSimulator& backend, const inventory_changer::inventory::Item* item, const inventory_changer::game_items::Item* gameItem)
 {
     const auto& inventory = backend.getInventory();
-    const auto it = std::ranges::find_if(inventory, [item](const auto& other) { return std::to_address(&other) == item; });
+    const auto it = std::ranges::find_if(inventory, [item, gameItem](const auto& other) { return &other == item && &other.gameItem() == gameItem; });
     return it != inventory.end() ? std::optional<ItemIterator>{ it } : std::nullopt;
 }
 
@@ -1176,15 +1177,15 @@ void InventoryChanger::drawGUI(const Memory& memory, bool contentOnly)
         ImGui::EndChild();
 
         if (toDelete.has_value()) {
-            changeLater([this, wanted = std::to_address(*toDelete)] {
-                if (const auto item = findItem(backend, wanted); item.has_value()) {
+            changeLater([this, wanted = std::to_address(*toDelete), gameItem = &(*toDelete)->gameItem()] {
+                if (const auto item = findItem(backend, wanted, gameItem); item.has_value()) {
                     backend.getItemRemovalHandler()(*item);
                     scheduleHudUpdate();
                 }
             });
         } else if (toWear.has_value()) {
-            changeLater([this, &memory, wanted = std::to_address(*toWear), wearTeam, takeOff] {
-                const auto item = findItem(backend, wanted);
+            changeLater([this, &memory, wanted = std::to_address(*toWear), gameItem = &(*toWear)->gameItem(), wearTeam, takeOff] {
+                const auto item = findItem(backend, wanted, gameItem);
                 if (!item.has_value())
                     return;
                 if (takeOff)
@@ -1445,6 +1446,9 @@ void InventoryChanger::onSoUpdated(const csgo::SharedObject& object) noexcept
 
 void InventoryChanger::run(const Memory& memory, csgo::FrameStage stage) noexcept
 {
+    if (sync->stopped)
+        return;
+
     static int localPlayerHandle = -1;
 
     if (localPlayer)
@@ -1825,6 +1829,18 @@ void InventoryChanger::reset(const Memory& memory)
     clearInventory(backend);
     backend.getPickEmHandler().clearPicks();
     backend.run(gameInventory, std::chrono::milliseconds{ 0 });
+}
+
+void InventoryChanger::stop(const Memory& memory)
+{
+    const auto lock = lockForGame();
+    if (sync->stopped.exchange(true))
+        return;
+    {
+        const std::scoped_lock pendingLock{ sync->pending };
+        sync->changes.clear();
+    }
+    reset(memory);
 }
 
 void InventoryChanger::placePickEmPick(csgo::Tournament tournament, std::uint16_t group, std::uint8_t indexInGroup, csgo::StickerId stickerID)

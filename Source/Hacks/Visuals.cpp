@@ -444,7 +444,7 @@ void Visuals::removeShadows(bool inGame) noexcept
     if (noShadows) {
         if (inGame && setting.getInt() != 0)
             setting.setValue(0);
-        removed = removed || inGame; // also if an earlier copy has set it, players can't do it themselves
+        removed = true; // also if an earlier copy has set it, players can't do it themselves
     } else if (removed && !inGame) {
         setting.setValue(1);
         removed = false;

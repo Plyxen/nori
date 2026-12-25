@@ -99,6 +99,7 @@ public:
     void fixKnifeAnimation(const csgo::Entity& viewModelWeapon, long& sequence, Helpers::RandomGenerator& randomGenerator);
 
     void reset(const Memory& memory);
+    void stop(const Memory& memory); // takes everything off for the unload, nothing is changed after that
 
     // The game changes and reads the items on its main thread, the menu is drawn on another one. So the menu leaves its
     // changes for the main thread, and only looks at the items while it has this lock. Check that it got it: the menu
@@ -126,6 +127,7 @@ private:
         std::mutex pending;
         std::vector<std::function<void()>> changes; // guarded by pending
         std::atomic<unsigned> changeCount = 0;
+        std::atomic<bool> stopped = false;
     };
 
     [[nodiscard]] Lock lockForGame() const { return Lock{ sync->items }; }

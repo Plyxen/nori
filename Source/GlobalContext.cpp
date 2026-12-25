@@ -212,6 +212,7 @@ bool GlobalContext::removeListenersIfUnhooking() noexcept
         features->visuals.reduceFlashEffect(true);
         features->misc.saveProfiles(true);
         features->misc.logMapTotals();
+        features->inventoryChanger.stop(*memory);
         listenersRemoved = true;
     }
     return true;

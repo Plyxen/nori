@@ -234,7 +234,7 @@ namespace menu_help
         { "Other", "Reportbot", "Reports players by itself with the reasons chosen under ..." },
         { "Other", "Fix animation LOD", "Fully animates players outside of your view too. The resolver does this anyway." },
         { "Other", "Fix tablet signal", "The Danger Zone tablet works where it has no signal." },
-        { "Other", "Disable model occlusion", "Keeps players behind walls drawn, so chams with Ignore-Z don't show up late or cut off. Costs some fps for every player with such chams." },
+        { "Other", "Disable model occlusion", "Keeps players behind walls drawn, so chams with Ignore-Z and backtrack chams don't show up late or cut off. Costs some fps for every player with such chams." },
         { "Other", "Max angle delta", "The most degrees your view may turn in one tick, for servers that check it. Counts for the aimbot and your own mouse. 255 is no limit." },
         { "Other", "Unhook", "Takes Nori out of the game. After that you can inject it again." },
 
