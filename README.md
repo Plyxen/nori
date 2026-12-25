@@ -6,6 +6,9 @@ Internal build for CS:GO legacy (1.38.8.1, 32-bit `csgo.exe`), based on [Osiris]
 
 It is meant for legacy community servers without VAC. Loading it on a server with VAC can get the account banned.
 
+<img src="docs/menu-aimbot.png" alt="The aimbot page of the menu" width="780">
+
+- [Pictures](#pictures)
 - [Install](#install)
 - [Configs](#configs)
 - [HvH setup](#hvh-setup)
@@ -13,6 +16,28 @@ It is meant for legacy community servers without VAC. Loading it on a server wit
 - [Files Nori saves](#files-nori-saves)
 - [Something goes wrong](#something-goes-wrong)
 - [Build](#build)
+
+## Pictures
+
+**The loader** finds the game by itself and updates Nori and itself.
+
+| Ready | Loaded |
+|---|---|
+| <img src="docs/loader-ready.png" alt="The loader has found the game, the inject button is lit"> | <img src="docs/loader-loaded.png" alt="The loader after Nori was injected"> |
+
+**The menu** has a search (`Ctrl+F`), and every setting says what it does when you rest the mouse on it.
+
+| Help for a setting | Anti-aim |
+|---|---|
+| <img src="docs/menu-help.png" alt="A text next to the mouse explains the Aimlock setting"> | <img src="docs/menu-anti-aim.png" alt="The anti-aim page with the settings of Nori HvH"> |
+
+| ESP | Skins |
+|---|---|
+| <img src="docs/menu-esp.png" alt="The ESP page"> | <img src="docs/menu-skins.png" alt="The skins page with the ready-made grey and black set"> |
+
+**In the game**, with the ESP and chams of `Nori HvH` on a local server with bots:
+
+<img src="docs/game-esp.jpg" alt="Bots with boxes, names, weapons, skeletons and green chams" width="780">
 
 ## Install
 
