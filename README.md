@@ -83,13 +83,13 @@ Everything stays on your PC.
 | `Documents\Nori\*.json` | your configs |
 | `Documents\Nori\Skins\*.json` | your skins |
 | `Documents\nori_players.json` | player profiles: Steam ID, name, anti-aim setups, shots, kills, and how often the signs for the side of their body were right. Delete them with **Forget everybody** in the options of Player profiles |
-| `shotlog.txt` next to the DLL | every shot of yours, with the reason if it missed and the angles and fake lag in the packets of the enemy, why the aimbot did not shoot at somebody in sight, every hit you took and every shot that just missed you, with what your anti-aim did at that moment, who killed you, totals for every round and map, which cheat others use if it is known, and your settings with every change you make |
+| `logs\2026-12-25.txt` next to the DLL, one file for each day | every shot of yours, with the reason if it missed and the angles and fake lag in the packets of the enemy, why the aimbot did not shoot at somebody in sight, every hit you took and every shot that just missed you, with what your anti-aim did at that moment, who killed you, totals for every round and map, which cheat others use if it is known, and your settings with every change you make |
 
 The last two have names of other players in them, so don't post them publicly.
 
 ## Something goes wrong
 
-Please send `shotlog.txt` from the folder of the DLL (or `Documents\nori_shotlog.txt` if that folder can't be written to), say which version you use and what you did.
+Please send the file of that day from the `logs` folder next to the DLL (or from `Documents\Nori\logs` if the DLL's folder can't be written to), say which version you use and what you did.
 
 ## Build
 
@@ -101,7 +101,7 @@ MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v
 
 The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /out:NoriLoader.exe NoriLoader.cs`
 
-For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.30` and attach the DLL (`Nori_v0930.dll`) and the configs. The loader takes the newest release by itself.
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.31` and attach the DLL (`Nori_v0931.dll`) and the configs. The loader takes the newest release by itself.
 
 ## Credits
 

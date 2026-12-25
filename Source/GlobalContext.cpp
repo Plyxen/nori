@@ -163,6 +163,8 @@ void GlobalContext::renderFrame()
             nextLook = ImGui::GetTime() + 1.0;
             config->logChangedSettings();
         }
+        if (Misc::logNeedsSettings())
+            config->logSettings();
 
         if (gui->isOpen())
             gui->render(*hooks, getEngineInterfaces(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getOtherInterfaces(), *memory, *config);

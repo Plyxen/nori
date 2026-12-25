@@ -1901,10 +1901,25 @@ bool needsShotEvents() noexcept
 }
 
 #if IS_WIN32()
-static std::FILE* openShotLog() noexcept
+// One file for each day, named like 2026-12-25.txt so that they are sorted by date
+static std::FILE* openShotLogIn(const std::wstring& folder, const SYSTEMTIME& now) noexcept
 {
-    // Next to the cheat DLL, so a tester only has to send shotlog.txt from the folder they loaded it from.
-    // Wide paths: a narrow fopen can't open folders with accented letters in the name.
+    wchar_t name[32]{ };
+    std::swprintf(name, std::size(name), L"\\%04u-%02u-%02u.txt", now.wYear, now.wMonth, now.wDay);
+    // wide paths: a narrow fopen can't open folders with accented letters in the name
+    const auto path = folder + name;
+    if (const auto file = _wfopen(path.c_str(), L"a"))
+        return file;
+
+    std::error_code ec; // the folder isn't there the first time, or was deleted
+    if (!std::filesystem::create_directories(folder, ec))
+        return nullptr;
+    return _wfopen(path.c_str(), L"a");
+}
+
+static std::FILE* openShotLog(const SYSTEMTIME& now) noexcept
+{
+    // Next to the cheat DLL, so a tester only has to look in the folder they loaded it from
     static const std::wstring besideDll = [] {
         HMODULE self{ };
         wchar_t path[MAX_PATH]{ };
@@ -1914,31 +1929,44 @@ static std::FILE* openShotLog() noexcept
             return std::wstring{ };
         std::wstring result{ path };
         result.resize(result.find_last_of(L"\\/") + 1);
-        result += L"shotlog.txt";
-        // start a new one now and then, the file only grows
-        if (std::error_code ec; std::filesystem::file_size(result, ec) > 5'000'000 && !ec)
-            std::filesystem::rename(result, std::filesystem::path{ result }.replace_filename(L"shotlog.old.txt"), ec);
-        return result;
+        return result + L"logs";
     }();
 
     if (!besideDll.empty()) {
-        if (const auto file = _wfopen(besideDll.c_str(), L"a"))
+        if (const auto file = openShotLogIn(besideDll, now))
             return file;
     }
 
     // only when the DLL's folder can't be written to
-    static const std::wstring inDocuments = std::wstring{ UserDocumentsFolderPath{ }.get() } + L"\\nori_shotlog.txt";
-    return _wfopen(inDocuments.c_str(), L"a");
+    static const std::wstring inDocuments = std::wstring{ UserDocumentsFolderPath{ }.get() } + L"\\Nori\\logs";
+    return openShotLogIn(inDocuments, now);
 }
 #endif
+
+static std::atomic_bool newDayInShotLog{ false };
+
+bool Misc::logNeedsSettings() noexcept
+{
+    return newDayInShotLog.exchange(false);
+}
 
 static void appendShotLog(const std::string& text) noexcept
 {
 #if IS_WIN32()
-    if (const auto file = openShotLog()) {
-        SYSTEMTIME st{ };
-        GetLocalTime(&st);
-        std::fprintf(file, "[%04u-%02u-%02u %02u:%02u:%02u] %s\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, text.c_str());
+    SYSTEMTIME st{ };
+    GetLocalTime(&st);
+    if (const auto file = openShotLog(st)) {
+        const auto write = [&](const char* line) {
+            std::fprintf(file, "[%04u-%02u-%02u %02u:%02u:%02u] %s\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, line);
+        };
+        // After midnight the new file also has to say which version and settings it is about. More than one thread writes.
+        static std::atomic<int> lastDay{ 0 };
+        const int today = st.wYear * 10000 + st.wMonth * 100 + st.wDay;
+        if (const int before = lastDay.exchange(today); before != 0 && before != today) {
+            write((std::string{ "Nori " } + noriVersion + ", still loaded from the day before").c_str());
+            newDayInShotLog = true;
+        }
+        write(text.c_str());
         std::fclose(file);
     }
 #endif
@@ -3769,7 +3797,7 @@ void Misc::drawInterfaceGUI() noexcept
     ImGuiCustom::colorPicker("Bomb timer", miscConfig.bombTimer);
     rice::toggle("Event log", &miscConfig.eventLog);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Shows hits and misses on screen and saves them to shotlog.txt next to the DLL.");
+        ImGui::SetTooltip("Shows hits and misses on screen and saves them to the logs folder next to the DLL, one file for each day.");
     rice::endGroup();
 
     rice::beginGroup("Crosshair", 0);
