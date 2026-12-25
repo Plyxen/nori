@@ -1,4 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.IO;
 using System.Net;
 using System.Security.Cryptography;
@@ -6,6 +12,7 @@ using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Threading;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 static class Program
 {
@@ -32,108 +39,88 @@ static class Program
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr h);
 
-    // Loading it twice would keep the DLL in the game after unhooking
-    static bool IsLoaded(Process game)
+    internal enum GameState { Starting, Ready, Loaded, NoAccess }
+
+    internal class Game
     {
-        try
-        {
-            foreach (ProcessModule m in game.Modules)
-                if (Regex.IsMatch(m.ModuleName, @"Nori.*\.dll$", RegexOptions.IgnoreCase)) return true;
-        }
-        catch { } // not readable, or still starting
-        return false;
+        public int Pid;
+        public string Folder = "";
+        public GameState State;
     }
 
     // Nori looks for the game's code and window as soon as it is loaded, so the game has to be done starting.
     // serverbrowser.dll is the last one the game loads on the way to the main menu.
-    static readonly string[] NeededModules = { "client.dll", "engine.dll", "serverbrowser.dll" };
+    // Go on without it after a while in case a setup never loads it.
+    static readonly TimeSpan WithoutBrowser = TimeSpan.FromSeconds(20);
+    static readonly Dictionary<int, DateTime> almostReadySince = new Dictionary<int, DateTime>(); // only for the thread that looks for games
 
-    // 0: still starting, 1: client, engine and window are there, 2: everything is
-    static int Readiness(Process game)
+    static bool IsNori(string module) { return Regex.IsMatch(module, @"nori.*\.dll$", RegexOptions.IgnoreCase); }
+
+    // Loading it twice would keep the DLL in the game after unhooking
+    static bool HasNori(int pid)
     {
         try
         {
-            game.Refresh();
-            if (game.HasExited || game.MainWindowHandle == IntPtr.Zero) return 0;
-            var found = new bool[NeededModules.Length];
-            foreach (ProcessModule m in game.Modules)
-                for (int i = 0; i < NeededModules.Length; i++)
-                    if (string.Equals(m.ModuleName, NeededModules[i], StringComparison.OrdinalIgnoreCase)) found[i] = true;
-            if (!found[0] || !found[1]) return 0;
-            return found[2] ? 2 : 1;
+            using (var process = Process.GetProcessById(pid))
+                foreach (ProcessModule m in process.Modules)
+                    if (IsNori(m.ModuleName)) return true;
         }
-        catch { return 0; } // not readable, or still starting
+        catch { } // closed or not readable, injecting says why
+        return false;
     }
 
-    static Process[] Games()
+    static Game Look(Process process)
     {
-        try { return Process.GetProcessesByName("csgo"); }
-        catch { return new Process[0]; }
-    }
-
-    // With two copies of the game running, Nori in one of them doesn't stop us from loading it into the other
-    static bool LoadedInAll(Process[] games)
-    {
-        if (games.Length == 0) return false;
-        foreach (var p in games)
-            if (!IsLoaded(p)) return false;
-        return true;
-    }
-
-    static bool StopIfLoaded()
-    {
-        if (!LoadedInAll(Games())) return false;
-        Console.WriteLine("Nori is already loaded in CS:GO. Unhook it in the menu (or close the game), then start the loader again.");
-        Console.WriteLine("If you already unhooked: Nori v0.9.7 and older stay loaded until the game is closed.");
-        Console.WriteLine("Press Enter to exit...");
-        Console.ReadLine();
-        return true;
-    }
-
-    // Returns the game to load Nori into once it is ready, null if Nori is in every copy that runs
-    static Process WaitForGame()
-    {
-        const int secondsWithoutBrowser = 20; // go on without serverbrowser.dll in case a setup never loads it
-        int waited = 0, almostReady = 0;
-        bool told = false;
-        for (; ; waited++)
+        var game = new Game { Pid = process.Id };
+        try
         {
-            var games = Games();
-            if (LoadedInAll(games)) return null;
-            bool starting = false;
-            foreach (var p in games)
+            bool client = false, engine = false, browser = false;
+            foreach (ProcessModule m in process.Modules)
             {
-                if (IsLoaded(p)) continue;
-                int readiness = Readiness(p);
-                if (readiness == 2 || (readiness == 1 && almostReady >= secondsWithoutBrowser)) return p;
-                starting = starting || readiness == 1;
+                var name = m.ModuleName.ToLowerInvariant();
+                if (name == "csgo.exe") game.Folder = Path.GetFileName(Path.GetDirectoryName(m.FileName)) ?? "";
+                client = client || name == "client.dll";
+                engine = engine || name == "engine.dll";
+                browser = browser || name == "serverbrowser.dll";
+                if (IsNori(name)) game.State = GameState.Loaded;
             }
-            almostReady = starting ? almostReady + 1 : 0;
-            if (games.Length > 0 && !told)
+            if (game.State == GameState.Loaded) return game;
+
+            if (!client || !engine || process.MainWindowHandle == IntPtr.Zero)
             {
-                Console.WriteLine("csgo.exe found, waiting until the game has loaded (main menu)...");
-                told = true;
+                almostReadySince.Remove(game.Pid);
+                return game;
             }
-            if (games.Length == 0)
-            {
-                told = false;
-                if (waited % 10 == 0) Console.WriteLine("  ...waiting for csgo.exe");
-            }
-            Thread.Sleep(1000);
+            DateTime since;
+            if (!almostReadySince.TryGetValue(game.Pid, out since)) almostReadySince[game.Pid] = since = DateTime.UtcNow;
+            if (browser || DateTime.UtcNow - since >= WithoutBrowser) game.State = GameState.Ready;
         }
+        catch (Win32Exception e)
+        {
+            if (e.NativeErrorCode == 5) game.State = GameState.NoAccess; // access denied, anything else: still starting
+        }
+        catch (InvalidOperationException) { } // closed right now
+        return game;
+    }
+
+    static List<Game> FindGames()
+    {
+        var games = new List<Game>();
+        Process[] processes;
+        try { processes = Process.GetProcessesByName("csgo"); }
+        catch { return games; }
+        foreach (var process in processes)
+            using (process) games.Add(Look(process));
+        games.Sort((a, b) => a.Pid.CompareTo(b.Pid)); // a row doesn't jump around
+        return games;
     }
 
     // NoriLoader.exe --check: shows what the loader sees, changes nothing
     static void Check()
     {
-        var games = Games();
-        if (games.Length == 0) Console.WriteLine("csgo.exe is not running.");
-        foreach (var p in games)
-        {
-            int readiness = Readiness(p);
-            Console.WriteLine("csgo.exe pid " + p.Id + ": Nori " + (IsLoaded(p) ? "loaded" : "not loaded") + ", game "
-                + (readiness == 2 ? "ready" : readiness == 1 ? "almost ready (no serverbrowser.dll yet)" : "still starting or not readable"));
-        }
+        var games = FindGames();
+        if (games.Count == 0) Console.WriteLine("csgo.exe is not running.");
+        foreach (var game in games) Console.WriteLine("csgo.exe pid " + game.Pid + " in \"" + game.Folder + "\": " + game.State);
     }
 
     static string Token()
@@ -151,18 +138,17 @@ static class Program
 
     static string ApiGetOnce(string url, string token)
     {
-        using (var wc = new WebClient())
-        {
-            wc.Headers.Add("User-Agent", "NoriLoader");
-            wc.Headers.Add("Accept", "application/vnd.github+json");
-            if (!string.IsNullOrEmpty(token)) wc.Headers.Add("Authorization", "Bearer " + token);
-            return wc.DownloadString(url);
-        }
+        var request = Request(url);
+        request.Accept = "application/vnd.github+json";
+        if (!string.IsNullOrEmpty(token)) request.Headers["Authorization"] = "Bearer " + token;
+        using (var response = request.GetResponse())
+        using (var reader = new StreamReader(response.GetResponseStream()))
+            return reader.ReadToEnd();
     }
 
     // The repo is public now. A token left over from when it was private may have expired, and GitHub then refuses
     // the request although it would answer one without a token.
-    static string ApiGet(string url, ref string token)
+    static string ApiGet(string url, ref string token, Action<string> say)
     {
         try { return ApiGetOnce(url, token); }
         catch (WebException e)
@@ -170,7 +156,7 @@ static class Program
             var response = e.Response as HttpWebResponse;
             int status = response != null ? (int)response.StatusCode : 0;
             if (string.IsNullOrEmpty(token) || (status != 401 && status != 403 && status != 404)) throw;
-            Console.WriteLine("GitHub refused the saved token (" + status + "), trying without it.");
+            say("github refused the saved token (" + status + "), trying without it");
             token = null;
             return ApiGetOnce(url, null);
         }
@@ -202,138 +188,777 @@ static class Program
         return null;
     }
 
-    static void Download(string url, string token, string file)
+    static void Save(HttpWebResponse response, string file, long size, Action<float> progress)
     {
-        var req = (HttpWebRequest)WebRequest.Create(url);
-        req.UserAgent = "NoriLoader";
-        req.Accept = "application/octet-stream";
-        req.AllowAutoRedirect = false; // the token is only for GitHub, not for the server the file is on
-        if (!string.IsNullOrEmpty(token)) req.Headers["Authorization"] = "Bearer " + token;
-        using (var resp = (HttpWebResponse)req.GetResponse())
+        using (var from = response.GetResponseStream())
+        using (var to = File.Create(file))
         {
-            if ((int)resp.StatusCode < 300)
+            var part = new byte[64 * 1024];
+            long done = 0;
+            for (int count; (count = from.Read(part, 0, part.Length)) > 0;)
             {
-                using (var from = resp.GetResponseStream())
-                using (var to = File.Create(file))
-                    from.CopyTo(to);
-                return;
-            }
-            var target = resp.Headers["Location"];
-            if (string.IsNullOrEmpty(target)) throw new Exception("GitHub did not say where the file is.");
-            using (var wc = new WebClient())
-            {
-                wc.Headers.Add("User-Agent", "NoriLoader");
-                wc.DownloadFile(target, file);
+                to.Write(part, 0, count);
+                done += count;
+                if (size > 0) progress((float)done / size);
             }
         }
     }
 
+    static HttpWebRequest Request(string url)
+    {
+        var request = (HttpWebRequest)WebRequest.Create(url);
+        request.UserAgent = "NoriLoader";
+        request.Timeout = request.ReadWriteTimeout = 20000;
+        return request;
+    }
+
+    static void Download(string url, string token, string file, long size, Action<float> progress)
+    {
+        var request = Request(url);
+        request.Accept = "application/octet-stream";
+        request.AllowAutoRedirect = false; // the token is only for GitHub, not for the server the file is on
+        if (!string.IsNullOrEmpty(token)) request.Headers["Authorization"] = "Bearer " + token;
+        string target;
+        using (var response = (HttpWebResponse)request.GetResponse())
+        {
+            if ((int)response.StatusCode < 300)
+            {
+                Save(response, file, size, progress);
+                return;
+            }
+            target = response.Headers["Location"];
+        }
+        if (string.IsNullOrEmpty(target)) throw new Exception("GitHub did not say where the file is");
+        using (var response = (HttpWebResponse)Request(target).GetResponse()) Save(response, file, size, progress);
+    }
+
+    // ---- update ----
+
+    static readonly string Dir = AppDomain.CurrentDomain.BaseDirectory;
+    static readonly string DllPath = Path.Combine(Dir, LocalDll);
+    static readonly string TagPath = Path.Combine(Dir, LocalTag);
+
+    // the version of the DLL that is here, "" if it isn't known
+    static string InstalledTag()
+    {
+        try { return File.Exists(DllPath) && File.Exists(TagPath) ? File.ReadAllText(TagPath).Trim() : ""; }
+        catch { return ""; }
+    }
+
+    // Downloads the newest release if it isn't here yet. Throws if that doesn't work, the DLL that was here is kept then.
+    static void Update(Action<string> say, Action<string> newest, Action<float> progress)
+    {
+        // Windows keeps the old file under such a name if a game still uses it while it is replaced
+        try
+        {
+            foreach (var old in Directory.GetFiles(Dir, LocalDll + "~RF*.TMP"))
+                try { File.Delete(old); } catch { } // still in use
+        }
+        catch { }
+
+        var token = Token();
+        say("looking for updates");
+        var json = ApiGet("https://api.github.com/repos/" + Repo + "/releases/latest", ref token, say);
+        var latestTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
+        var asset = Regex.Match(json, @"""url""\s*:\s*""(https://api\.github\.com/repos/[^""]*/releases/assets/\d+)""[^{}]*?""name""\s*:\s*""[^""]*Nori[^""]*\.dll""");
+        if (!asset.Success) throw new Exception("the newest release has no DLL");
+        newest(latestTag);
+        if (InstalledTag() == latestTag)
+        {
+            say(latestTag + " is the newest version");
+            return;
+        }
+
+        say("downloading " + latestTag);
+        // the rest of this file's entry, up to its download link
+        var entry = json.Substring(asset.Index + asset.Length);
+        var end = entry.IndexOf("\"browser_download_url\"");
+        if (end >= 0) entry = entry.Substring(0, end);
+        long size;
+        long.TryParse(Regex.Match(entry, "\"size\"\\s*:\\s*(\\d+)").Groups[1].Value, out size);
+        var sha256 = Regex.Match(entry, "\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]{64})\"").Groups[1].Value.ToLowerInvariant();
+
+        var tmp = DllPath + ".tmp";
+        try
+        {
+            Download(asset.Groups[1].Value, token, tmp, size, progress);
+            var wrong = WhatIsWrong(tmp, size, sha256);
+            if (wrong != null) throw new Exception("the download was thrown away, " + wrong);
+            if (File.Exists(DllPath)) File.Replace(tmp, DllPath, null);
+            else File.Move(tmp, DllPath);
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { } // it is only there if something went wrong
+        }
+        File.WriteAllText(TagPath, latestTag);
+        say("updated to " + latestTag);
+    }
+
+    // ---- window ----
+
+    // The look of steam-rice, discord-rice and ss-rice: the misty wallpaper in greys, Iosevka, thin boxes with their title
+    // in the border, a light card or button for what is chosen.
+    internal class LoaderWindow : Form
+    {
+        const int W = 740, H = 500, TitleHeight = 44, StatusHeight = 40, Side = 28, ShownGames = 2;
+        static readonly Rectangle GamesBox = new Rectangle(Side, 146, 432, 132), InfoBox = new Rectangle(476, 146, W - Side - 476, 132);
+        static readonly Rectangle LogBox = new Rectangle(Side, 298, W - 2 * Side, 92), Button = new Rectangle(Side, 406, 190, 38);
+        static readonly Rectangle MinBox = new Rectangle(W - 72, 8, 28, 28), CloseBox = new Rectangle(W - 40, 8, 28, 28);
+
+        static Color Grey(int value, int alpha = 255) { return Color.FromArgb(alpha, value, value, value); }
+        static readonly Color Ink = Grey(20), InkDim = Grey(80), FgStrong = Grey(240), Fg = Grey(214), FgDim = Grey(163), FgFaint = Grey(122), Bar = Grey(217);
+        static readonly Color Line = Grey(255, 60), Edge = Grey(255, 85), Card = Grey(255, 18), CardOver = Grey(255, 32);
+        static readonly Color Red = Color.FromArgb(222, 127, 137), Green = Color.FromArgb(114, 187, 142), Yellow = Color.FromArgb(222, 196, 127);
+
+        internal struct LogLine { public string Time, Text; public Color Color; }
+
+        // what is shown, only changed on the thread of the window
+        internal List<Game> Found = new List<Game>();
+        internal readonly List<LogLine> Log = new List<LogLine>();
+        internal int SelectedPid;
+        internal string Installed = "", Newest = "";
+        internal bool Updating, Injecting, HaveDll;
+        internal float Progress = -1.0f; // of the download, below 0 if there is none
+
+        readonly float scale;
+        readonly Font font, bold, big;
+        readonly StringFormat format;
+        readonly Bitmap backdrop;
+        Point mouse = new Point(-1, -1);
+        bool pressed;
+        volatile bool closing;
+        DateTime injectedAt;
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        internal LoaderWindow(bool live)
+        {
+            Text = "Nori Loader";
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+            using (var g = CreateGraphics()) scale = g.DpiX / 96.0f;
+            ClientSize = new Size((int)(W * scale), (int)(H * scale));
+
+            var regular = AddFont(regularFonts, "iosevka-400.ttf");
+            var semibold = AddFont(semiboldFonts, "iosevka-600.ttf");
+            font = new Font(regular, 16.0f, GraphicsUnit.Pixel);
+            bold = new Font(semibold, 16.0f, GraphicsUnit.Pixel);
+            big = new Font(semibold, 27.0f, GraphicsUnit.Pixel);
+            format = new StringFormat(StringFormat.GenericTypographic);
+            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap;
+            backdrop = MakeBackdrop(ClientSize.Width, ClientSize.Height);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            Installed = InstalledTag();
+            HaveDll = File.Exists(DllPath);
+            if (live)
+            {
+                Shown += delegate { StartUpdate(); StartWatching(); };
+                FormClosing += delegate { closing = true; };
+            }
+        }
+
+        static byte[] Resource(string name)
+        {
+            using (var from = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (var to = new MemoryStream())
+            {
+                from.CopyTo(to);
+                return to.ToArray();
+            }
+        }
+
+        // For this program only, nothing gets installed. One collection for each file: with both in one, which family
+        // belongs to which file isn't certain.
+        static readonly PrivateFontCollection regularFonts = new PrivateFontCollection(), semiboldFonts = new PrivateFontCollection();
+
+        static FontFamily AddFont(PrivateFontCollection fonts, string name)
+        {
+            if (fonts.Families.Length == 0)
+            {
+                var bytes = Resource(name);
+                var memory = Marshal.AllocCoTaskMem(bytes.Length); // has to stay as long as the font
+                Marshal.Copy(bytes, 0, memory, bytes.Length);
+                fonts.AddMemoryFont(memory, bytes.Length);
+            }
+            return fonts.Families.Length > 0 ? fonts.Families[0] : FontFamily.GenericMonospace;
+        }
+
+        // The wallpaper over the whole window, with the shades of the theme and a little grain, the same as in ss-rice
+        static Bitmap MakeBackdrop(int w, int h)
+        {
+            float[] source;
+            int sourceW, sourceH;
+            using (var picture = new Bitmap(new MemoryStream(Resource("wallpaper.jpg"))))
+            {
+                sourceW = picture.Width;
+                sourceH = picture.Height;
+                var data = picture.LockBits(new Rectangle(0, 0, sourceW, sourceH), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                var raw = new int[sourceW * sourceH];
+                Marshal.Copy(data.Scan0, raw, 0, raw.Length);
+                picture.UnlockBits(data);
+                source = Array.ConvertAll(raw, c => ((c & 0xFF) + (c >> 8 & 0xFF) * 2 + (c >> 16 & 0xFF)) / 4.0f);
+            }
+
+            var pixels = new int[w * h];
+            float zoom = Math.Max(w / (sourceW - 1.0f), h / (sourceH - 1.0f));
+            for (int y = 0; y < h; y++)
+            {
+                float py = Clamp((y - (h - (sourceH - 1) * zoom) / 2) / zoom, 0, sourceH - 1.001f), fy = (float)y / h;
+                int sy = (int)py;
+                float ty = py - sy;
+                for (int x = 0; x < w; x++)
+                {
+                    float px = Clamp((x - (w - (sourceW - 1) * zoom) / 2) / zoom, 0, sourceW - 1.001f), fx = (float)x / w;
+                    int at = sy * sourceW + (int)px;
+                    float tx = px - (int)px;
+                    float v = (source[at] * (1 - tx) + source[at + 1] * tx) * (1 - ty) + (source[at + sourceW] * (1 - tx) + source[at + sourceW + 1] * tx) * ty;
+                    // darker at the left, at the top right, where the sky is brightest, and at the edges
+                    float left = fx < 0.3f ? 0.5f - 0.2f * fx / 0.3f : 0.3f * Math.Max(0, 1 - (fx - 0.3f) / 0.2f);
+                    float sky = 0.4f * Math.Max(0, 1 - Length((fx - 0.7f) / 0.6f, fy / 0.8f));
+                    float edge = 0.45f * Clamp((Length((fx - 0.6f) / 0.85f, (fy - 0.4f) / 0.85f) - 0.35f) / 0.65f, 0, 1);
+                    uint n = unchecked((uint)x * 374761393u ^ (uint)y * 668265263u);
+                    n = unchecked((n ^ n >> 13) * 1274126177u);
+                    int value = (int)(9 + v * 0.4f * (1 - left) * (1 - sky) * (1 - edge) + ((n ^ n >> 16) & 0xFF) / 255.0f * 5);
+                    pixels[y * w + x] = unchecked((int)0xFF000000) | value << 16 | value << 8 | value;
+                }
+            }
+            var result = new Bitmap(w, h, PixelFormat.Format32bppRgb);
+            var target = result.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+            Marshal.Copy(pixels, 0, target.Scan0, pixels.Length); // 32 bits a pixel, so the rows have no gaps
+            result.UnlockBits(target);
+            return result;
+        }
+
+        static float Clamp(float value, float low, float high) { return Math.Max(low, Math.Min(high, value)); }
+        static float Length(float x, float y) { return (float)Math.Sqrt(x * x + y * y); }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var p = base.CreateParams;
+                p.Style |= 0x20000;      // WS_MINIMIZEBOX, so that a click in the task bar minimizes it
+                p.ClassStyle |= 0x20000; // CS_DROPSHADOW
+                return p;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int small = 3; // DWMWCP_ROUNDSMALL, Windows 11
+            try { DwmSetWindowAttribute(Handle, 33, ref small, 4); } catch { }
+        }
+
+        // ---- work, on other threads ----
+
+        void OnWindow(Action action)
+        {
+            if (closing) return;
+            try { BeginInvoke((Action)delegate { action(); Invalidate(); }); }
+            catch (InvalidOperationException) { } // the window was just closed
+        }
+
+        void Say(string text) { Say(text, FgDim); }
+
+        void Say(string text, Color color)
+        {
+            var line = new LogLine { Time = DateTime.Now.ToString("HH:mm:ss"), Text = text, Color = color };
+            OnWindow(delegate { Log.Add(line); if (Log.Count > 50) Log.RemoveAt(0); });
+        }
+
+        static void InBackground(Action work)
+        {
+            var thread = new Thread(delegate() { work(); });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        void StartUpdate()
+        {
+            if (Updating || Injecting) return;
+            Updating = true;
+            Invalidate();
+            InBackground(delegate
+            {
+                bool failed = false;
+                var before = InstalledTag();
+                try
+                {
+                    Program.Update(Say, tag => OnWindow(delegate { Newest = tag; }), part => OnWindow(delegate { Progress = part; }));
+                }
+                catch (Exception e)
+                {
+                    failed = true;
+                    Say("update failed: " + e.Message.TrimEnd('.', ' '), Red);
+                    if (e is UnauthorizedAccessException || (e is IOException && !(e is WebException)))
+                        Say("the loader has to be able to write to its folder. put it into another one, or close the game if it still uses " + LocalDll, Yellow);
+                }
+                var have = InstalledTag();
+                var exists = File.Exists(DllPath);
+                if (failed) Say(exists ? "you can still inject the version that is here" : "download the newest dll from github.com/" + Repo + "/releases and save it as " + LocalDll + " next to the loader", FgDim);
+                OnWindow(delegate
+                {
+                    if (have != before && Found.Exists(g => g.State == GameState.Loaded)) Say("the game keeps the old version until you unhook and inject again", Yellow);
+                    Updating = false;
+                    Progress = -1.0f;
+                    Installed = have;
+                    HaveDll = exists;
+                });
+            });
+        }
+
+        void StartWatching()
+        {
+            InBackground(delegate
+            {
+                var seen = new Dictionary<int, GameState>();
+                while (!closing)
+                {
+                    var started = DateTime.UtcNow;
+                    var games = FindGames();
+                    foreach (var game in games)
+                    {
+                        GameState before;
+                        bool known = seen.TryGetValue(game.Pid, out before);
+                        if (!known) Say("found csgo.exe " + game.Pid);
+                        if (known && before == game.State) continue;
+                        if (game.State == GameState.Ready) Say(before == GameState.Loaded ? "nori was unhooked from " + game.Pid : game.Pid + " is ready");
+                        if (game.State == GameState.NoAccess) Say("can't look into " + game.Pid + ". if the game runs as administrator, start the loader as administrator too", Yellow);
+                        if (game.State == GameState.Loaded && !known) Say("nori is already in " + game.Pid);
+                    }
+                    foreach (var pid in seen.Keys)
+                        if (!games.Exists(g => g.Pid == pid)) Say("csgo.exe " + pid + " was closed");
+                    seen.Clear();
+                    foreach (var game in games) seen[game.Pid] = game.State;
+
+                    OnWindow(delegate
+                    {
+                        if (Injecting || started < injectedAt) return; // looked before Nori was in there
+                        Found = games;
+                        // stay on the chosen one while it runs, otherwise the first one Nori isn't in
+                        if (!games.Exists(g => g.Pid == SelectedPid))
+                        {
+                            var free = games.Find(g => g.State != GameState.Loaded) ?? (games.Count > 0 ? games[0] : null);
+                            SelectedPid = free != null ? free.Pid : 0;
+                        }
+                    });
+                    Thread.Sleep(1000);
+                }
+            });
+        }
+
+        void StartInject()
+        {
+            var game = Selected();
+            if (game == null || Injecting || Updating) return;
+            Injecting = true;
+            Invalidate();
+            int pid = game.Pid;
+            Say("injecting " + (Installed != "" ? Installed : LocalDll) + " into " + pid);
+            InBackground(delegate
+            {
+                string error;
+                bool ok = false;
+                if (HasNori(pid)) error = "nori is already in there";
+                else ok = Inject(pid, DllPath, out error);
+                if (ok) WakeUp(pid);
+                if (ok) Say("done. insert opens the menu", Green);
+                else Say("injecting failed: " + error, Red);
+                OnWindow(delegate
+                {
+                    Injecting = false;
+                    injectedAt = DateTime.UtcNow;
+                    var now = Found.Find(g => g.Pid == pid);
+                    if (ok && now != null) now.State = GameState.Loaded; // the next look only comes in a second
+                });
+            });
+        }
+
+        // ---- what is going on ----
+
+        Game Selected() { return Found.Find(g => g.Pid == SelectedPid); }
+
+        internal struct Status
+        {
+            public string Word, Title, Text, Button; // status line, heading, line below it, button
+            public Color Color;
+            public Action Click; // null: nothing to press now
+        }
+
+        internal Status Now()
+        {
+            if (Updating)
+                return Progress >= 0.0f ? new Status { Word = "busy", Title = "downloading nori", Text = "the newest version is on its way.", Button = "downloading " + (int)(Progress * 100.0f) + "%", Color = FgStrong }
+                    : new Status { Word = "busy", Title = "looking for updates", Text = "this only takes a moment.", Button = "please wait", Color = FgStrong };
+            var game = Selected();
+            if (Injecting) return new Status { Word = "busy", Title = "injecting", Text = "the game can stand still for a second.", Button = "please wait", Color = FgStrong };
+            if (!HaveDll) return new Status { Word = "error", Title = "nori isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
+            if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
+            switch (game.State)
+            {
+                case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = "press inject to load nori into the game.", Button = "inject", Color = FgStrong, Click = StartInject };
+                case GameState.Loaded: return new Status { Word = "loaded", Title = "nori is loaded", Text = "you can close this window. insert opens the menu in the game.", Button = "injected", Color = FgStrong };
+                case GameState.NoAccess: return new Status { Word = "error", Title = "no access to cs:go", Text = "the game runs as administrator, so start the loader like that too.", Button = "inject", Color = Red };
+                default: return new Status { Word = "waiting", Title = "cs:go is starting", Text = "you can inject once the main menu is there.", Button = "inject", Color = FgStrong };
+            }
+        }
+
+        // ---- mouse and keyboard ----
+
+        Point At(MouseEventArgs e) { return new Point((int)(e.X / scale), (int)(e.Y / scale)); }
+
+        // with more games than fit, the ones around the chosen one are shown
+        int FirstShown() { return Math.Max(0, Found.FindIndex(g => g.Pid == SelectedPid) - ShownGames + 1); }
+        int LastShown() { return Math.Min(Found.Count, FirstShown() + ShownGames) - 1; }
+        Rectangle CardAt(int index) { return new Rectangle(GamesBox.X + 12, GamesBox.Y + 16 + (index - FirstShown()) * 54, GamesBox.Width - 24, 48); }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            mouse = At(e);
+            bool hand = Button.Contains(mouse) && Now().Click != null;
+            for (int i = FirstShown(); i <= LastShown(); i++) hand = hand || (CardAt(i).Contains(mouse) && Found[i].Pid != SelectedPid);
+            Cursor = hand ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e) { mouse = new Point(-1, -1); Invalidate(); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            mouse = At(e);
+            pressed = e.Button == MouseButtons.Left && Button.Contains(mouse);
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            mouse = At(e);
+            bool onButton = pressed;
+            pressed = false;
+            Invalidate();
+            if (e.Button != MouseButtons.Left) return;
+            if (CloseBox.Contains(mouse)) { Close(); return; }
+            if (MinBox.Contains(mouse)) { WindowState = FormWindowState.Minimized; return; }
+            if (onButton && Button.Contains(mouse)) { Press(); return; }
+            for (int i = FirstShown(), last = LastShown(); i <= last; i++)
+                if (CardAt(i).Contains(mouse)) { SelectedPid = Found[i].Pid; return; }
+        }
+
+        void Press()
+        {
+            var click = Now().Click;
+            if (click != null) click();
+        }
+
+        void Choose(int step)
+        {
+            int index = Found.FindIndex(g => g.Pid == SelectedPid) + step;
+            if (index >= 0 && index < Found.Count) SelectedPid = Found[index].Pid;
+            Invalidate();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e) { if (GamesBox.Contains(At(e))) Choose(e.Delta < 0 ? 1 : -1); }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys key)
+        {
+            if (key == Keys.Enter) Press();
+            else if (key == Keys.Down) Choose(1);
+            else if (key == Keys.Up) Choose(-1);
+            else return base.ProcessCmdKey(ref message, key);
+            return true;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            const int hitTest = 0x84, client = 1, caption = 2;
+            if (m.Msg != hitTest || (int)m.Result != client) return;
+            long where = m.LParam.ToInt64();
+            var p = PointToClient(new Point((short)(where & 0xFFFF), (short)((where >> 16) & 0xFFFF)));
+            if (p.Y < TitleHeight * scale && p.X < MinBox.X * scale) m.Result = (IntPtr)caption; // moves the window
+        }
+
+        // ---- drawing ----
+
+        void Put(Graphics g, string text, float x, float y, Color color, Font with = null)
+        {
+            using (var brush = new SolidBrush(color)) g.DrawString(text, with ?? font, brush, x, y, format);
+        }
+
+        float Wide(Graphics g, string text, Font with = null) { return g.MeasureString(text, with ?? font, 10000, format).Width; }
+
+        static string Short(string text, int letters) { return text.Length <= letters ? text : text.Substring(0, letters - 2) + ".."; }
+
+        static void Fill(Graphics g, Rectangle where, Color color) { using (var brush = new SolidBrush(color)) g.FillRectangle(brush, where); }
+
+        static GraphicsPath Round(Rectangle r, int size)
+        {
+            var path = new GraphicsPath();
+            path.AddArc(r.X, r.Y, size, size, 180, 90);
+            path.AddArc(r.Right - size - 1, r.Y, size, size, 270, 90);
+            path.AddArc(r.Right - size - 1, r.Bottom - size - 1, size, size, 0, 90);
+            path.AddArc(r.X, r.Bottom - size - 1, size, size, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        // the corners of 3px that buttons and cards have
+        static void Panel(Graphics g, Rectangle where, Color fill, Color edge)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = Round(where, 6))
+            {
+                using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
+                using (var pen = new Pen(edge)) g.DrawPath(pen, path);
+            }
+            g.SmoothingMode = SmoothingMode.None;
+        }
+
+        // a box with its title in the border
+        void Box(Graphics g, Rectangle r, string title)
+        {
+            int from = r.X + 12, to = from + (int)Wide(g, title, bold) + 16;
+            using (var pen = new Pen(Line))
+                g.DrawLines(pen, new[] { new Point(from, r.Y), new Point(r.X, r.Y), new Point(r.X, r.Bottom), new Point(r.Right, r.Bottom), new Point(r.Right, r.Y), new Point(to, r.Y) });
+            Put(g, title, from + 8, r.Y - 10, FgStrong, bold);
+        }
+
+        static void Disc(Graphics g, float x, float y, float radius, Color color) { using (var brush = new SolidBrush(color)) g.FillEllipse(brush, x - radius, y - radius, 2 * radius, 2 * radius); }
+
+        // a maki roll, seen from the end: nori around it, rice, the filling
+        static void Mark(Graphics g, float x, float y, float radius)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float hole = radius * 0.86f, rice = radius * 0.7f, half = radius * 0.27f;
+            using (var brush = new SolidBrush(Bar))
+            using (var roll = new GraphicsPath())
+            {
+                roll.AddEllipse(x - radius, y - radius, 2 * radius, 2 * radius);
+                roll.AddEllipse(x - hole, y - hole, 2 * hole, 2 * hole);
+                roll.AddEllipse(x - rice, y - rice, 2 * rice, 2 * rice);
+                roll.AddPolygon(new[] { new PointF(x, y - half), new PointF(x + half, y), new PointF(x, y + half), new PointF(x - half, y) });
+                g.FillPath(brush, roll); // what is inside of two shapes stays empty, inside of three it is filled
+            }
+            g.SmoothingMode = SmoothingMode.None;
+        }
+
+        void Dot(Graphics g, Rectangle box, Color over, bool close)
+        {
+            bool on = box.Contains(mouse);
+            float x = box.X + box.Width / 2.0f, y = box.Y + box.Height / 2.0f;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Disc(g, x, y, on ? 7.5f : 6.0f, on ? over : FgFaint);
+            if (on) // what it does, once the mouse is on it
+                using (var pen = new Pen(Ink, 1.4f))
+                {
+                    if (!close) g.DrawLine(pen, x - 3.5f, y, x + 3.5f, y);
+                    else { g.DrawLine(pen, x - 3, y - 3, x + 3, y + 3); g.DrawLine(pen, x - 3, y + 3, x + 3, y - 3); }
+                }
+            g.SmoothingMode = SmoothingMode.None;
+        }
+
+        static string StateText(GameState state, out Color color)
+        {
+            switch (state)
+            {
+                case GameState.Ready: color = Green; return "main menu reached, ready";
+                case GameState.Loaded: color = FgStrong; return "nori is loaded";
+                case GameState.NoAccess: color = Red; return "no access";
+                default: color = Yellow; return "still starting";
+            }
+        }
+
+        void DrawGames(Graphics g)
+        {
+            Box(g, GamesBox, Found.Count > 1 ? "detected games (" + Found.Count + ")" : "detected game");
+            if (Found.Count == 0)
+            {
+                Put(g, "-", GamesBox.X + 18, GamesBox.Y + 20, FgFaint);
+                Put(g, "no csgo.exe is running", GamesBox.X + 36, GamesBox.Y + 20, FgDim);
+                return;
+            }
+            for (int i = FirstShown(); i <= LastShown(); i++)
+            {
+                var game = Found[i];
+                var card = CardAt(i);
+                bool chosen = game.Pid == SelectedPid;
+                Panel(g, card, chosen ? Bar : card.Contains(mouse) ? CardOver : Card, chosen ? Bar : Edge);
+                Put(g, "csgo.exe", card.X + 14, card.Y + 4, chosen ? Ink : FgStrong, bold);
+                Put(g, Short("pid " + game.Pid + (game.Folder != "" ? ", " + game.Folder : ""), 32), card.X + 14 + Wide(g, "csgo.exe  ", bold), card.Y + 4, chosen ? InkDim : FgFaint);
+                Color color;
+                var state = StateText(game.State, out color);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                // the colors are too pale for the light card, they are darker there
+                Disc(g, card.X + 18, card.Y + 34, 4, chosen ? game.State == GameState.Loaded ? Ink : Color.FromArgb(color.R * 6 / 10, color.G * 6 / 10, color.B * 6 / 10) : color);
+                g.SmoothingMode = SmoothingMode.None;
+                Put(g, state, card.X + 30, card.Y + 23, chosen ? InkDim : FgDim);
+                var mark = chosen ? "[x]" : "[ ]";
+                Put(g, mark, card.Right - 14 - Wide(g, mark, bold), card.Y + 4, chosen ? Ink : FgFaint, bold);
+            }
+        }
+
+        void DrawInfo(Graphics g)
+        {
+            Box(g, InfoBox, "nori");
+            bool old = Newest != "" && Installed != Newest;
+            var installed = !HaveDll ? "nothing" : Installed != "" ? Installed : "unknown";
+            Row(g, 0, "installed", installed, !HaveDll ? Red : old ? Yellow : Newest != "" ? Green : Fg);
+            Row(g, 1, "newest", Newest != "" ? Newest : Updating ? "checking" : "unknown", Newest != "" ? Fg : FgFaint);
+            Row(g, 2, "file", LocalDll, Fg);
+            Row(g, 3, "menu key", "insert", Fg);
+        }
+
+        void Row(Graphics g, int index, string name, string value, Color color)
+        {
+            float y = InfoBox.Y + 18 + index * 26;
+            Put(g, name, InfoBox.X + 18, y, FgDim);
+            Put(g, Short(value, 14), InfoBox.X + 18 + Wide(g, "installed  "), y, color);
+        }
+
+        // the newest lines at the bottom, long ones go on in the next line
+        void DrawLog(Graphics g)
+        {
+            Box(g, LogBox, "log");
+            const int lineHeight = 20;
+            float textX = LogBox.X + 18 + Wide(g, "00:00:00  ");
+            int letters = (int)((LogBox.Right - 14 - textX) / Wide(g, "0")), y = LogBox.Bottom - 6 - lineHeight;
+            for (int i = Log.Count - 1; i >= 0; i--)
+            {
+                var parts = new List<string>();
+                var rest = Log[i].Text;
+                while (rest.Length > letters)
+                {
+                    int cut = rest.LastIndexOf(' ', letters);
+                    if (cut <= 0) cut = letters;
+                    parts.Add(rest.Substring(0, cut));
+                    rest = rest.Substring(cut).TrimStart();
+                }
+                parts.Add(rest);
+                y -= (parts.Count - 1) * lineHeight;
+                if (y < LogBox.Y + 8) return;
+                Put(g, Log[i].Time, LogBox.X + 18, y, FgFaint);
+                for (int n = 0; n < parts.Count; n++) Put(g, parts[n], textX, y + n * lineHeight, Log[i].Color);
+                y -= lineHeight;
+            }
+        }
+
+        void DrawButton(Graphics g, Status now)
+        {
+            bool over = now.Click != null && Button.Contains(mouse);
+            if (now.Click != null)
+            {
+                var color = over ? pressed ? Grey(185) : FgStrong : Bar;
+                Panel(g, Button, color, color);
+            }
+            else
+            {
+                Panel(g, Button, Card, Edge);
+                if (Updating && Progress > 0.0f) Fill(g, new Rectangle(Button.X + 1, Button.Y + 1, (int)((Button.Width - 2) * Math.Min(Progress, 1.0f)), Button.Height - 2), Grey(255, 50));
+            }
+            Put(g, now.Button, Button.X + (Button.Width - Wide(g, now.Button, bold)) / 2, Button.Y + 9, now.Click != null ? Ink : FgFaint, bold);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var now = Now();
+            g.DrawImageUnscaled(backdrop, 0, 0);
+            g.ScaleTransform(scale, scale);
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            Mark(g, 24, 22, 9);
+            Put(g, "nori", 44, 12, FgStrong, bold);
+            Put(g, "loader", 44 + Wide(g, "nori  ", bold), 12, FgDim);
+            Dot(g, MinBox, Fg, false);
+            Dot(g, CloseBox, Red, true);
+            using (var pen = new Pen(Line)) g.DrawLine(pen, 0, TitleHeight, W, TitleHeight);
+
+            Mark(g, Side + 28, 95, 28);
+            Put(g, now.Title, Side + 76, 64, now.Color, big);
+            Put(g, now.Text, Side + 76, 99, Fg);
+
+            DrawGames(g);
+            DrawInfo(g);
+            DrawLog(g);
+            DrawButton(g, now);
+
+            // status line with the light block
+            int status = H - StatusHeight;
+            Fill(g, new Rectangle(0, status, W, StatusHeight), Color.FromArgb(120, 0, 0, 0));
+            using (var pen = new Pen(Line)) g.DrawLine(pen, 0, status, W, status);
+            int block = (int)Wide(g, now.Word, bold) + 24;
+            Fill(g, new Rectangle(0, status + 1, block, StatusHeight - 1), Bar);
+            Put(g, now.Word, 12, status + 10, Ink, bold);
+            Put(g, Found.Count == 0 ? "no game" : Found.Count == 1 ? "1 game" : Found.Count + " games", block + 14, status + 10, FgDim);
+            float x = W - 16;
+            var hints = new List<string>(); // from the right: what it does, the key
+            if (now.Click != null) hints.AddRange(new[] { now.Button, "enter" });
+            if (Found.Count > 1) hints.AddRange(new[] { "choose", "\u2191\u2193" });
+            for (int i = 0; i < hints.Count; i++)
+            {
+                var hint = hints[i];
+                bool key = i % 2 == 1;
+                x -= Wide(g, hint, key ? bold : font);
+                Put(g, hint, x, status + 10, key ? FgStrong : FgFaint, key ? bold : font);
+                x -= key ? 18 : 8;
+            }
+            using (var pen = new Pen(Edge)) g.DrawRectangle(pen, 0, 0, W - 1, H - 1);
+        }
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDPIAware();
+    [DllImport("kernel32.dll")]
+    static extern bool AttachConsole(int pid);
+
+    [STAThread]
     static void Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "--check")
         {
+            AttachConsole(-1); // a program with a window has no console of its own
             Check();
             return;
         }
 
-        ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2 (GitHub requires it)
-        Console.Title = "Nori Loader";
-        var dir = AppDomain.CurrentDomain.BaseDirectory;
-        var dllPath = Path.Combine(dir, LocalDll);
-        var tagPath = Path.Combine(dir, LocalTag);
-        var token = Token();
-        var latestTag = "";
-
-        if (StopIfLoaded()) return;
-
-        try
+        bool first;
+        using (new Mutex(true, "Local\\NoriLoader", out first))
         {
-            Console.WriteLine("Checking updates (" + Repo + ")...");
-            var json = ApiGet("https://api.github.com/repos/" + Repo + "/releases/latest", ref token);
-            latestTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
-            var asset = Regex.Match(json, @"""url""\s*:\s*""(https://api\.github\.com/repos/[^""]*/releases/assets/\d+)""[^{}]*?""name""\s*:\s*""[^""]*Nori[^""]*\.dll""");
-            var url = asset.Groups[1].Value;
-
-            var localTag = File.Exists(tagPath) ? File.ReadAllText(tagPath).Trim() : "";
-            if (string.IsNullOrEmpty(url))
+            if (!first)
             {
-                Console.WriteLine("No DLL asset in latest release.");
-            }
-            else if (localTag == latestTag && File.Exists(dllPath))
-            {
-                Console.WriteLine("Up to date (" + latestTag + ").");
-            }
-            else
-            {
-                Console.WriteLine("Downloading " + latestTag + "...");
-                // the rest of this file's entry, up to its download link
-                var entry = json.Substring(asset.Index + asset.Length);
-                var end = entry.IndexOf("\"browser_download_url\"");
-                if (end >= 0) entry = entry.Substring(0, end);
-                long size;
-                long.TryParse(Regex.Match(entry, "\"size\"\\s*:\\s*(\\d+)").Groups[1].Value, out size);
-                var sha256 = Regex.Match(entry, "\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]{64})\"").Groups[1].Value.ToLowerInvariant();
-
-                var tmp = dllPath + ".tmp";
-                Download(url, token, tmp);
-                var wrong = WhatIsWrong(tmp, size, sha256);
-                if (wrong != null)
-                {
-                    File.Delete(tmp);
-                    throw new Exception("the downloaded file was thrown away, " + wrong + ".");
-                }
-                if (File.Exists(dllPath)) File.Replace(tmp, dllPath, null);
-                else File.Move(tmp, dllPath);
-                File.WriteAllText(tagPath, latestTag);
-                Console.WriteLine("Updated to " + latestTag + ".");
-            }
-        }
-        catch (Exception e)
-        {
-            Console.WriteLine("Update check failed: " + e.Message);
-            if (e is UnauthorizedAccessException || (e is IOException && !(e is WebException)))
-                Console.WriteLine("The loader must be able to write to its folder, and Nori.dll must not be in use by a running game.");
-            if (!File.Exists(dllPath))
-            {
-                Console.WriteLine("No local Nori.dll and the update failed. Try again, or download the newest Nori_v*.dll from");
-                Console.WriteLine("https://github.com/" + Repo + "/releases and save it as Nori.dll beside this exe.");
-                Console.WriteLine("Press Enter to exit...");
-                Console.ReadLine();
+                MessageBox.Show("The loader is already open.", "Nori Loader");
                 return;
             }
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2 (GitHub requires it)
+            SetProcessDPIAware();
+            Application.EnableVisualStyles();
+            Application.Run(new LoaderWindow(true));
         }
+    }
 
-        if (!File.Exists(dllPath))
+    [DllImport("user32.dll")]
+    static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    // Nori finishes loading when the game's window gets its next message. In the background that can take until
+    // somebody clicks into the game, so it gets a few empty ones.
+    static void WakeUp(int pid)
+    {
+        try
         {
-            Console.WriteLine("Nori.dll not found - cannot load.");
-            Console.ReadLine();
-            return;
+            using (var process = Process.GetProcessById(pid))
+                for (int i = 0; i < 4; i++)
+                {
+                    PostMessage(process.MainWindowHandle, 0, IntPtr.Zero, IntPtr.Zero);
+                    Thread.Sleep(150);
+                }
         }
-
-        // the DLL that is here, which is not the newest one if the download failed
-        var haveTag = "";
-        try { if (File.Exists(tagPath)) haveTag = File.ReadAllText(tagPath).Trim(); } catch { }
-        Console.WriteLine("Version: " + (haveTag != "" ? haveTag : "local"));
-        Console.WriteLine("Waiting for csgo.exe ... launch CS:GO Legacy. (Ctrl+C to quit)");
-
-        var game = WaitForGame();
-        if (game == null)
-        {
-            StopIfLoaded();
-            return;
-        }
-
-        Console.WriteLine("csgo.exe pid " + game.Id + " - injecting " + Path.GetFileName(dllPath));
-        string err;
-        bool ok = Inject(game.Id, dllPath, out err);
-        Console.WriteLine(ok ? "Injected! You can close this window." : "Injection failed: " + err);
-        if (!ok)
-        {
-            Console.WriteLine("Press Enter to exit...");
-            Console.ReadLine();
-            return;
-        }
-        Thread.Sleep(5000);
+        catch { } // closed right now
     }
 
     static bool Inject(int pid, string dll, out string err)
