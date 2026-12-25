@@ -8,6 +8,7 @@ Loader/current.txt
 Loader/Osiris.dll
 Loader/Nori.dll
 Loader/shotlog.txt
+Loader/logs/
 Loader/token.txt
 share/
 CsgoChatTranslator*
@@ -19,5 +20,6 @@ hud_test/
 *.sln.DotSettings*
 /share/
 /shotlog.txt
+/logs/
 /Release/*.pdb
 **/obj/

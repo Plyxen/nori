@@ -134,6 +134,7 @@ public:
     bool eventLogEnabled() noexcept;
     void logEvent(std::string text, const std::string& details = { }) noexcept;
     static void writeToLog(const std::string& text) noexcept; // file only
+    [[nodiscard]] static bool logNeedsSettings() noexcept; // true once after a new day began in the log
     void shotDebugAim(const AimInfo& aim) noexcept;
     void updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept;
     void shotDebugOnHurt(const csgo::GameEvent& event) noexcept;
