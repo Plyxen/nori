@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <random>
+#include <vector>
 
 #include <CSGO/Vector.h>
 #include "../InputUtil.h"
@@ -21,7 +23,19 @@ public:
     // sendPacket is false if the command is held back; the desync may hold back more of them
     bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept;
     // call for every command, after its angles are final
-    void commandCreated(const Memory& memory, const csgo::UserCmd* cmd) noexcept;
+    void commandCreated(const Memory& memory, const csgo::UserCmd* cmd, bool sendPacket) noexcept;
+
+    // How we looked to others at the end of a packet, for the shot log
+    struct Look {
+        float time = -1.0f; // real time
+        bool faked = false; // false: the anti-aim was off or we needed the real angles, for a shot for example
+        float viewYaw = 0.0f;
+        float bodyOffset = 0.0f; // of the body from the view, positive is to the left
+        csgo::Vector feet{ };
+        csgo::Vector head{ };
+    };
+    [[nodiscard]] std::vector<Look> looksBetween(float from, float to) const; // the newest one first
+    [[nodiscard]] const char* keysInUse() const noexcept; // "" if there are none
     void updateInput() noexcept;
 
     [[nodiscard]] bool isEnabled() const noexcept { return enabled; }
@@ -138,6 +152,10 @@ private:
     std::minstd_rand random{ std::random_device{ }() };
     ServerBody::Place randomBody;
     bool aaWindowOpen = false;
+
+    bool anglesFaked = false; // in the command being created
+    std::array<Look, 64> looks{ };
+    std::size_t looksSize = 0;
 
     float visualFakePitch{ 0.0f };
     float visualFakeYaw{ 0.0f };

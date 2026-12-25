@@ -184,6 +184,7 @@ static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd, bool
 
 bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept
 {
+    anglesFaked = false;
     if (!localPlayer || !localPlayer.get().isAlive())
         return false;
 
@@ -322,10 +323,11 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         visualRealYaw = std::remainder(desync ? bodyYaw : viewYaw, 360.0f);
     }
     visualValid = true;
+    anglesFaked = true;
     return true;
 }
 
-void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd) noexcept
+void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd, bool sendPacket) noexcept
 {
     if (!localPlayer || !localPlayer.get().isAlive())
         return;
@@ -333,6 +335,31 @@ void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd) noe
     const auto player = localPlayer.get();
     const auto animState = player.getAnimstate();
     serverBody.advance(memory.globalVars->serverTime(), cmd->viewangles.y, player.velocity().length2D(), player.getMaxDesyncAngle(), animState ? animState->stopToFullRunningFraction : 0.0f);
+    if (sendPacket)
+        looks[looksSize++ % looks.size()] = { memory.globalVars->realtime, anglesFaked, cmd->viewangles.y, ServerBody::wrap(serverBody.feetYaw - cmd->viewangles.y), player.getAbsOrigin(), player.getEyePosition() };
+}
+
+std::vector<AntiAim::Look> AntiAim::looksBetween(float from, float to) const
+{
+    std::vector<Look> result;
+    for (std::size_t i = 0; i < looks.size(); ++i) {
+        const auto& look = looks[(looksSize + looks.size() - 1 - i) % looks.size()];
+        if (look.time >= 0.0f && look.time >= from && look.time <= to)
+            result.push_back(look);
+    }
+    return result;
+}
+
+const char* AntiAim::keysInUse() const noexcept
+{
+    if (!enabled)
+        return "";
+    switch (manualYaw) {
+    case MANUAL_LEFT: return inverted ? "left key, inverted" : "left key";
+    case MANUAL_RIGHT: return inverted ? "right key, inverted" : "right key";
+    case MANUAL_BACK: return inverted ? "back key, inverted" : "back key";
+    default: return inverted ? "inverted" : "";
+    }
 }
 
 void AntiAim::updateInput() noexcept

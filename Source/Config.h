@@ -52,7 +52,8 @@ public:
     const auto& getSkins() const noexcept { return skins; }
 
     void useThemeColors() noexcept; // on everything drawn in the game
-    void logSettings() noexcept; // writes the current settings to the shot log if they changed
+    void logSettings() noexcept; // writes the current settings to the shot log
+    void logChangedSettings() noexcept; // ... only what was changed since then
 
     constexpr auto& getConfigs() noexcept
     {
@@ -148,6 +149,6 @@ private:
     std::u8string loadedSkins; // name of the file loaded or saved last
     json savedSkins; // what is in it
     std::u8string loadedConfig; // the one last loaded or saved
-    std::string loggedSettings;
+    json loggedSettings;
     Features& features;
 };

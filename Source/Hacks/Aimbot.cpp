@@ -1117,6 +1117,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     for (std::size_t i = 0; best.sidePosesKnown && i < info.sidePoses.size(); ++i)
         info.sidePoses[i].assign(best.sidePoses[i].capsules.begin(), best.sidePoses[i].capsules.begin() + best.sidePoses[i].count);
     info.weaponIndex = weaponIndex;
+    info.bodyOnly = bodyOnly;
+    info.overrideDamage = overrideDamage;
     misc.shotDebugAim(info);
 
     lastAngles = stillTurning ? cmd->viewangles : csgo::Vector{ 0.0f, 0.0f, 0.0f };

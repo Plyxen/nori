@@ -40,6 +40,7 @@ struct Shot {
     bool throughHead = false;    // the bullet's line passes through the head
     bool throughBody = false;    // ... or another hitbox
     bool hit = false;
+    int timesHurt = 0;           // it can go through several players
     std::array<bullet_math::HitgroupChances, 3> expectedHitgroups{ }; // of the bullet in sidePoses
 
     [[nodiscard]] float aimDistance() const noexcept { return (aimPoint - eyePosition).length(); }
@@ -144,6 +145,7 @@ public:
             return nullptr;
         shot->impactTime = time;
         shot->hit = true;
+        ++shot->timesHurt;
         return &*shot;
     }
 
