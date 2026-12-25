@@ -129,6 +129,7 @@ private:
     int autoSide = 1;
     bool commandWasSent = true;
     bool lowerBodyJustMoved = false;
+    bool anotherCommand = false; // is needed before the packet can go, see ServerBody::tooFarFrom()
 
     float spinAngle = 0.0f;
     int spinCommands = 0;

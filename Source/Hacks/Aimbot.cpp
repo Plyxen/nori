@@ -500,6 +500,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
     Target best;
 
+    constexpr float almostTooOld = 0.025f; // the bullet needs a moment to the server, which then may not accept the oldest positions any more
     // the three ways the body can be turned, see resolver::Sides
     std::array<Pose, 3> sidePoses;
     const resolver::Player* resolved = nullptr; // set if the poses are known
@@ -510,7 +511,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         csgo::matrix3x4 bones[MAXSTUDIOBONES];
         const float limit = entity.getMaxDesyncAngle();
         const auto exact = resolved->exactUpdate();
-        const auto origin = exact ? backtrack.originAt(index, exact->simulationTime) : std::nullopt;
+        // the server doesn't go back to an update that is too old, see below
+        const auto origin = exact && backtrack.valid(engineInterfaces.getEngine(), memory, exact->simulationTime - almostTooOld) ? backtrack.originAt(index, exact->simulationTime) : std::nullopt;
         const float viewYaw = origin ? exact->eyeYaw : entity.eyeAngles().y;
         for (const int side : { -1, 0, 1 }) {
             const auto turnedPose = [&](float eyeYaw) noexcept -> std::optional<Pose> {
@@ -527,9 +529,12 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             };
             auto turned = turnedPose(viewYaw);
             // The server turns their body back to that update, but the head follows where they look when the shot arrives.
-            // That can be either side of the jitter. The two heads are close together, so aim between them.
+            // That can be either side of the jitter. If the two heads are close together, aim between them.
             if (turned && origin && exact->otherYaw != viewYaw) {
-                if (const auto other = turnedPose(exact->otherYaw); other && other->count == turned->count) {
+                constexpr float tooFarApart = 8.0f; // units, then there is no head between them
+                const auto other = turnedPose(exact->otherYaw);
+                const auto head = turned->find(Hitbox::Head), otherHead = other ? other->find(Hitbox::Head) : nullptr;
+                if (other && other->count == turned->count && head && otherHead && (head->center() - otherHead->center()).length() <= tooFarApart) {
                     for (int i = 0; i < turned->count; ++i) {
                         turned->capsules[i].start = (turned->capsules[i].start + other->capsules[i].start) * 0.5f;
                         turned->capsules[i].end = (turned->capsules[i].end + other->capsules[i].end) * 0.5f;
@@ -759,7 +764,6 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const auto peekFrom = canFire && cfg.autoShot && localPlayer.get().isOnGround() ? misc.backtrackPeekStart() : std::nullopt;
     float shortestStep = std::numeric_limits<float>::max();
     WallBudget spotWallBudget{ .left = 40 };
-    constexpr float almostTooOld = 0.025f; // the bullet needs a moment to the server, which then may not accept the oldest positions any more
     const auto findBacktrackSpot = [&](const csgo::Entity& entity, int index, const Pose& poseNow, const csgo::StudioHitboxSet& hitboxSet, const std::deque<Backtrack::Record>& records) noexcept {
         constexpr float stepSize = 2.0f, furthest = 24.0f; // further out the old position is gone before we can shoot
         const auto& trace = engineInterfaces.engineTrace();

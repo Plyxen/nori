@@ -179,10 +179,18 @@ private:
         if (const auto shot = std::find_if(shots.begin(), shots.end(), [time](const Shot& s) { return s.impactTime == time; }); shot != shots.end())
             return shot;
 
+        // An answer is never early, but often late: a held back command, a lost packet. So it belongs to the newest shot
+        // whose answer can be here already. How much later than the ping they usually come is learned from single shots.
+        constexpr float margin = 0.024f; // seconds
+        const auto late = [time](const Shot& shot) { return time - shot.fireTime - shot.latency; };
         auto best = shots.end();
-        const auto away = [time](const Shot& shot) { return std::abs(time - shot.fireTime - shot.latency); };
+        if (shots.size() == 1 && shots.front().impactTime < 0.0f) {
+            if (const float delay = late(shots.front()); delay > -0.04f && delay < 0.15f) // else it was another bullet or a lag spike
+                usualDelay += (delay - usualDelay) * 0.25f;
+            return shots.begin();
+        }
         for (auto shot = shots.begin(); shot != shots.end(); ++shot) {
-            if (shot->impactTime < 0.0f && (best == shots.end() || away(*shot) < away(*best)))
+            if (shot->impactTime < 0.0f && (best == shots.end() || late(*shot) >= usualDelay - margin))
                 best = shot;
         }
         if (best == shots.end())
@@ -200,6 +208,7 @@ private:
     }
 
     std::deque<Shot> shots;
+    float usualDelay = 0.0f; // of the answers, on top of the ping
 };
 
 }

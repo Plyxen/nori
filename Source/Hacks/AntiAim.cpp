@@ -197,7 +197,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     commandWasSent = sendPacket;
 
     if (!enabled || aimAdjusted || needsRealAngles(memory, cmd, cockingRevolver)) {
-        lowerBodyJustMoved = false;
+        lowerBodyJustMoved = anotherCommand = false;
         return false;
     }
 
@@ -286,8 +286,14 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         const bool lowerBodyFar = std::abs(ServerBody::wrap(serverBody.seenLowerBodyYaw - fakeYaw)) > tolerance;
         const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw && (!outOfStep || (!lowerBodyFar && serverBody.stuck(time)));
 
+        const bool bodyTooFar = desyncSide == SIDE_RANDOM && !moveLowerBody && serverBody.tooFarFrom(body, fakeYaw, limit);
+
+        // With a view that jumps this far the body can be too far away. Then every packet gets the second command, or a
+        // longer one would tell that the body is in the middle.
+        const bool secondCommand = bodyTooFar || (desyncSide == SIDE_RANDOM && heldBack == 0 && 2.0f * std::abs(yawJitter) + limit > 180.0f - limit - 2.0f);
+
         // after the lower body was turned the other way, the body needs another command to come back
-        if (netChannel && heldBack < 6 && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved))
+        if (netChannel && heldBack < 6 && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved || secondCommand || anotherCommand))
             sendPacket = false;
 
         const bool bodyTurned = ServerBody::wrap(serverBody.feetYaw - fakeYaw) * side >= amount * 0.7f;
@@ -295,12 +301,15 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         if (!sendPacket) {
             if (moveLowerBody)
                 commandYaw = fakeYaw - side * 2.0f * limit;
+            else if (bodyTooFar)
+                commandYaw = ServerBody::closerYaw(body, fakeYaw, limit);
             else if ((lowerBodyUpdate || (outOfStep && lowerBodyFar)) && bodyTurned) // don't let the lower body give the side away, but be far enough for it to move
                 commandYaw = fakeYaw + side * (std::min)(amount - ServerBody::lowerBodyThreshold - 5.0f, 0.0f);
             else
                 commandYaw = ServerBody::draggingYaw(body, fakeYaw, limit);
         }
         lowerBodyJustMoved = !sendPacket && moveLowerBody;
+        anotherCommand = !sendPacket && secondCommand;
         commandWasSent = sendPacket;
     }
 

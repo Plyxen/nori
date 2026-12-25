@@ -162,7 +162,7 @@ struct Player {
             lastShotTime = input.lastShotTime;
             shotUpdate = turnedBackAt = -1.0f;
             seen = { };
-            updateCount = viewSide = sinceJump = 0;
+            updateCount = viewSide = sinceJump = lastJump = 0;
             shown = newestUpdate();
             return;
         }
@@ -199,7 +199,7 @@ struct Player {
             side = usualSide = 0;
             shooting = false;
             seen = { };
-            updateCount = viewSide = sinceJump = 0;
+            updateCount = viewSide = sinceJump = lastJump = 0;
             shown = newestUpdate();
             return;
         }
@@ -421,15 +421,19 @@ struct Player {
     struct ExactUpdate {
         float simulationTime;
         float eyeYaw;
-        float otherYaw; // the last view on the other side
+        float otherYaw; // the view on the other side around that time, the same one if there was none
     };
     [[nodiscard]] std::optional<ExactUpdate> exactUpdate() const noexcept
     {
         if (!active || updateCount == 0 || !shown.viewJitters)
             return std::nullopt;
         ExactUpdate update{ shown.simulationTime, shown.eyeYaw, shown.eyeYaw };
-        for (int i = 0; i < (std::min)(updateCount, static_cast<int>(recent.size())); ++i) {
-            if (const auto& other = recent[static_cast<std::size_t>(updateCount - 1 - i) % recent.size()]; other.viewJitters && other.viewRight != shown.viewRight) {
+        const auto shooting = [](const Update& u) { return u.eyeYaw != u.bodyFrom; }; // then they look somewhere else
+        int before = 0; // updates before the one shown
+        for (int i = 0; !shooting(shown) && before < 3 && i < (std::min)(updateCount, static_cast<int>(recent.size())); ++i) {
+            const auto& other = recent[static_cast<std::size_t>(updateCount - 1 - i) % recent.size()];
+            before += other.simulationTime < shown.simulationTime ? 1 : 0;
+            if (other.viewJitters && other.viewRight != shown.viewRight && !shooting(other)) {
                 update.otherYaw = other.eyeYaw;
                 break;
             }
@@ -488,6 +492,7 @@ private:
     int updateCount = 0; // since we lost sight of them
     int viewSide = 0;    // of the last jump of the view: 1 it went left, -1 right, 0 none lately
     int sinceJump = 0;
+    int lastJump = 0;    // the way the view turned the last time
     int shotCount = 0;
     int hitCount = 0;
     int results = 0;
@@ -542,10 +547,14 @@ private:
         // Only a turn as large as jitter counts, and the view jitters all the time: after a while without a jump
         // it was something else, like a turn by hand.
         if (std::abs(jump) >= smallestJump) {
-            viewSide = jump > 0.0f ? 1 : -1;
+            // jitter comes back: one turn, or several the same way, is somebody looking around
+            const int direction = jump > 0.0f ? 1 : -1;
+            if (viewSide != 0 || lastJump == -direction)
+                viewSide = direction;
+            lastJump = direction;
             sinceJump = 0;
         } else if (++sinceJump > 8) {
-            viewSide = 0;
+            viewSide = lastJump = 0;
         }
         recent[static_cast<std::size_t>(updateCount++) % recent.size()] = newestUpdate();
     }
