@@ -62,6 +62,7 @@ public:
     bool removeWeapons(const char* modelName) noexcept;
     void skybox(csgo::FrameStage stage) noexcept;
     void bulletTracer(const csgo::GameEvent& event) noexcept;
+    void drawShotReplay(ImDrawList* drawList) noexcept; // the line and the cross, Chams draws the body
     void drawMolotovHull(ImDrawList* drawList) noexcept;
 
     void setDrawColorHook(ReturnAddress hookReturnAddress, int& alpha) const noexcept;

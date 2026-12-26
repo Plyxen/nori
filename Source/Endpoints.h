@@ -74,7 +74,7 @@ void fireGameEvent(csgo::GameEventPOD* eventPointer)
         globalContext->features->misc.playHitSound(event);
         globalContext->features->visuals.hitEffect(&event);
         globalContext->features->visuals.hitMarker(&event);
-        globalContext->features->misc.shotDebugOnHurt(event);
+        globalContext->features->misc.shotDebugOnHurt(event, globalContext->features->backtrack);
         globalContext->features->misc.logDamageTaken(event, globalContext->features->antiAim);
         break;
     case fnv::hash(csgo::vote_cast):
@@ -289,7 +289,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
         features->misc.autoStop(cmd, currentViewAngles.y, true);
 
     features->misc.autoPeek(cmd, currentViewAngles.y, features->aimbot.backtrackSpot(), aimbotHasTarget);
-    features->misc.updateShotDebug(cmd, aimAdjusted);
+    features->misc.updateShotDebug(cmd, aimAdjusted, features->backtrack);
     features->misc.logIncomingShots(features->antiAim);
 
     if (!aimAdjusted)
@@ -366,6 +366,7 @@ void FASTCALL_CONV ModelRenderHooks::drawModelExecute(FASTCALL_THIS(csgo::ModelR
     if (!features->chams.render(features->backtrack, ctx, state, info, customBoneToWorld))
         globalContext->hooks->modelRenderHooks.getOriginalDrawModelExecute()(thisptr, ctx, state, &info, customBoneToWorld);
     features->chams.renderFakeBody(ctx, state, info, customBoneToWorld);
+    features->chams.renderShotReplay(ctx, state, info, customBoneToWorld);
 
     globalContext->getOtherInterfaces().getStudioRender().forcedMaterialOverride(nullptr);
 }

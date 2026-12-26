@@ -403,6 +403,12 @@
     <ClInclude Include="Hacks\HiddenSide.h">
       <Filter>Hacks</Filter>
     </ClInclude>
+    <ClInclude Include="Hacks\TeamMarker.h">
+      <Filter>Hacks</Filter>
+    </ClInclude>
+    <ClInclude Include="Hacks\ShotReplay.h">
+      <Filter>Hacks</Filter>
+    </ClInclude>
     <ClInclude Include="Hacks\LagJump.h">
       <Filter>Hacks</Filter>
     </ClInclude>

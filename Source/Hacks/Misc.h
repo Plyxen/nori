@@ -142,8 +142,8 @@ public:
     static void writeToLog(const std::string& text) noexcept; // file only
     [[nodiscard]] static bool logNeedsSettings() noexcept; // true once after a new day began in the log
     void shotDebugAim(const AimInfo& aim) noexcept;
-    void updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept;
-    void shotDebugOnHurt(const csgo::GameEvent& event) noexcept;
+    void updateShotDebug(const csgo::UserCmd* cmd, bool aimed, Backtrack& backtrack) noexcept;
+    void shotDebugOnHurt(const csgo::GameEvent& event, Backtrack& backtrack) noexcept;
     void shotDebugOnImpact(const csgo::GameEvent& event, const AntiAim& antiAim) noexcept;
     void shotDebugOnDeath(const csgo::GameEvent& event) noexcept;
     // these are only for the shot log

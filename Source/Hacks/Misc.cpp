@@ -45,6 +45,7 @@
 #include "PlayerProfilesFile.h"
 #include "ResolverLogic.h"
 #include "ServerBody.h"
+#include "ShotReplay.h"
 #include "ShotTracker.h"
 #include "AntiAim.h"
 #include "Features.h"
@@ -1895,7 +1896,7 @@ bool Misc::eventLogEnabled() noexcept
 
 bool needsShotEvents() noexcept
 {
-    return miscConfig.eventLog || miscConfig.resolver || miscConfig.playerProfiles; // the resolver learns from hits and misses
+    return miscConfig.eventLog || miscConfig.resolver || miscConfig.playerProfiles || shotReplaySettings().wanted(); // the resolver learns from hits and misses
 }
 
 #if IS_WIN32()
@@ -2279,7 +2280,26 @@ void Misc::logIncomingShots(const AntiAim& antiAim) noexcept
     }
 }
 
-void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
+// Keeps the enemy where the shot was aimed at. time: of the update it was aimed at, below 0 if at what is on the screen
+static int freezeEnemy(const ClientInterfaces& clientInterfaces, const Memory& memory, Backtrack& backtrack, int index, float time, const csgo::Vector& from, const csgo::Vector& aimPoint) noexcept
+{
+    const auto player = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(index));
+    if (!shotReplaySettings().wanted() || index <= 0 || player.getPOD() == nullptr)
+        return 0;
+
+    static std::array<csgo::matrix3x4, ShotReplay::maxBones> onScreen; // main thread only
+    const csgo::matrix3x4* bones = nullptr;
+    if (const auto records = backtrack.getRecords(index); records && time >= 0.0f) {
+        const auto record = std::ranges::find_if(*records, [&](const auto& r) { return std::abs(r.simulationTime - time) < memory.globalVars->intervalPerTick * 0.5f; });
+        if (record != records->end())
+            bones = record->matrix;
+    }
+    if (!bones && player.setupBones(onScreen.data(), static_cast<int>(onScreen.size()), 0x7FF00, memory.globalVars->currenttime))
+        bones = onScreen.data();
+    return shotReplay.fired(from, aimPoint, memory.globalVars->realtime, player.getRenderable().getModel(), bones);
+}
+
+void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed, Backtrack& backtrack) noexcept
 {
     const auto aim = std::exchange(currentAim, std::nullopt);
     logMemoryUse();
@@ -2301,8 +2321,10 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
         appendShotLog(buffer);
     }
 
-    while (const auto miss = shotTracker.nextMiss(memory.globalVars->realtime))
+    while (const auto miss = shotTracker.nextMiss(memory.globalVars->realtime)) {
+        shotReplay.answer(miss->replay, ShotReplay::Result::Missed);
         logMiss(*miss);
+    }
     logHeldShots();
 
     if (!aimed || !aim || !(cmd->buttons & csgo::UserCmd::IN_ATTACK))
@@ -2409,6 +2431,7 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
             shot.details += enemyUpdates[shot.target].text(time, (player.getAbsOrigin() - target.getAbsOrigin()).toAngle().y, memory.globalVars->intervalPerTick);
         }
     }
+    shot.replay = freezeEnemy(clientInterfaces, memory, backtrack, shot.target, aim->poseTime >= 0.0f ? aim->poseTime : aim->exactTime, shot.eyePosition, shot.aimPoint);
     shotTracker.fired(std::move(shot));
 }
 
@@ -2449,7 +2472,7 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
     logEvent(buffer, shot.details);
 }
 
-void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
+void Misc::shotDebugOnHurt(const csgo::GameEvent& event, Backtrack& backtrack) noexcept
 {
     if (!needsShotEvents() || !localPlayer)
         return;
@@ -2472,7 +2495,9 @@ void Misc::shotDebugOnHurt(const csgo::GameEvent& event) noexcept
     std::string details = " | " + std::string{ weapon } + ", " + std::to_string(event.getInt("health")) + " hp left";
 
     if (isBullet(weapon)) { // the others do damage on their own while a shot is on its way
-        if (const auto shot = shotTracker.hurt(memory.globalVars->realtime)) {
+        const auto shot = shotTracker.hurt(memory.globalVars->realtime);
+        if (shot) {
+            shotReplay.answer(shot->replay, ShotReplay::Result::Hit);
             if (shot->timesHurt == 1) {
                 ++roundTotals.shots;
                 ++roundTotals.hits;
@@ -2504,7 +2529,8 @@ void Misc::shotDebugOnImpact(const csgo::GameEvent& event, const AntiAim& antiAi
 
     const csgo::Vector position{ event.getFloat("x"), event.getFloat("y"), event.getFloat("z") };
     if (event.getInt("userid") == localPlayer.get().getUserId(engineInterfaces.getEngine())) {
-        shotTracker.impact(position, memory.globalVars->realtime);
+        if (const auto shot = shotTracker.impact(position, memory.globalVars->realtime))
+            shotReplay.impact(shot->replay, position);
         return;
     }
 
