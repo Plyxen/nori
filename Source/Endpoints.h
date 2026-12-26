@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <optional>
 #include <Platform/Macros/IsPlatform.h>
 
@@ -247,6 +248,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
 
     globalContext->memory->globalVars->serverTime(cmd);
     auto& features = globalContext->features;
+    const auto workStart = std::chrono::steady_clock::now();
     features->misc.nadePredict();
     features->misc.antiAfkKick(cmd);
     features->misc.fastStop(cmd);
@@ -325,6 +327,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
         features->misc.fixMovement(cmd, movementYaw, true);
 
     features->antiAim.commandCreated(*globalContext->memory, cmd, sendPacketNow);
+    features->misc.watchPeek(std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - workStart).count(), features->aimbot.spotSearchTime(), features->aimbot.ranOutOfTime(), aimbotHasTarget);
 
     return false;
 }

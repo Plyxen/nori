@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
@@ -141,14 +142,18 @@ struct ScanResult {
 };
 
 // Finding the other side of a wall takes about 0.1 ms, a free line a hundredth of that. With a few enemies behind walls
-// hundreds of them per tick would bring the game to a standstill, so the walls of a tick are counted.
+// hundreds of them per tick would bring the game to a standstill, so the walls of a tick are counted. Some take much
+// longer than others, so there is a time limit as well.
 struct WallBudget {
+    using Clock = std::chrono::steady_clock;
+
     int left;
+    Clock::time_point until = Clock::time_point::max();
     bool ranOut = false;
 
     [[nodiscard]] bool take() noexcept
     {
-        if (left <= 0) {
+        if (left <= 0 || (until != Clock::time_point::max() && Clock::now() >= until)) {
             ranOut = true;
             return false;
         }
@@ -436,6 +441,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     aboutToShow = false;
     holdingBack = false;
     oldPositionSpot.reset();
+    searchMs = 0.0f;
+    leftForLater = false;
     const float now = memory.globalVars->serverTime();
     if (!localPlayer || !localPlayer.get().isAlive() || localPlayer.get().nextAttack() > now || localPlayer.get().isDefusing() || localPlayer.get().waitForNoAttack())
         return false;
@@ -587,8 +594,14 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         }
     };
 
-    WallBudget wallBudget{ .left = 12 }; // to find out whether somebody can be hit at all
-    WallBudget fullScanBudget{ .left = 80 }; // for those who can be hit
+    // The commands have to go out in time, or it feels like a bad connection. While any damage will do, no wall can be
+    // left out early, and that is when it takes the longest.
+    const auto partOfTick = [start = WallBudget::Clock::now(), tick = memory.globalVars->intervalPerTick](float part) noexcept {
+        return start + std::chrono::microseconds{ static_cast<int>(part * tick * 1'000'000.0f) };
+    };
+    const auto scanUntil = partOfTick(0.4f), searchUntil = partOfTick(0.55f);
+    WallBudget wallBudget{ .left = 12, .until = scanUntil }; // to find out whether somebody can be hit at all
+    WallBudget fullScanBudget{ .left = 80, .until = scanUntil }; // for those who can be hit
     static int scanNumber = 0;
     ++scanNumber;
     if (static WeaponId lastWeapon{ }; std::exchange(lastWeapon, activeWeapon.itemDefinitionIndex()) != activeWeapon.itemDefinitionIndex()) {
@@ -817,7 +830,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     // step out can be enough to see that place, while they don't see us.
     const auto peekFrom = canFire && cfg.autoShot && localPlayer.get().isOnGround() ? misc.backtrackPeekStart() : std::nullopt;
     float shortestStep = std::numeric_limits<float>::max();
-    WallBudget spotWallBudget{ .left = 40 };
+    constexpr int spotWalls = 40;
+    WallBudget spotWallBudget{ .left = spotWalls, .until = searchUntil };
     const auto findBacktrackSpot = [&](const csgo::Entity& entity, int index, const Pose& poseNow, const csgo::StudioHitboxSet& hitboxSet, const std::deque<Backtrack::Record>& records) noexcept {
         constexpr float stepSize = 2.0f, furthest = 24.0f; // further out the old position is gone before we can shoot
         const auto& trace = engineInterfaces.engineTrace();
@@ -834,6 +848,15 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             trace.traceRay({ from, to }, 0x46004003, worldFilter, result);
             return result.fraction < 0.99f;
         };
+
+        // The poses to look for a line to. Somebody who stands still has only one.
+        std::array<std::optional<Pose>, 4> oldPoses;
+        for (std::size_t i = 0; i < oldPoses.size(); ++i) {
+            const auto& record = records[std::array{ records.size() * 2 / 3, records.size() / 2, records.size() / 3, records.size() / 6 }[i]];
+            oldPoses[i] = makePose(record.matrix, const_cast<csgo::StudioHitboxSet&>(hitboxSet), record.simulationTime);
+            if (samePose(poseNow, *oldPoses[i]) || std::any_of(oldPoses.begin(), oldPoses.begin() + i, [&](const auto& other) { return other && other->simulationTime == oldPoses[i]->simulationTime; }))
+                oldPoses[i].reset();
+        }
 
         const float health = static_cast<float>(entity.health());
         const float neededDamage = leastDamage(health);
@@ -861,27 +884,51 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         };
 
         // Waiting only makes sense in cover. If they can hit us here in a moment, be quick instead.
-        const bool covered = [&]() noexcept {
+        // Only asked when there is something to hit, as this takes a while.
+        const auto isCovered = [&]() noexcept {
             for (const float direction : { -1.0f, 1.0f }) {
                 if (!staysHidden(*peekFrom, direction))
                     return false;
             }
             // a thin wall is no cover either, our own weapon has to do for theirs
+            WallBudget coverBudget{ .left = 6 };
             for (const float later : { 0.0f, 0.1f, 0.2f }) {
                 const auto chest = *peekFrom + eyeHeight - csgo::Vector{ 0.0f, 0.0f, 16.0f };
-                if (scanDamage(engineInterfaces, interfaces, memory, localPlayer.get(), activeWeapon, *weaponData, theirEyes + entity.velocity() * later, chest, HitGroup::Chest, worldFilter, false, { 10.0f, HitGroup::Chest }).damage >= 10.0f)
+                if (scanDamage(engineInterfaces, interfaces, memory, localPlayer.get(), activeWeapon, *weaponData, theirEyes + entity.velocity() * later, chest, HitGroup::Chest, worldFilter, false, { .neededDamage = 10.0f, .expectedHitgroup = HitGroup::Chest, .budget = &coverBudget }).damage >= 10.0f || coverBudget.ranOut)
                     return false;
             }
             return true;
-        }();
+        };
+        std::optional<bool> coveredNow;
+        const auto covered = [&]() noexcept {
+            if (!coveredNow)
+                coveredNow = isCovered();
+            return *coveredNow;
+        };
+        // There isn't enough time to look through the walls from every step, and the first ones would take all of it. So a
+        // few steps at a time, and always the one we are going to.
+        constexpr int wallTurns = 6;
+        static std::array<int, 65> wallTurnOf{ };
+        auto& wallTurn = wallTurnOf[index];
+        const bool allWallsLeft = spotWallBudget.left == spotWalls;
         std::optional<csgo::Vector> waitingSpot, unsureSpot;
         float waitingStep = std::numeric_limits<float>::max();
         for (const float direction : { -1.0f, 1.0f }) {
-            std::optional<csgo::Vector> lastHidden;
+            // the furthest place up to this step where we stay hidden, if we are hidden from the first one on
+            std::optional<csgo::Vector> hiddenSpot;
+            float hiddenChecked = 0.0f;
+            const auto lastHidden = [&](float upTo) noexcept -> const std::optional<csgo::Vector>& {
+                while (hiddenChecked < upTo) {
+                    hiddenChecked += stepSize;
+                    if (hiddenChecked > stepSize && !hiddenSpot)
+                        continue;
+                    if (const auto place = *peekFrom + sideways * (direction * hiddenChecked); staysHidden(place, direction))
+                        hiddenSpot = place;
+                }
+                return hiddenSpot;
+            };
             for (float step = stepSize; step <= furthest && step < shortestStep; step += stepSize) {
                 const auto spot = *peekFrom + sideways * (direction * step);
-                if (staysHidden(spot, direction) && (step <= stepSize || lastHidden))
-                    lastHidden = spot;
                 const auto eyesThere = spot + eyeHeight;
                 if (blocked(*peekFrom + eyeHeight, eyesThere) || blocked(*peekFrom + csgo::Vector{ 0.0f, 0.0f, 20.0f }, spot + csgo::Vector{ 0.0f, 0.0f, 20.0f }))
                     break; // a wall
@@ -900,12 +947,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                             return true;
                     }
                     // Nor while we shoot and turn around. So this waits until they are on their way back, and then hits an old position.
-                    return covered && !bodyHiddenFrom(theirEyes + entity.velocity() * (arrival + 0.1f), eyesThere, direction);
+                    return covered() && !bodyHiddenFrom(theirEyes + entity.velocity() * (arrival + 0.1f), eyesThere, direction);
                 };
-                const bool seen = !cantShoot(arrival + 0.1f) && seenOnTheWay();
-                if (seen && (!covered || !lastHidden || step >= waitingStep))
-                    continue;
-
+                const bool throughWalls = !cfg.visibleOnly && !spotWallBudget.ranOut
+                    && ((static_cast<int>(step / stepSize) + wallTurn) % wallTurns == 0 || (lastSpot.index == index && now >= lastSpot.time && now - lastSpot.time < 0.12f && (lastSpot.position - spot).length2D() < 1.0f));
                 enum class Line { None, Unsure, Good };
                 const auto lineTo = [&](const Pose& pose) noexcept {
                     auto best = Line::None;
@@ -914,7 +959,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                         if (!capsule)
                             continue;
                         const auto enoughFrom = [&](const csgo::Vector& from) noexcept {
-                            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, from, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire, { neededDamage, capsule->hitgroup, !cfg.visibleOnly, &spotWallBudget });
+                            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, from, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire, { neededDamage, capsule->hitgroup, throughWalls, &spotWallBudget });
                             return scan.damage >= 1.0f && scan.damage >= neededDamage && !(scan.throughWall && cfg.visibleOnly);
                         };
                         if (!enoughFrom(eyesThere))
@@ -926,15 +971,23 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     return best;
                 };
 
-                // where they are now will be an old position as well
-                auto line = lineTo(poseNow);
-                for (const auto recordIndex : { records.size() * 2 / 3, records.size() / 2, records.size() / 3, records.size() / 6 }) {
-                    if (line == Line::Good)
-                        break;
-                    const auto& record = records[recordIndex];
-                    if (backtrack.valid(engineInterfaces.getEngine(), memory, record.simulationTime - arrival))
-                        line = (std::max)(line, lineTo(makePose(record.matrix, const_cast<csgo::StudioHitboxSet&>(hitboxSet), record.simulationTime)));
-                }
+                const auto bestLine = [&]() noexcept {
+                    // where they are now will be an old position as well
+                    auto best = lineTo(poseNow);
+                    for (std::size_t i = 0; i < oldPoses.size() && best != Line::Good; ++i) {
+                        if (oldPoses[i] && backtrack.valid(engineInterfaces.getEngine(), memory, oldPoses[i]->simulationTime - arrival))
+                            best = (std::max)(best, lineTo(*oldPoses[i]));
+                    }
+                    return best;
+                };
+                // Without walls to look through, a line is quicker to check than whether they see us
+                std::optional<Line> knownLine;
+                if (!throughWalls && *(knownLine = bestLine()) == Line::None)
+                    continue;
+                const bool seen = !cantShoot(arrival + 0.1f) && seenOnTheWay();
+                if (seen && (!covered() || !lastHidden(step) || step >= waitingStep))
+                    continue;
+                const auto line = knownLine ? *knownLine : bestLine();
                 // Where the line just comes free of the corner, a bullet that drifts a little gets stuck in it. So go on
                 // to where there is some room, and take this only if there is no such place.
                 if (line == Line::Unsure && !seen && !unsureSpot)
@@ -943,7 +996,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     continue;
                 if (seen) {
                     waitingStep = step;
-                    waitingSpot = lastHidden;
+                    waitingSpot = lastHidden(step);
                 } else {
                     shortestStep = step;
                     oldPositionSpot = spot;
@@ -952,6 +1005,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 }
             }
         }
+
+        if (allWallsLeft || !spotWallBudget.ranOut) // otherwise the same steps again
+            wallTurn = (wallTurn + 1) % wallTurns;
 
         // Don't turn around halfway because of a moment in which their movement can't be predicted
         if (!oldPositionSpot && lastSpot.index == index && now >= lastSpot.time && now - lastSpot.time < 0.12f && (cantShoot(0.0f) || hiddenFrom(theirEyes, lastSpot.position + eyeHeight)))
@@ -980,7 +1036,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     int ranOutAt = 0;
     for (int n = 0; n < maxPlayers; ++n) {
         const int i = (firstPlayer + n) % maxPlayers + 1;
-        if ((wallBudget.ranOut || fullScanBudget.ranOut) && !ranOutAt)
+        if ((wallBudget.ranOut || fullScanBudget.ranOut || spotWallBudget.ranOut) && !ranOutAt)
             ranOutAt = i;
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive()
@@ -1047,9 +1103,21 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         }
         if (!found)
             logNotHittable(entity, i);
-        if (!found && peekFrom)
-            findBacktrackSpot(entity, i, pose, *hitboxSet, *records);
+        if (!found && peekFrom) {
+            // always the one we are peeking, the others as long as there is time
+            const auto start = WallBudget::Clock::now();
+            if (start < searchUntil || (i == peekedPlayer.index && now >= peekedPlayer.time && now - peekedPlayer.time < 0.5f)) {
+                const auto before = oldPositionSpot;
+                findBacktrackSpot(entity, i, pose, *hitboxSet, *records);
+                if (oldPositionSpot != before)
+                    peekedPlayer = { i, now };
+                searchMs += std::chrono::duration<float, std::milli>(WallBudget::Clock::now() - start).count();
+            } else if (!ranOutAt) {
+                ranOutAt = i;
+            }
+        }
     }
+    leftForLater = ranOutAt || wallBudget.ranOut || fullScanBudget.ranOut;
     if (ranOutAt)
         firstPlayer = ranOutAt - 1;
     else if ((wallBudget.ranOut || fullScanBudget.ranOut) && maxPlayers > 0) // with the last one
