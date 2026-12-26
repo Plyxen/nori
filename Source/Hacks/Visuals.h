@@ -43,6 +43,7 @@ public:
     void updateFog(bool unhooking) noexcept;
     void modifySmoke(csgo::FrameStage stage) noexcept;
     void thirdperson() noexcept;
+    void placeThirdpersonCamera() noexcept;
     void removeVisualRecoil(csgo::FrameStage stage) noexcept;
     void removeCrosshair(csgo::FrameStage stage) noexcept;
     void removeBlur(csgo::FrameStage stage) noexcept;

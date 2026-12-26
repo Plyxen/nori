@@ -263,6 +263,7 @@ struct Entity : GameClass<Entity, EntityPOD> {
     NETVAR2(aimPunchAngle, "CBasePlayer", "m_aimPunchAngle", Vector)
     NETVAR2(viewPunchAngle, "CBasePlayer", "m_viewPunchAngle", Vector)
     NETVAR2(velocity, "CBasePlayer", "m_vecVelocity[0]", Vector)
+    NETVAR_OFFSET2(viewAngles, "CBasePlayer", "deadflag", 4, Vector) // the game turns the own model by these, not by eyeAngles
     NETVAR2(lastPlaceName, "CBasePlayer", "m_szLastPlaceName", char[18])
 
     NETVAR2(armor, "CCSPlayer", "m_ArmorValue", int)

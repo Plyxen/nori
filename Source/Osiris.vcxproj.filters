@@ -394,6 +394,9 @@
     <ClInclude Include="Hacks\Aimbot.h">
       <Filter>Hacks</Filter>
     </ClInclude>
+    <ClInclude Include="Hacks\WorldFilter.h">
+      <Filter>Hacks</Filter>
+    </ClInclude>
     <ClInclude Include="Netvars.h">
       <Filter>Header Files</Filter>
     </ClInclude>

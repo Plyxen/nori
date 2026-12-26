@@ -314,7 +314,6 @@
   },
   "Anti-aim": {
     "Enabled": true,
-    "Show direction": true,
     "Pitch": 1,
     "Yaw": 0,
     "At targets": true,
@@ -367,7 +366,9 @@
     "Backtrack peek": true,
     "Knifebot": true,
     "Knifebot mode": 1,
-    "Prepare revolver": true
+    "Prepare revolver": true,
+    "Slowwalk": true,
+    "Slowwalk key": "LCTRL"
   },
   "ESP": {
     "Enemies": {

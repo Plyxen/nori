@@ -144,7 +144,6 @@ void GlobalContext::renderFrame()
         features->visuals.drawMolotovHull(ImGui::GetBackgroundDrawList());
         features->misc.watermark(*config);
         features->misc.drawEventLog(ImGui::GetBackgroundDrawList());
-        features->antiAim.drawVisuals(ImGui::GetBackgroundDrawList(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getEngineInterfaces(), *memory);
 
         features->aimbot.updateInput(*config);
         features->antiAim.updateInput();

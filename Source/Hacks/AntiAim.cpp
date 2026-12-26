@@ -320,7 +320,6 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     if (sendPacket || !visualValid) {
         visualFakePitch = cmd->viewangles.x;
         visualFakeYaw = std::remainder(fakeYaw, 360.0f);
-        visualRealYaw = std::remainder(desync ? bodyYaw : viewYaw, 360.0f);
     }
     visualValid = true;
     anglesFaked = true;
@@ -384,52 +383,6 @@ void AntiAim::updateInput() noexcept
 csgo::Vector AntiAim::getLastFakeAngles() const noexcept
 {
     return csgo::Vector{ visualFakePitch, visualFakeYaw, 0.0f };
-}
-
-void AntiAim::drawVisuals(ImDrawList* drawList, const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept
-{
-    if (!showDirection || !enabled || !visualValid || !drawList)
-        return;
-    if (!localPlayer || !localPlayer.get().isAlive() || !engineInterfaces.getEngine().isInGame())
-        return;
-
-    const auto origin = localPlayer.get().origin();
-    const csgo::Vector head{ origin.x, origin.y, origin.z + 68.0f };
-
-    const auto dirFromYaw = [](float yawDeg, float dist) noexcept {
-        const float rad = yawDeg * 3.14159265f / 180.0f;
-        return csgo::Vector{ std::cos(rad) * dist, std::sin(rad) * dist, 0.0f };
-    };
-
-    ImVec2 headScreen, fakeScreen, realScreen;
-    if (!Helpers::worldToScreen(head, headScreen))
-        return;
-
-    const bool haveFake = Helpers::worldToScreen(head + dirFromYaw(visualFakeYaw, 42.0f), fakeScreen);
-    const bool haveReal = Helpers::worldToScreen(head + dirFromYaw(visualRealYaw, 60.0f), realScreen);
-
-    const ImU32 fakeColor = IM_COL32(245, 245, 245, 235);
-    const ImU32 fakeGlow = IM_COL32(255, 255, 255, 45);
-    const ImU32 realColor = IM_COL32(140, 140, 140, 200);
-
-    // small anchor dot at the head instead of lines floating mid-air
-    drawList->AddCircleFilled(headScreen, 2.5f, IM_COL32(255, 255, 255, 220), 12);
-    if (haveReal) {
-        drawList->AddLine(headScreen, realScreen, realColor, 1.5f);
-        drawList->AddCircleFilled(realScreen, 2.5f, realColor, 10);
-    }
-    if (haveFake) {
-        drawList->AddLine(headScreen, fakeScreen, fakeGlow, 5.0f); // soft glow under the fake yaw arrow
-        drawList->AddLine(headScreen, fakeScreen, fakeColor, 2.2f);
-        drawList->AddCircleFilled(fakeScreen, 3.5f, fakeColor, 12);
-    }
-
-    float diff = std::fmod(visualFakeYaw - visualRealYaw + 540.0f, 360.0f) - 180.0f;
-    char buffer[64];
-    std::snprintf(buffer, sizeof(buffer), "aa %+.0f", diff);
-    const ImVec2 textSize = ImGui::CalcTextSize(buffer);
-    drawList->AddText(ImVec2{ fakeScreen.x - textSize.x * 0.5f, fakeScreen.y + 6.0f }, fakeColor, buffer);
-    drawList->AddText(ImVec2{ headScreen.x - textSize.x * 0.5f, headScreen.y - textSize.y - 6.0f }, IM_COL32(163, 163, 163, 220), desync ? "body" : "real");
 }
 
 void AntiAim::menuBarItem() noexcept
@@ -504,10 +457,6 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
     rice::endGroup();
 
     misc.drawFakeLagGUI();
-
-    rice::beginGroup("Indicators", 1);
-    rice::toggle("Show direction", &showDirection);
-    rice::endGroup();
 
     rice::endColumns();
 

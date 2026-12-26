@@ -18,6 +18,7 @@
 #include "../InputUtil.h"
 #include "../Memory.h"
 #include "Misc.h"
+#include "WorldFilter.h"
 #include <CSGO/Engine.h>
 #include <CSGO/EngineTrace.h>
 #include <CSGO/Entity.h>
@@ -109,25 +110,6 @@ static float handleBulletPenetration(const OtherInterfaces& interfaces, const Me
     result = exitTrace.endpos;
     return damage;
 }
-
-// Players of the past are not where the game's traces would find them, so only the world counts. The filter is also
-// asked about things that aren't entities (static props), so players are recognised by their address.
-struct WorldFilter : csgo::TraceFilter {
-    WorldFilter(const ClientInterfaces& clientInterfaces, int maxClients) noexcept : TraceFilter{ nullptr }
-    {
-        for (int i = 1; i <= maxClients && i < static_cast<int>(players.size()); ++i)
-            players[i] = clientInterfaces.getEntityList().getEntity(i);
-        world = clientInterfaces.getEntityList().getEntity(0);
-    }
-
-    bool shouldHitEntity(csgo::EntityPOD* entity, int) override
-    {
-        return std::find(players.begin() + 1, players.end(), entity) == players.end();
-    }
-
-    std::array<csgo::EntityPOD*, 65> players{ };
-    csgo::EntityPOD* world = nullptr;
-};
 
 // Much cheaper than a trace that also looks for players and props. False doesn't mean that the line is free.
 static bool mapInTheWay(const csgo::EngineTrace& engineTrace, const csgo::Vector& from, const csgo::Vector& to) noexcept

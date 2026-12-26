@@ -411,8 +411,8 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
             features->misc.updateEventListeners();
             features->visuals.updateEventListeners();
         }
-        if (localPlayer && features->visuals.thirdpersonActive() && features->visuals.thirdpersonAA() && features->antiAim.isEnabled())
-            localPlayer.get().eyeAngles() = features->antiAim.getLastFakeAngles();
+        if (localPlayer && features->visuals.thirdpersonActive() && features->visuals.thirdpersonAA() && features->antiAim.hasFakeAngles())
+            localPlayer.get().viewAngles() = features->antiAim.getLastFakeAngles();
     }
     if (globalContext->getEngineInterfaces().getEngine().isInGame()) {
         features->visuals.skybox(drawStage);
@@ -487,6 +487,7 @@ void FASTCALL_CONV ClientModeHooks::overrideView(FASTCALL_THIS(csgo::ClientMode*
     else if (localPlayer && !localPlayer.get().isScoped())
         setup->fov += globalContext->features->visuals.fov();
     setup->farZ += globalContext->features->visuals.farZ() * 10;
+    globalContext->features->visuals.placeThirdpersonCamera();
     globalContext->hooks->clientModeHooks.getOriginalOverrideView()(thisptr, setup);
     if (noZoom)
         setup->fov = 90.0f + globalContext->features->visuals.fov();

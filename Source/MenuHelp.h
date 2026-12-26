@@ -97,7 +97,6 @@ namespace menu_help
         { "Fake lag", "Enabled", "Holds back your commands and sends several at once, so others see you jump from place to place." },
         { "Fake lag", "Mode", "Static: always the limit. Adaptive: fewer the faster you are, the limit while standing. Random: another number for each packet." },
         { "Fake lag", "Limit", "The most commands that are held back at once." },
-        { "Indicators", "Show direction", "Draws the direction others see (white) and your real view, or with Desync your body (grey), around your player." },
 
         // ESP
         { "Entities", "", "Choose what the settings on the right are for. Drag one onto another to copy its settings." },
@@ -168,8 +167,8 @@ namespace menu_help
         { "Camera", "FOV", "How much you see at once, added to what the game uses. 0 changes nothing." },
         { "Camera", "Zoom", "Zooms in with every weapon as soon as it is on. The key zooms out and in again. Without a key it stays zoomed in." },
         { "Camera", "Thirdperson", "Shows you from behind. The key switches it, without a key it is always on." },
-        { "Camera", "Distance", "How far behind you the camera is in thirdperson." },
-        { "Camera", "Thirdperson AA", "Shows your anti-aim angles on your model in thirdperson." },
+        { "Camera", "Distance", "How far behind you the camera is in thirdperson. It moves closer if a wall is in the way." },
+        { "Camera", "Thirdperson AA", "Turns your own model in thirdperson the way your anti-aim shows it to others." },
         { "Viewmodel", "Viewmodel FOV", "How big your hands and the weapon look. Higher moves them away, 0 changes nothing." },
         { "Viewmodel", "No hands", "Hides your hands." },
         { "Viewmodel", "No sleeves", "Hides your sleeves." },
@@ -193,7 +192,7 @@ namespace menu_help
         { "Movement", "Auto strafe", "Steers in the air for you: hold a direction and you gain speed that way." },
         { "Movement", "Strafe angle", "How far to the side it pushes. auto is the fastest, lower is slower and calmer." },
         { "Movement", "Edge Jump", "Hold the key and you jump at the last moment when you run over an edge." },
-        { "Movement", "Slowwalk", "Hold the key to walk so slowly that you shoot nearly as well as standing." },
+        { "Movement", "Slowwalk", "Hold the key to walk so slowly that you shoot nearly as well as standing. With Ctrl as the key you walk upright, and only crouch while you stand still or jump." },
         { "Movement", "Auto peek", "Hold the key where you are safe, then walk out. After you shoot, or when you let go of the movement keys, you run back to that place. You stay there until the weapon can fire again." },
         { "Movement", "Backtrack peek", "Stand just behind your corner, with no arm sticking out, and hold the key. When an enemy shows up and goes back, you step out just far enough to shoot where they were and run back. It waits for a moment in which they shouldn't see you. Only shots that should kill are taken (or that do the Override damage while its key is held), nearly always the head. Needs Backtrack and Auto shot." },
         { "Movement", "Fake crouch", "Fake duck: while the key is held, or always without a key, you bob between standing and crouching, but others only see you crouched. Works on the ground and replaces fake lag while it is on." },
