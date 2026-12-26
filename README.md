@@ -38,7 +38,7 @@ It is meant for legacy community servers without VAC. Loading it on a server wit
 ## Install
 
 1. Download [`NoriLoader.exe`](https://github.com/Plyxen/nori/releases/latest/download/NoriLoader.exe).
-2. In Steam, right-click the game, open **Properties** and add `-allow_third_party_software` to the end of the **launch options**, with a space before it. Without it the game only loads DLLs signed by somebody Valve trusts, and Nori isn't. If the game is already open, restart it.
+2. In Steam, right-click the game, open **Properties** and put `-allow_third_party_software` at the start of the **launch options**, with a space after it. At the end it can get lost: Steam cuts them off after 256 characters. Without it the game only loads DLLs signed by somebody Valve trusts, and Nori isn't. If the game is already open, restart it.
 3. Start the loader, before or after the game. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases) and downloads it as `Nori.dll` if it is new. The game shows up in the window on its own, press **inject** once it is ready. The loader updates itself the same way. `NoriLoader.exe --check` only prints what it sees.
 4. In the game, `INSERT` opens the menu. Rest the mouse on a setting to read what it does.
 
@@ -113,7 +113,7 @@ The last two have names of other players in them, so don't post them publicly.
 
 ## Something goes wrong
 
-**The loader says "launch option missing" or "the game could not load Nori.dll".** Add `-allow_third_party_software` to the launch options of the game (step 2 of [Install](#install)) and restart it. **copy the option** in the loader copies it. `-insecure` works too, but then you can't join servers with VAC. If the option is there and it still fails, look whether an antivirus blocks the file.
+**The loader says "launch option missing" or "the game could not load Nori.dll".** Add `-allow_third_party_software` to the start of the launch options of the game (step 2 of [Install](#install)) and restart it. Look whether all of it is still there, Steam cuts them off after 256 characters. **copy the option** in the loader copies it. `-insecure` works too, but then you can't join servers with VAC. If the option is there and it still fails, look whether an antivirus blocks the file.
 
 **Anything else:** please send the file of that day from the `logs` folder next to the DLL (or from `Documents\Nori\logs` if the DLL's folder can't be written to), say which version you use and what you did.
 

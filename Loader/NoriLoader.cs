@@ -722,7 +722,7 @@ static class Program
             try
             {
                 Clipboard.SetText(" " + LaunchOption + " "); // the spaces keep it apart from the options that are there already
-                Say("copied. in steam: right-click the game, properties, launch options. paste it at the end and restart the game", Green);
+                Say("copied. in steam: right-click the game, properties, launch options. paste it in front of the others and restart the game", Green);
             }
             catch (ExternalException) { Say("could not copy it, another program uses the clipboard. try again", Yellow); }
         }
