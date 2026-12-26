@@ -512,7 +512,6 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
     Target best;
 
-    constexpr float almostTooOld = 0.025f; // the bullet needs a moment to the server, which then may not accept the oldest positions any more
     // the three ways the body can be turned, see resolver::Sides
     std::array<Pose, 3> sidePoses;
     const resolver::Player* resolved = nullptr; // set if the poses are known
@@ -524,7 +523,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         const float limit = entity.getMaxDesyncAngle();
         const auto exact = resolved->exactUpdate();
         // the server doesn't go back to an update that is too old, see below
-        const auto origin = exact && backtrack.valid(engineInterfaces.getEngine(), memory, exact->simulationTime - almostTooOld) ? backtrack.originAt(index, exact->simulationTime) : std::nullopt;
+        const auto origin = exact && backtrack.valid(engineInterfaces.getEngine(), memory, exact->simulationTime) ? backtrack.originAt(index, exact->simulationTime) : std::nullopt;
         const float viewYaw = origin ? exact->eyeYaw : entity.eyeAngles().y;
         for (const int side : { -1, 0, 1 }) {
             const auto turnedPose = [&](float eyeYaw) noexcept -> std::optional<Pose> {
@@ -906,7 +905,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     if (line == Line::Good)
                         break;
                     const auto& record = records[recordIndex];
-                    if (backtrack.valid(engineInterfaces.getEngine(), memory, record.simulationTime - arrival - almostTooOld))
+                    if (backtrack.valid(engineInterfaces.getEngine(), memory, record.simulationTime - arrival))
                         line = (std::max)(line, lineTo(makePose(record.matrix, const_cast<csgo::StudioHitboxSet&>(hitboxSet), record.simulationTime)));
                 }
                 // Where the line just comes free of the corner, a bullet that drifts a little gets stuck in it. So go on
@@ -999,7 +998,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         bool found = false;
         int poseNumber = 0;
         auto oldest = records->size() - 1;
-        while (oldest > records->size() / 2 && !backtrack.valid(engine, memory, (*records)[oldest].simulationTime - almostTooOld))
+        while (oldest > records->size() / 2 && !backtrack.valid(engine, memory, (*records)[oldest].simulationTime))
             --oldest;
         for (const auto recordIndex : { oldest, records->size() / 2 }) {
             const auto& record = (*records)[recordIndex];
@@ -1065,7 +1064,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const float newestUpdate = csgo::Entity::from(retSpoofGadgets->client, best.entity).simulationTime();
     const float standingFor = best.pose.simulationTime < 0.0f && backtrack.packetsInTime() ? backtrack.drawnTime() - newestUpdate : -1.0f;
     const bool standsOnUpdate = standingFor >= 0.0f;
-    const bool updateTooOld = standsOnUpdate && !backtrack.valid(engineInterfaces.getEngine(), memory, newestUpdate - almostTooOld);
+    const bool updateTooOld = standsOnUpdate && !backtrack.valid(engineInterfaces.getEngine(), memory, newestUpdate);
     const bool waitForNext = updateTooOld && standingFor < 0.3f && backtrack.valid(engineInterfaces.getEngine(), memory, backtrack.drawnTime());
 
     const bool jumpingAway = best.pose.simulationTime < 0.0f ? backtrack.jumpingAway(best.index, now) : backtrack.jumpsBefore(best.index, now);
