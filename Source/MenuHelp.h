@@ -95,7 +95,7 @@ namespace menu_help
         { "Spin", "Spinbot", "Looks down and turns all the time. Replaces Pitch and Yaw." },
         { "Spin", "Spin speed", "Degrees for each tick. Below 0 it turns the other way." },
         { "Fake lag", "Enabled", "Holds back your commands and sends several at once, so others see you jump from place to place." },
-        { "Fake lag", "Mode", "Static: always the limit. Adaptive: fewer the faster you are, the limit while standing. Random: another number for each packet." },
+        { "Fake lag", "Mode", "Static: always the limit. Adaptive: up to the limit while you move, fewer when you are very fast, none while standing. Random: another number for each packet." },
         { "Fake lag", "Limit", "The most commands that are held back at once." },
 
         // ESP
