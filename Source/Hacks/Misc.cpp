@@ -2082,8 +2082,14 @@ void Misc::recordEnemyUpdates(csgo::FrameStage stage) noexcept
             update.legsRate = legs->rate;
             update.legsWeight = legs->weight;
             update.legsCycle = legs->cycle;
+            update.strafeWeight = legs[1].weight;
         }
 #endif
+        update.duckAmount = entity.duckAmount();
+        if (const auto weapon = csgo::Entity::from(retSpoofGadgets->client, entity.getActiveWeapon()); weapon.getPOD() != nullptr) {
+            if (const auto weaponData = weapon.getWeaponData())
+                update.maxSpeed = entity.isScoped() ? weaponData->maxSpeedAlt : weaponData->maxSpeed;
+        }
         enemyUpdates[i].add(update, memory.globalVars->intervalPerTick);
     }
 }

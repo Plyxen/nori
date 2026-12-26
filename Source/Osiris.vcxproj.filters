@@ -397,6 +397,9 @@
     <ClInclude Include="Hacks\WorldFilter.h">
       <Filter>Hacks</Filter>
     </ClInclude>
+    <ClInclude Include="Hacks\LegsSide.h">
+      <Filter>Hacks</Filter>
+    </ClInclude>
     <ClInclude Include="Hacks\LagJump.h">
       <Filter>Hacks</Filter>
     </ClInclude>
