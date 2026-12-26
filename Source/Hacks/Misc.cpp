@@ -1619,7 +1619,7 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
     if (afterShot.sendSoon(netChannel->chokedPackets))
         return;
 
-    const int limit = std::clamp(miscConfig.fakeLagLimit, 1, fake_lag::most);
+    const int limit = fake_lag::limitFor(miscConfig.fakeLagLimit, autoPeekState.active);
     int chokeLimit{ 0 };
 
     switch (miscConfig.fakeLagMode) {
