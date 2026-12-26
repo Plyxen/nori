@@ -284,6 +284,21 @@ void Chams::applyChams(const std::array<ChamsLayer, 7>& chams, int health, csgo:
     }
 }
 
+void Chams::useAllyLook() noexcept
+{
+    auto& layers = chamsMaterials[static_cast<std::size_t>(ChamsCategory::Allies)].materials;
+    layers = {};
+
+    layers[0].enabled = true; // through walls
+    layers[0].ignorez = true;
+    layers[0].material = ChamsMaterial::Flat;
+    layers[0].color.recolor(theme::ally);
+    layers[0].color.color[3] = 0.3f;
+
+    layers[1].enabled = true;
+    layers[1].color.recolor(theme::ally);
+}
+
 void Chams::useThemeColors() noexcept
 {
     for (std::size_t i = 0; i < chamsMaterials.size(); ++i) {
@@ -291,7 +306,7 @@ void Chams::useThemeColors() noexcept
             switch (category) {
             using enum ChamsCategory;
             case Enemies: return throughWalls ? theme::dim : theme::strong;
-            case Allies: return theme::faint;
+            case Allies: return theme::ally;
             case Planting: return theme::red;
             case Defusing: return theme::green;
             case Weapons: return theme::dim;

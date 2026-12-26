@@ -373,6 +373,19 @@
     "Slowwalk key": "LCTRL"
   },
   "ESP": {
+    "Allies": {
+      "All": {
+        "Enabled": true,
+        "Marker": {
+          "Enabled": true
+        },
+        "Name": {
+          "Alpha": 1.0,
+          "Color": "#4da3ff",
+          "Enabled": true
+        }
+      }
+    },
     "Enemies": {
       "All": {
         "Enabled": true,
@@ -419,14 +432,40 @@
     }
   },
   "Chams": {
-    "LocalPlayer": {
+    "Allies": {
+      "Materials": [
+        {
+          "Color": {
+            "Alpha": 0.3,
+            "Color": "#4da3ff"
+          },
+          "Enabled": true,
+          "Ignore-Z": true,
+          "Material": "Flat"
+        },
+        {
+          "Color": {
+            "Alpha": 1.0,
+            "Color": "#4da3ff"
+          },
+          "Enabled": true
+        },
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    "Backtrack": {
       "Materials": [
         {
           "Enabled": true,
-          "Material": "Normal",
+          "Ignore-Z": true,
+          "Material": "Flat",
           "Color": {
-            "Color": "#de7f89",
-            "Alpha": 1.0
+            "Color": "#808080",
+            "Alpha": 0.4
           }
         },
         {},
@@ -460,15 +499,14 @@
         {}
       ]
     },
-    "Backtrack": {
+    "LocalPlayer": {
       "Materials": [
         {
           "Enabled": true,
-          "Ignore-Z": true,
-          "Material": "Flat",
+          "Material": "Normal",
           "Color": {
-            "Color": "#808080",
-            "Alpha": 0.4
+            "Color": "#de7f89",
+            "Alpha": 1.0
           }
         },
         {},

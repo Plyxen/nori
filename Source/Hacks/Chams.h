@@ -78,6 +78,7 @@ public:
     }
 
     void useThemeColors() noexcept;
+    void useAllyLook() noexcept;
 
 private:
     [[nodiscard]] bool keysAllow() const noexcept;

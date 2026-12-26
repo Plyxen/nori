@@ -358,6 +358,19 @@
     "Prepare revolver": true
   },
   "ESP": {
+    "Allies": {
+      "All": {
+        "Enabled": true,
+        "Marker": {
+          "Enabled": true
+        },
+        "Name": {
+          "Alpha": 1.0,
+          "Color": "#4da3ff",
+          "Enabled": true
+        }
+      }
+    },
     "Enemies": {
       "All": {
         "Enabled": true,
@@ -404,6 +417,50 @@
     }
   },
   "Chams": {
+    "Allies": {
+      "Materials": [
+        {
+          "Color": {
+            "Alpha": 0.3,
+            "Color": "#4da3ff"
+          },
+          "Enabled": true,
+          "Ignore-Z": true,
+          "Material": "Flat"
+        },
+        {
+          "Color": {
+            "Alpha": 1.0,
+            "Color": "#4da3ff"
+          },
+          "Enabled": true
+        },
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    "Backtrack": {
+      "Materials": [
+        {
+          "Enabled": true,
+          "Ignore-Z": true,
+          "Material": "Flat",
+          "Color": {
+            "Color": "#808080",
+            "Alpha": 0.4
+          }
+        },
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ]
+    },
     "Enemies": {
       "Materials": [
         {
@@ -420,25 +477,6 @@
           "Material": "Flat",
           "Health based": true
         },
-        {},
-        {},
-        {},
-        {},
-        {}
-      ]
-    },
-    "Backtrack": {
-      "Materials": [
-        {
-          "Enabled": true,
-          "Ignore-Z": true,
-          "Material": "Flat",
-          "Color": {
-            "Color": "#808080",
-            "Alpha": 0.4
-          }
-        },
-        {},
         {},
         {},
         {},

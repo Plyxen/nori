@@ -52,6 +52,7 @@ public:
     const auto& getSkins() const noexcept { return skins; }
 
     void useThemeColors() noexcept; // on everything drawn in the game
+    void useAllyLook() noexcept; // blue and without a box, so that nobody takes them for enemies
     void logSettings() noexcept; // writes the current settings to the shot log
     void logChangedSettings() noexcept; // ... only what was changed since then
 

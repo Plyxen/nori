@@ -107,6 +107,8 @@ namespace menu_help
         { "Settings", "Snapline", "A line from the edge of the screen or the crosshair to it. Click the color to change it." },
         { "Settings", "Box", "A frame around it. Click the color to change it, and ... for the shape and a filling." },
         { "Settings", "Name", "Its name above it." },
+        { "Settings", "Blue ally look", "Teammates get a blue arrow, a blue name and a blue model, and no box, so you can't take them for enemies. Replaces your ESP and chams settings for allies. Save the config to keep it." },
+        { "Settings", "Marker", "A filled arrow above the head that points down at the player. Made for teammates." },
         { "Settings", "Weapon", "The weapon the player has in hand." },
         { "Settings", "Distance", "How far away the player is, in meters." },
         { "Settings", "Flash Duration", "A circle above the head that shows how blinded the player still is." },

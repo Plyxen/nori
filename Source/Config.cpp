@@ -274,6 +274,7 @@ static void from_json(Config& config, const json& j, Player& p)
     read<value_t::object>(j, "Health Bar", p.healthBar);
     read<value_t::object>(j, "Skeleton", p.skeleton);
     read<value_t::object>(j, "Head Box", p.headBox);
+    read<value_t::object>(j, "Marker", p.marker);
 }
 
 static void from_json(const json& j, Config::Aimbot& a)
@@ -493,6 +494,7 @@ static void to_json(json& j, const Player& o, const Player& dummy = {})
     WRITE("Health Bar", healthBar);
     WRITE("Skeleton", skeleton);
     WRITE("Head Box", headBox);
+    WRITE("Marker", marker);
 }
 
 static void to_json(json& j, const Weapon& o, const Weapon& dummy = {})
@@ -918,6 +920,20 @@ bool Config::keepOldSkins(const std::u8string& name, const json& config, bool us
     return writeFile(file, *old);
 }
 
+void Config::useAllyLook() noexcept
+{
+    auto& ally = streamProofESP.allies["All"];
+    const auto font = ally.font;
+    ally = Player{};
+    ally.font = font;
+    ally.enabled = true;
+    ally.marker.enabled = true;
+    ally.name.enabled = true;
+    ally.name.asColor4().recolor(theme::ally);
+
+    features.chams.useAllyLook();
+}
+
 void Config::useThemeColors() noexcept
 {
     const auto useDefaults = [](Shared& item, const Shared& defaults, const ThemeColor& shapes) noexcept {
@@ -941,7 +957,11 @@ void Config::useThemeColors() noexcept
         }
     };
     usePlayerDefaults(streamProofESP.enemies, theme::strong);
-    usePlayerDefaults(streamProofESP.allies, theme::faint);
+    usePlayerDefaults(streamProofESP.allies, theme::ally);
+    for (auto& [_, player] : streamProofESP.allies) {
+        player.name.asColor4().recolor(theme::ally);
+        player.marker.asColor4().recolor(theme::ally);
+    }
 
     for (auto& [_, weapon] : streamProofESP.weapons) {
         useDefaults(weapon, Weapon{}, theme::dim);

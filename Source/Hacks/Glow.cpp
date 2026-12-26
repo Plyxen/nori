@@ -320,7 +320,7 @@ void Glow::resetConfig() noexcept
 void Glow::useThemeColors() noexcept
 {
     for (auto& [name, glow] : playerGlowConfig) {
-        const auto& color = name == "Allies" ? theme::faint : name == "Planting" ? theme::red : name == "Defusing" ? theme::green : theme::strong;
+        const auto& color = name == "Allies" ? theme::ally : name == "Planting" ? theme::red : name == "Defusing" ? theme::green : theme::strong;
         glow.all.recolor(color);
         glow.visible.recolor(color);
         glow.occluded.recolor(name == "Enemies" ? theme::dim : color);

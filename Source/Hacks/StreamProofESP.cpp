@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "StreamProofESP.h"
+#include "TeamMarker.h"
 
 #include <imgui/imgui.h>
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -316,9 +317,14 @@ static void renderPlayerBox(const Memory& memory, const Config& configGlobal, co
 
     FontPush font{ configGlobal, config.font.name, playerData.distanceToLocal };
 
+    if (config.marker.enabled) {
+        const auto color = Helpers::calculateColor(memory.globalVars->realtime, config.marker.asColor4());
+        offsetMins.y -= team_marker::draw(*drawList, { (bbox.min.x + bbox.max.x) / 2, bbox.min.y }, playerData.distanceToLocal, color, shadowOf(color));
+    }
+
     if (config.name.enabled) {
         const auto name = playerData.cheat ? playerData.name + " [" + playerData.cheat + "]" : playerData.name;
-        const auto nameSize = renderText(memory, playerData.distanceToLocal, config.textCullDistance, config.name.asColor4(), name.c_str(), { (bbox.min.x + bbox.max.x) / 2, bbox.min.y - 2 });
+        const auto nameSize = renderText(memory, playerData.distanceToLocal, config.textCullDistance, config.name.asColor4(), name.c_str(), { (bbox.min.x + bbox.max.x) / 2, bbox.min.y + offsetMins.y - 2 });
         offsetMins.y -= nameSize.y + 2;
     }
 
@@ -838,6 +844,10 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
         auto& sharedConfig = getConfigShared(currentCategory, currentItem);
 
         rice::toggle("Enabled", &sharedConfig.enabled);
+        if (currentCategory == 1 && rice::button("Blue ally look", 25.0f)) {
+            config.useAllyLook();
+            currentItem = "All";
+        }
         rice::row("Font");
         if (ImGui::BeginCombo("##Font", config.getSystemFonts()[sharedConfig.font.index].c_str())) {
             for (size_t i = 0; i < config.getSystemFonts().size(); i++) {
@@ -881,6 +891,7 @@ void StreamProofESP::drawGUI(Config& config, bool contentOnly) noexcept
         if (currentCategory < 2) {
             auto& playerConfig = getConfigPlayer(currentCategory, currentItem);
 
+            ImGuiCustom::colorPicker("Marker", playerConfig.marker);
             ImGuiCustom::colorPicker("Weapon", playerConfig.weapon);
             ImGuiCustom::colorPicker("Distance", playerConfig.distance);
             ImGuiCustom::colorPicker("Flash Duration", playerConfig.flashDuration);

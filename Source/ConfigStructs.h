@@ -26,6 +26,7 @@ namespace theme
     constexpr ThemeColor faint = grey(128);
     constexpr ThemeColor red = rgb(222, 127, 137);
     constexpr ThemeColor green = rgb(114, 187, 142);
+    constexpr ThemeColor ally = rgb(77, 163, 255); // nothing about enemies is blue, their health goes from green to red
 }
 
 #pragma pack(push, 1)
@@ -171,6 +172,7 @@ struct Player : Shared {
     HealthBar healthBar;
     ColorToggleThickness skeleton;
     Box headBox;
+    ColorToggle marker{ theme::ally };
 
     using Shared::operator=;
 };
