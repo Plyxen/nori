@@ -65,7 +65,8 @@ public:
     // Call often. Returns true when it starts or stops being stuck.
     [[nodiscard]] bool update(std::string_view onServer, std::string_view wanted, float now) noexcept
     {
-        const bool moves = onServer != last || onServer == wanted;
+        const bool moves = !looked || onServer != last || onServer == wanted;
+        looked = true;
         if (moves || now < since) {
             last = onServer;
             since = now;
@@ -81,6 +82,7 @@ private:
 
     std::string last;
     float since = 0.0f;
+    bool looked = false;
     bool stuck = false;
 };
 

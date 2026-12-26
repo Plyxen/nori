@@ -180,6 +180,9 @@ public:
             known[index] = { NeverloseSigns::name, userId };
     }
 
+    // Together with the profiles. Who still sends messages is recognised again after a few of them.
+    void forget() noexcept { *this = { }; }
+
     // Many send nothing for minutes, so it stays until they leave or show another cheat
     [[nodiscard]] const char* cheatOf(int index, int userId) const noexcept
     {

@@ -2746,6 +2746,10 @@ void Misc::updateProfiles() noexcept
         profilesHere = { };
         profileWatchers = { };
         profiles.clear();
+        {
+            GameData::Lock lock;
+            cheat_revealer::players.forget();
+        }
         profilesChanged = true;
         saveProfiles();
     }
