@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -18,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 static class Program
 {
@@ -45,8 +46,13 @@ static class Program
     static extern IntPtr GetModuleHandle(string name);
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr h, int what, IntPtr buf, int size, out int needed);
 
-    internal enum GameState { Starting, Ready, Loaded, NoAccess }
+    // Blocked: ready, but the game was started without LaunchOption
+    internal enum GameState { Starting, Ready, Loaded, NoAccess, Blocked }
 
     internal class Game
     {
@@ -76,6 +82,43 @@ static class Program
         return false;
     }
 
+    // Valve's switch for letting other software into the game. Without it (and without -insecure) the game only loads DLLs
+    // that are signed by somebody it trusts, and Nori isn't.
+    internal const string LaunchOption = "-allow_third_party_software";
+
+    static string CommandLine(IntPtr process)
+    {
+        const int commandLine = 60, size = 0x10010; // the longest one Windows allows and what is in front of it
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            int needed;
+            if (NtQueryInformationProcess(process, commandLine, buffer, size, out needed) != 0) return null;
+            int letters = (ushort)Marshal.ReadInt16(buffer) / 2;
+            return letters == 0 ? "" : Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), letters);
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    // Only says yes if the option is missing and the game really watches the files it opens. Windows has ntdll.dll at the same
+    // place in all 32-bit programs, so the start of the function can be compared with the one in here.
+    static bool BlocksNori(int pid)
+    {
+        IntPtr h = OpenProcess(0x1010, false, pid); // read memory, query limited information
+        if (h == IntPtr.Zero) return false;
+        try
+        {
+            var line = CommandLine(h);
+            if (line == null || Regex.IsMatch(line, @"(^|[\s""])-(allow_third_party_software|insecure)([\s""]|$)", RegexOptions.IgnoreCase)) return false;
+            IntPtr open = GetProcAddress(GetModuleHandle("ntdll.dll"), "NtOpenFile"), read;
+            byte[] here = new byte[5], there = new byte[5];
+            if (open == IntPtr.Zero || !ReadProcessMemory(h, open, there, (IntPtr)there.Length, out read)) return false;
+            Marshal.Copy(open, here, 0, here.Length);
+            return !here.SequenceEqual(there);
+        }
+        finally { CloseHandle(h); }
+    }
+
     static Game Look(Process process)
     {
         var game = new Game { Pid = process.Id };
@@ -100,7 +143,7 @@ static class Program
             }
             DateTime since;
             if (!almostReadySince.TryGetValue(game.Pid, out since)) almostReadySince[game.Pid] = since = DateTime.UtcNow;
-            if (browser || DateTime.UtcNow - since >= WithoutBrowser) game.State = GameState.Ready;
+            if (browser || DateTime.UtcNow - since >= WithoutBrowser) game.State = BlocksNori(game.Pid) ? GameState.Blocked : GameState.Ready;
         }
         catch (Win32Exception e)
         {
@@ -127,7 +170,7 @@ static class Program
     {
         var games = FindGames();
         if (games.Count == 0) Console.WriteLine("csgo.exe is not running.");
-        foreach (var game in games) Console.WriteLine("csgo.exe pid " + game.Pid + " in \"" + game.Folder + "\": " + game.State);
+        foreach (var game in games) Console.WriteLine("csgo.exe pid " + game.Pid + " in \"" + game.Folder + "\": " + game.State + (game.State == GameState.Blocked ? ", started without " + LaunchOption : ""));
     }
 
     static string Token()
@@ -622,6 +665,7 @@ static class Program
                         if (!known) Say("found csgo.exe " + game.Pid);
                         if (known && before == game.State) continue;
                         if (game.State == GameState.Ready) Say(before == GameState.Loaded ? "nori was unhooked from " + game.Pid : game.Pid + " is ready");
+                        if (game.State == GameState.Blocked) Say(game.Pid + " was started without " + LaunchOption + ", so it won't load nori", Yellow);
                         if (game.State == GameState.NoAccess) Say("can't look into " + game.Pid + ". if the game runs as administrator, start the loader as administrator too", Yellow);
                         if (game.State == GameState.Loaded && !known) Say("nori is already in " + game.Pid);
                     }
@@ -634,10 +678,10 @@ static class Program
                     {
                         if (Injecting || started < injectedAt) return; // looked before Nori was in there
                         Found = games;
-                        // stay on the chosen one while it runs, otherwise the first one Nori isn't in
+                        // stay on the chosen one while it runs, otherwise the first one that is ready, or at least without Nori
                         if (!games.Exists(g => g.Pid == SelectedPid))
                         {
-                            var free = games.Find(g => g.State != GameState.Loaded) ?? (games.Count > 0 ? games[0] : null);
+                            var free = games.Find(g => g.State == GameState.Ready) ?? games.Find(g => g.State != GameState.Loaded) ?? (games.Count > 0 ? games[0] : null);
                             SelectedPid = free != null ? free.Pid : 0;
                         }
                     });
@@ -673,6 +717,16 @@ static class Program
             });
         }
 
+        void CopyLaunchOption()
+        {
+            try
+            {
+                Clipboard.SetText(" " + LaunchOption + " "); // the spaces keep it apart from the options that are there already
+                Say("copied. in steam: right-click the game, properties, launch options. paste it in front of the others and restart the game", Green);
+            }
+            catch (ExternalException) { Say("could not copy it, another program uses the clipboard. try again", Yellow); }
+        }
+
         // ---- what is going on ----
 
         Game Selected() { return Found.Find(g => g.Pid == SelectedPid); }
@@ -696,6 +750,7 @@ static class Program
             switch (game.State)
             {
                 case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = "press inject to load nori into the game.", Button = "inject", Color = FgStrong, Click = StartInject };
+                case GameState.Blocked: return new Status { Word = "blocked", Title = "cs:go won't let nori in", Text = "its launch options need " + LaunchOption + ".", Button = "copy the option", Color = Yellow, Click = CopyLaunchOption };
                 case GameState.Loaded: return new Status { Word = "loaded", Title = "nori is loaded", Text = "you can close this window. insert opens the menu in the game.", Button = "injected", Color = FgStrong };
                 case GameState.NoAccess: return new Status { Word = "error", Title = "no access to cs:go", Text = "the game runs as administrator, so start the loader like that too.", Button = "inject", Color = Red };
                 default: return new Status { Word = "waiting", Title = "cs:go is starting", Text = "you can inject once the main menu is there.", Button = "inject", Color = FgStrong };
@@ -859,6 +914,7 @@ static class Program
             {
                 case GameState.Ready: color = Green; return "main menu reached, ready";
                 case GameState.Loaded: color = FgStrong; return "nori is loaded";
+                case GameState.Blocked: color = Yellow; return "launch option missing";
                 case GameState.NoAccess: color = Red; return "no access";
                 default: color = Yellow; return "still starting";
             }
@@ -1036,6 +1092,7 @@ static class Program
                     TryDelete(OldExePath);
                     if (File.Exists(OldExePath)) Thread.Sleep(100);
                 }
+            else TryDelete(OldExePath); // the one before was still closing back then
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2 (GitHub requires it)
             SetProcessDPIAware();
             Application.EnableVisualStyles();
@@ -1091,7 +1148,7 @@ static class Program
             bool finished = wait == 0 && GetExitCodeThread(th, out result);
             CloseHandle(th);
             if (wait != 0) { err = "the game did not answer within 10 seconds. Look in the game whether the menu opens with INSERT"; return false; }
-            if (!finished || result == 0) { err = "the game could not load " + Path.GetFileName(dll) + ". Is the file complete, and not blocked by an antivirus?"; return false; }
+            if (!finished || result == 0) { err = "the game could not load " + Path.GetFileName(dll) + ". is " + LaunchOption + " in the launch options of the game? if it is, an antivirus may block the file"; return false; }
             return true;
         }
         finally { CloseHandle(h); }
