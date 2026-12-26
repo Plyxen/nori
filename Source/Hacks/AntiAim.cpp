@@ -209,8 +209,10 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         watchShots(clientInterfaces, engineInterfaces, memory);
 
     newPacket = startOfPacket;
-    if (startOfPacket) // others only see the angles of the last command in a packet
+    if (startOfPacket) { // others only see the angles of the last command in a packet
         jitterToggle = !jitterToggle;
+        packetJitter = randomYawJitter ? std::uniform_real_distribution<float>{ -1.0f, 1.0f }(random) : jitterToggle ? 1.0f : -1.0f;
+    }
 
     const int pitchMode = spinbot ? PITCH_DOWN : pitch;
     if (pitchMode == PITCH_DOWN)
@@ -252,7 +254,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         fakeYaw = baseYaw + yawOffset;
         break;
     default: // backward
-        fakeYaw += jitterToggle ? yawJitter : -yawJitter;
+        fakeYaw += packetJitter * yawJitter;
         break;
     }
 
@@ -438,6 +440,8 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
     if (yaw == YAW_BACKWARD || yaw == YAW_AT_TARGET) {
         rice::row("Yaw jitter");
         ImGui::SliderFloat("##Yaw jitter", &yawJitter, 0.0f, 90.0f, "%.0f deg");
+        if (yawJitter > 0.0f)
+            rice::toggle("Random yaw jitter", &randomYawJitter);
     }
     rice::toggle("At targets", &atTargets);
     rice::toggle("Freestanding", &freestanding);

@@ -68,6 +68,7 @@ public:
         configurator("Spin speed", spinSpeed).def(35.0f);
         configurator("At targets", atTargets).def(false);
         configurator("Yaw jitter", yawJitter).def(0.0f);
+        configurator("Random yaw jitter", randomYawJitter).def(false);
         configurator("Freestanding", freestanding).def(false);
         configurator("Desync", desync).def(false);
         configurator("Desync side", desyncSide).def(SIDE_LEFT);
@@ -127,6 +128,7 @@ private:
 
     bool atTargets = false;
     float yawJitter = 0.0f;
+    bool randomYawJitter = false; // anywhere in between instead of one side and then the other
     bool freestanding = false;
     bool desync = false;
     int desyncSide = SIDE_LEFT;
@@ -157,6 +159,7 @@ private:
     float spinAngle = 0.0f;
     int spinCommands = 0;
     bool jitterToggle = false;
+    float packetJitter = 0.0f; // of the view in this packet, -1 to 1
     bool newPacket = false; // this command is the first of one
     std::minstd_rand random{ std::random_device{ }() };
     ServerBody::Place randomBody;

@@ -81,6 +81,7 @@ namespace menu_help
         { "Anti-aim", "Yaw", "The direction others see you face. Backward hides the head behind the body. Sideways switches between left and right, Jitter between two sides with the offset below. Spin turns all the time, At target turns your back to the enemy closest to your crosshair, Static stays at the offset." },
         { "Anti-aim", "Yaw offset", "Only for Static and Jitter: how far Static is turned, and how far Jitter goes to each side." },
         { "Anti-aim", "Yaw jitter", "Switches this far to the left and right in turn, with Backward and At target. 0 turns it off." },
+        { "Anti-aim", "Random yaw jitter", "Looks somewhere else in every packet instead of left and right in turn, so nobody can tell where your head will be when their bullet arrives." },
         { "Anti-aim", "At targets", "Measures the yaw from the enemy closest to your crosshair instead of from your view." },
         { "Anti-aim", "Freestanding", "Next to a wall your head turns to it by itself, away from the enemy closest to your crosshair. It only counts walls that stop most of their bullet's damage. Your left and right keys come first." },
         { "Desync", "Desync", "Turns your body away from the yaw others see, up to 58 degrees. Holds back every other command to do it." },
