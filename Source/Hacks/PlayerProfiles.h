@@ -277,10 +277,10 @@ struct Watcher {
 
     int current = -1;       // index of the setup, -1 if not known
     int looks = 0;
-    int seen = 0;
+    int seen = 0;           // since they changed something
     int different = 0;
     bool known = false;     // did we see how they look?
-    resolver::Look look;    // the average of about the last ten looks
+    resolver::Look look;    // the average of about the last ten looks, the way that stands for this setup
 
     [[nodiscard]] bool settled() const noexcept { return seen >= enough; }
 
@@ -297,30 +297,18 @@ struct Watcher {
         looks = player.looks;
         known = true;
 
-        // The same config can look different from second to second, for some people much more than for others
-        const auto unusual = [](float now, float usual, float spread, float least) { return std::abs(now - usual) > (std::max)(least, 2.5f * std::sqrt((std::max)(spread, 0.0f))); };
-        const bool fits = seen < enough || !(unusual(player.look.jitter, look.jitter, jitterSpread, 20.0f) || unusual(player.look.held, look.held, heldSpread, 4.0f));
-        if (!fits) {
-            const float share = 1.0f / static_cast<float>(++different);
-            blend(newer, player.look, share);
-            if (different >= isAChange) {
-                different = 0;
-                look = newer;
-                seen = isAChange;
-                jitterSpread = heldSpread = 0.0f;
-                current = -1;
-                // most settings don't change the side, so without a better guess the old one stays, but we trust it less
-                const auto habits = expected(profile, look);
-                player.startOver(habits.results ? habits : player.habits());
-                return true;
-            }
-            return false;
+        if (!ways[active].fits(player.look)) {
+            newer.blend(player.look, 1.0f / static_cast<float>(++different));
+            return different >= isAChange && takeNewer(player, profile);
         }
-        if (different > 0) { // back again, so that belongs to the same config
+        if (different > 0) { // back again, so that belongs to the same way
             different = 0;
-            add(newer);
+            ways[active].add(newer.look);
         }
-        add(player.look);
+        ways[active].add(player.look);
+        seen = (std::min)(seen + 1, enough);
+        if (active == home)
+            look = ways[active].look;
 
         // until now we took the setup they used last
         if (seen >= 3 && !settled() && player.newResults() == 0 && player.shotsFired() == 0) {
@@ -331,30 +319,81 @@ struct Watcher {
     }
 
 private:
-    resolver::Look newer; // the average of the ones that don't fit
-    float jitterSpread = 0.0f, heldSpread = 0.0f; // variance
+    // One way somebody looks. The same config can look different from second to second, for some people much more than for
+    // others, and in one way while they hold an angle and in another one while they run.
+    struct Way {
+        resolver::Look look;
+        float jitterSpread = 0.0f, heldSpread = 0.0f; // variance
+        int count = 0;
 
-    static void blend(resolver::Look& average, const resolver::Look& other, float share) noexcept
-    {
-        if (share >= 1.0f) {
-            average = other;
-            return;
+        [[nodiscard]] bool fits(const resolver::Look& other) const noexcept
+        {
+            const auto usual = [](float now, float average, float spread, float least) { return std::abs(now - average) <= (std::max)(least, 2.5f * std::sqrt((std::max)(spread, 0.0f))); };
+            return count < enough || (usual(other.jitter, look.jitter, jitterSpread, 20.0f) && usual(other.held, look.held, heldSpread, 4.0f));
         }
-        average.pitch += (other.pitch - average.pitch) * share;
-        average.jitter += (other.jitter - average.jitter) * share;
-        average.held += (other.held - average.held) * share;
-        if (other.bodyBreak >= 0.0f)
-            average.bodyBreak = average.bodyBreak < 0.0f ? other.bodyBreak : average.bodyBreak + (other.bodyBreak - average.bodyBreak) * share;
-    }
 
-    void add(const resolver::Look& other) noexcept
+        void add(const resolver::Look& other) noexcept
+        {
+            count = (std::min)(count + 1, enough);
+            const float share = 1.0f / static_cast<float>(count);
+            const float jitter = other.jitter - look.jitter, held = other.held - look.held;
+            jitterSpread = (1.0f - share) * (jitterSpread + share * jitter * jitter);
+            heldSpread = (1.0f - share) * (heldSpread + share * held * held);
+            blend(other, share);
+        }
+
+        void blend(const resolver::Look& other, float share) noexcept
+        {
+            if (share >= 1.0f) {
+                look = other;
+                return;
+            }
+            look.pitch += (other.pitch - look.pitch) * share;
+            look.jitter += (other.jitter - look.jitter) * share;
+            look.held += (other.held - look.held) * share;
+            if (other.bodyBreak >= 0.0f)
+                look.bodyBreak = look.bodyBreak < 0.0f ? other.bodyBreak : look.bodyBreak + (other.bodyBreak - look.bodyBreak) * share;
+        }
+    };
+
+    std::array<Way, 4> ways;
+    int wayCount = 1;
+    int active = 0;
+    int home = 0;  // the one that look belongs to
+    Way newer;     // the looks that don't fit
+
+    // They look different for a while now. True if that is another config.
+    bool takeNewer(resolver::Player& player, const Profile& profile) noexcept
     {
-        seen = (std::min)(seen + 1, enough);
-        const float share = 1.0f / static_cast<float>(seen);
-        const float jitter = other.jitter - look.jitter, held = other.held - look.held;
-        jitterSpread = (1.0f - share) * (jitterSpread + share * jitter * jitter);
-        heldSpread = (1.0f - share) * (heldSpread + share * held * held);
-        blend(look, other, share);
+        different = 0;
+        const auto habits = expected(profile, newer.look);
+        // we know that their body does something else when they look like this
+        const auto theirs = habitOf(player.habits());
+        const bool otherHabit = theirs != Habit::Unclear && habitOf(habits) != Habit::Unclear && habitOf(habits) != theirs;
+
+        int way = 0;
+        while (way < wayCount && (way == active || !ways[way].look.similar(newer.look)))
+            ++way;
+        const bool usual = way < wayCount || std::any_of(profile.setups.begin(), profile.setups.end(), [&](const Setup& setup) { return setup.look.similar(newer.look); });
+        if (way == wayCount) {
+            if (wayCount < static_cast<int>(ways.size()))
+                ++wayCount;
+            else // the first one that isn't in use
+                for (way = 0; way == active || way == home; ++way) { }
+            ways[way] = newer;
+            ways[way].count = isAChange;
+        }
+        active = way;
+        if (usual && !otherHabit)
+            return false;
+
+        home = active;
+        look = ways[active].look;
+        seen = isAChange;
+        current = -1;
+        // most settings don't change the side, so without a better guess the old one stays, but we trust it less
+        player.startOver(habits.results ? habits : player.habits());
+        return true;
     }
 };
 
