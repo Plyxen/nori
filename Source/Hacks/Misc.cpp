@@ -196,7 +196,6 @@ struct MiscConfig {
     SpectatorList spectatorList;
     bool cheatRevealer = false;
     bool cheatSignature = false;
-    ImVec2 cheatRevealerPos{ 15.0f, 250.0f };
     bool playerProfiles = false;
     ImVec2 playerProfilesPos{ 15.0f, 500.0f };
     struct Watermark {
@@ -453,6 +452,10 @@ void Misc::slowwalk(csgo::UserCmd* cmd) noexcept
     if (!weaponData)
         return;
 
+    // Ctrl also crouches in the game. Walk upright with it, standing still it crouches as usual.
+    if (miscConfig.slowwalkKey == KeyBind::LCTRL && !fakeCrouching() && (cmd->forwardmove || cmd->sidemove))
+        cmd->buttons &= ~csgo::UserCmd::IN_DUCK;
+
     const float maxSpeed = (localPlayer.get().isScoped() ? weaponData->maxSpeedAlt : weaponData->maxSpeed) / 3;
 
     if (cmd->forwardmove && cmd->sidemove) {
@@ -575,38 +578,6 @@ void Misc::voiceMessage(const csgo::VoiceData& message) noexcept
 
     GameData::Lock lock;
     cheat_revealer::players.seen(index, info.userId, cheat, memory.globalVars->realtime);
-}
-
-void Misc::cheatRevealerList() noexcept
-{
-    if (!miscConfig.cheatRevealer)
-        return;
-
-    GameData::Lock lock;
-    const auto& players = GameData::players();
-    if (std::ranges::none_of(players, [](const auto& player) { return player.cheat != nullptr; }) && !gui->isOpen())
-        return;
-
-    if (miscConfig.cheatRevealerPos != ImVec2{}) {
-        ImGui::SetNextWindowPos(miscConfig.cheatRevealerPos);
-        miscConfig.cheatRevealerPos = {};
-    }
-    ImGui::SetNextWindowSizeConstraints({ 180.0f, 0.0f }, { 400.0f, 600.0f });
-    beginHudWindow("Cheat users", "cheat users", ImGuiWindowFlags_AlwaysAutoResize);
-
-    bool anybody = false;
-    for (const auto& player : players) {
-        if (!player.cheat)
-            continue;
-        anybody = true;
-        ImGui::TextUnformatted(player.name.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", player.cheat);
-    }
-    if (!anybody)
-        ImGui::TextDisabled("Nobody so far");
-
-    ImGui::End();
 }
 
 // Returns false if the game has no HUD at the moment.
@@ -1600,9 +1571,7 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
         return;
 
     // fake crouch (fake duck): choke the duck/un-duck alternation and send only the ducked tail command
-    if (miscConfig.fakeCrouch && (!miscConfig.fakeCrouchKey.isSet() || miscConfig.fakeCrouchKey.isDown())
-        && localPlayer && localPlayer.get().isAlive() && (localPlayer.get().flags() & 1)
-        && engineInterfaces.getEngine().isInGame()) {
+    if (fakeCrouching() && engineInterfaces.getEngine().isInGame()) {
         if (const auto netChannel = engineInterfaces.getEngine().getNetworkChannel(); netChannel) {
             sendPacket = sendPacket && netChannel->chokedPackets >= maxChokedCommands;
             return;
@@ -2092,8 +2061,17 @@ void Misc::recordEnemyUpdates(csgo::FrameStage stage) noexcept
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, localPlayer.get()))
             continue;
         const auto origin = entity.origin();
-        enemyUpdates[i].add({ .simulationTime = entity.simulationTime(), .yaw = entity.eyeAngles().y, .pitch = entity.eyeAngles().x, .lowerBodyYaw = entity.lby(),
-            .x = origin.x, .y = origin.y, .inAir = !entity.isOnGround(), .ducking = (entity.flags() & 2) != 0 }, memory.globalVars->intervalPerTick);
+        enemy_updates::Update update{ .simulationTime = entity.simulationTime(), .yaw = entity.eyeAngles().y, .pitch = entity.eyeAngles().x, .lowerBodyYaw = entity.lby(),
+            .x = origin.x, .y = origin.y, .inAir = !entity.isOnGround(), .ducking = (entity.flags() & 2) != 0, .speed = entity.velocity().length2D(), .moveYaw = entity.velocity().toAngle().y };
+#if IS_WIN32()
+        if (const auto legs = entity.legsLayer()) {
+            update.legs = legs->sequence;
+            update.legsRate = legs->rate;
+            update.legsWeight = legs->weight;
+            update.legsCycle = legs->cycle;
+        }
+#endif
+        enemyUpdates[i].add(update, memory.globalVars->intervalPerTick);
     }
 }
 
@@ -2364,7 +2342,7 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     if (const auto cheat = cheatOf(shot.target); !cheat.empty())
         shot.details += " | they use " + cheat;
     std::string keys;
-    for (const auto& [held, name] : { std::pair{ aim->bodyOnly, "body aim" }, { aim->overrideDamage, "damage override" }, { autoPeekState.active && !backtrackPeekHeld(), "auto peek" }, { autoPeekState.active && backtrackPeekHeld(), "backtrack peek" } }) {
+    for (const auto& [held, name] : { std::pair{ aim->bodyOnly, "body aim" }, { aim->overrideDamage, "damage override" }, { autoPeekState.active && !backtrackPeekHeld(), "auto peek" }, { autoPeekState.active && backtrackPeekHeld(), "backtrack peek" }, { fakeCrouching(), "fake crouch" } }) {
         if (held)
             keys += (keys.empty() ? " | keys: " : ", ") + std::string{ name };
     }
@@ -2862,15 +2840,21 @@ void Misc::drawEventLog(ImDrawList* drawList) noexcept
     }
 }
 
+bool Misc::fakeCrouching() const noexcept
+{
+    return miscConfig.fakeCrouch && (!miscConfig.fakeCrouchKey.isSet() || miscConfig.fakeCrouchKey.isDown())
+        && localPlayer && localPlayer.get().isAlive() && (localPlayer.get().flags() & 1);
+}
+
+float Misc::fakeCrouchViewOffset(float eyeHeight) const noexcept
+{
+    constexpr float standing = 64.0f, crouched = 46.0f;
+    return fakeCrouching() ? std::clamp(localPlayer.get().getAbsOrigin().z + standing - eyeHeight, 0.0f, standing - crouched) : 0.0f;
+}
+
 void Misc::fakeCrouch(csgo::UserCmd* cmd) noexcept
 {
-    if (!miscConfig.fakeCrouch)
-        return;
-
-    if (miscConfig.fakeCrouchKey.isSet() && !miscConfig.fakeCrouchKey.isDown())
-        return;
-
-    if (!localPlayer || !localPlayer.get().isAlive() || !(localPlayer.get().flags() & 1))
+    if (!fakeCrouching())
         return;
 
     const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();
@@ -3996,7 +3980,6 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Cheat signature", m.cheatSignature);
     read(j, "Player profiles", m.playerProfiles);
     read<value_t::object>(j, "Player profiles pos", m.playerProfilesPos);
-    read<value_t::object>(j, "Cheat revealer pos", m.cheatRevealerPos);
     read<value_t::object>(j, "Watermark", m.watermark);
     read<value_t::object>(j, "Offscreen Enemies", m.offscreenEnemies);
     read(j, "Fix animation LOD", m.fixAnimationLOD);
@@ -4168,8 +4151,6 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Player profiles", playerProfiles);
     if (const auto window = ImGui::FindWindowByName("Player profiles"))
         j["Player profiles pos"] = window->Pos;
-    if (const auto window = ImGui::FindWindowByName("Cheat users"))
-        j["Cheat revealer pos"] = window->Pos;
     WRITE("Watermark", watermark);
     WRITE("Offscreen Enemies", offscreenEnemies);
     WRITE("Fix animation LOD", fixAnimationLOD);

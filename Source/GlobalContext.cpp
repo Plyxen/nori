@@ -139,13 +139,11 @@ void GlobalContext::renderFrame()
         features->misc.drawAutoPeek(ImGui::GetBackgroundDrawList());
         features->misc.drawGrenadeWarnings(ImGui::GetBackgroundDrawList());
         features->misc.spectatorList();
-        features->misc.cheatRevealerList();
         features->misc.profileList();
         features->visuals.hitMarker(nullptr, ImGui::GetBackgroundDrawList());
         features->visuals.drawMolotovHull(ImGui::GetBackgroundDrawList());
         features->misc.watermark(*config);
         features->misc.drawEventLog(ImGui::GetBackgroundDrawList());
-        features->antiAim.drawVisuals(ImGui::GetBackgroundDrawList(), ClientInterfaces{ retSpoofGadgets->client, *clientInterfaces }, getEngineInterfaces(), *memory);
 
         features->aimbot.updateInput(*config);
         features->antiAim.updateInput();

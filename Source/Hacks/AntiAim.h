@@ -44,14 +44,13 @@ public:
     void menuBarItem() noexcept;
     void tabItem(Misc& misc) noexcept;
     void drawGUI(bool contentOnly, Misc& misc) noexcept;
-    void drawVisuals(ImDrawList* drawList, const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept;
+    [[nodiscard]] bool hasFakeAngles() const noexcept { return enabled && visualValid; }
     [[nodiscard]] csgo::Vector getLastFakeAngles() const noexcept;
 
     template <typename Configurator>
     void configure(Configurator& configurator)
     {
         configurator("Enabled", enabled).def(false);
-        configurator("Show direction", showDirection).def(false);
         configurator("Pitch", pitch).def(PITCH_DOWN);
         configurator("Yaw", yaw).def(YAW_BACKWARD);
         configurator("Yaw offset", yawOffset).def(90.0f);
@@ -110,7 +109,6 @@ private:
     [[nodiscard]] ServerBody::Place chooseBody(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw, float limit) noexcept;
 
     bool enabled = false;
-    bool showDirection = false;
     bool spinbot = false;
     int pitch = PITCH_DOWN;
     int yaw = YAW_BACKWARD;
@@ -159,6 +157,5 @@ private:
 
     float visualFakePitch{ 0.0f };
     float visualFakeYaw{ 0.0f };
-    float visualRealYaw{ 0.0f };
     bool visualValid{ false };
 };

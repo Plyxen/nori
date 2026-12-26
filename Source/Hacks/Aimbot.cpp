@@ -18,6 +18,7 @@
 #include "../InputUtil.h"
 #include "../Memory.h"
 #include "Misc.h"
+#include "WorldFilter.h"
 #include <CSGO/Engine.h>
 #include <CSGO/EngineTrace.h>
 #include <CSGO/Entity.h>
@@ -109,25 +110,6 @@ static float handleBulletPenetration(const OtherInterfaces& interfaces, const Me
     result = exitTrace.endpos;
     return damage;
 }
-
-// Players of the past are not where the game's traces would find them, so only the world counts. The filter is also
-// asked about things that aren't entities (static props), so players are recognised by their address.
-struct WorldFilter : csgo::TraceFilter {
-    WorldFilter(const ClientInterfaces& clientInterfaces, int maxClients) noexcept : TraceFilter{ nullptr }
-    {
-        for (int i = 1; i <= maxClients && i < static_cast<int>(players.size()); ++i)
-            players[i] = clientInterfaces.getEntityList().getEntity(i);
-        world = clientInterfaces.getEntityList().getEntity(0);
-    }
-
-    bool shouldHitEntity(csgo::EntityPOD* entity, int) override
-    {
-        return std::find(players.begin() + 1, players.end(), entity) == players.end();
-    }
-
-    std::array<csgo::EntityPOD*, 65> players{ };
-    csgo::EntityPOD* world = nullptr;
-};
 
 // Much cheaper than a trace that also looks for players and props. False doesn't mean that the line is free.
 static bool mapInTheWay(const csgo::EngineTrace& engineTrace, const csgo::Vector& from, const csgo::Vector& to) noexcept
@@ -511,7 +493,15 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     auto& backtrack = config.getFeatures().backtrack;
     const bool bodyOnly = config.bodyAimKey.isDown();
     const bool overrideDamage = cfg.damageOverride > 0 && config.damageOverrideKey.isDown();
-    const bool killOnly = cfg.killshot || misc.backtrackPeekHeld(); // stepping out isn't worth it for less
+    // Out in the open for a moment any hit is better than none, the head still counts the most. See Misc::backtrackPeekHeld
+    const bool anyDamage = misc.backtrackPeekHeld() && !cfg.killshot;
+    const auto leastDamage = [&](float health) noexcept {
+        if (overrideDamage)
+            return (std::min)(static_cast<float>(cfg.damageOverride), health);
+        if (cfg.killshot)
+            return health;
+        return anyDamage ? 1.0f : (std::min)(static_cast<float>(cfg.minDamage), health);
+    };
     auto hitboxes = wantedHitboxes(cfg.bone);
     if (bodyOnly) {
         std::erase_if(hitboxes, [](Hitbox hitbox) { return hitbox == Hitbox::Head || hitbox == Hitbox::Neck; });
@@ -617,7 +607,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             hitgroupDamage[i] = scaleDamage(100.0f, i, entity, activeWeapon, *weaponData);
 
         const float health = static_cast<float>(entity.health());
-        const float neededDamage = killOnly && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
+        const float neededDamage = leastDamage(health);
         // A kill is worth more than the health, as they can't shoot back. With a slow weapon it is worth even more:
         // until the next bullet they are gone or shoot first.
         const float killWorth = 100.0f + 80.0f * std::clamp(weaponData->cycletime, 0.0f, 1.5f);
@@ -784,7 +774,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
     const auto hittableAhead = [&](const csgo::Entity& entity, const Pose& pose) noexcept {
         const float health = static_cast<float>(entity.health());
-        const float neededDamage = killOnly && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
+        const float neededDamage = leastDamage(health);
         const auto moved = entity.velocity() * timeAhead;
         for (const auto hitbox : { Hitbox::Head, Hitbox::UpperChest, Hitbox::Pelvis }) {
             const auto capsule = std::find(hitboxes.begin(), hitboxes.end(), hitbox) != hitboxes.end() ? pose.find(hitbox) : nullptr;
@@ -820,7 +810,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         };
 
         const float health = static_cast<float>(entity.health());
-        const float neededDamage = killOnly && !overrideDamage ? health : (std::min)(static_cast<float>(overrideDamage ? cfg.damageOverride : cfg.minDamage), health);
+        const float neededDamage = leastDamage(health);
         const auto theirEyes = entity.getAbsOrigin() + csgo::Vector{ 0.0f, 0.0f, 64.0f };
         const auto theirShot = lastShotOf(entity, now);
         const auto cantShoot = [&](float arrival) noexcept { return theirShot.cycletime - theirShot.ago > arrival + 0.15f; };
@@ -1078,6 +1068,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const bool updateTooOld = standsOnUpdate && !backtrack.valid(engineInterfaces.getEngine(), memory, newestUpdate - almostTooOld);
     const bool waitForNext = updateTooOld && standingFor < 0.3f && backtrack.valid(engineInterfaces.getEngine(), memory, backtrack.drawnTime());
 
+    const bool jumpingAway = best.pose.simulationTime < 0.0f && backtrack.jumpingAway(best.index, now);
+
     // Somebody with anti-aim turns around for a moment to shoot. Until the server has them turned back at the time it
     // goes back to for our bullet, their body isn't where it looks. With a slow weapon they can't use that time either.
     // Two ticks more, because the pose we aim at is up to a frame older than that time and still has a part of the turn.
@@ -1136,12 +1128,12 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 hitChance *= shareNotBlocked(target, best.point.position, best.pose, best.neededDamage, 32);
         }
         if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance)) {
-            holdingBack = cfg.waitForKill > 0 && bestDamage && !bodyOnly && !overrideDamage && headMayShowUp();
+            holdingBack = cfg.waitForKill > 0 && bestDamage && !bodyOnly && !overrideDamage && !anyDamage && headMayShowUp();
             if (holdingBack)
                 held.reason = held_shots::Reason::Head;
             else if (turningBack())
                 held.reason = held_shots::Reason::TurningBack;
-            else if (waitForNext)
+            else if (waitForNext || jumpingAway)
                 held.reason = held_shots::Reason::NextUpdate;
             else
                 cmd->buttons |= csgo::UserCmd::IN_ATTACK;

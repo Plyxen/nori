@@ -314,7 +314,6 @@
   },
   "Anti-aim": {
     "Enabled": true,
-    "Show direction": true,
     "Pitch": 1,
     "Yaw": 0,
     "At targets": true,
@@ -364,10 +363,14 @@
     "Cheat revealer": true,
     "Player profiles": true,
     "Auto peek": true,
+    "Auto peek key": "MOUSE5",
     "Backtrack peek": true,
+    "Backtrack peek key": "MOUSE4",
     "Knifebot": true,
     "Knifebot mode": 1,
-    "Prepare revolver": true
+    "Prepare revolver": true,
+    "Slowwalk": true,
+    "Slowwalk key": "LCTRL"
   },
   "ESP": {
     "Enemies": {
@@ -416,6 +419,24 @@
     }
   },
   "Chams": {
+    "LocalPlayer": {
+      "Materials": [
+        {
+          "Enabled": true,
+          "Material": "Normal",
+          "Color": {
+            "Color": "#de7f89",
+            "Alpha": 1.0
+          }
+        },
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ]
+    },
     "Enemies": {
       "Materials": [
         {
@@ -471,6 +492,8 @@
     "No shadows": true,
     "No blur": true,
     "Flash reduction": 100,
+    "Thirdperson": true,
+    "Thirdperson key": "MOUSE3",
     "Thirdperson AA": true,
     "World": {
       "Enabled": true,

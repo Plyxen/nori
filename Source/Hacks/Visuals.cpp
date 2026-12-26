@@ -18,6 +18,7 @@
 #include "../RiceTheme.h"
 #include "Visuals.h"
 #include "Misc.h"
+#include "WorldFilter.h"
 
 #include <CSGO/PODs/ConVar.h>
 #include <CSGO/ConVar.h>
@@ -49,7 +50,8 @@ struct VisualsConfig {
     KeyBindToggle zoomKey;
     bool thirdperson{ false };
     KeyBindToggle thirdpersonKey;
-    int thirdpersonDistance{ 0 };
+    static constexpr int minThirdpersonDistance = 30, maxThirdpersonDistance = 500;
+    int thirdpersonDistance{ 150 };
     bool thirdpersonAA{ false };
     int viewmodelFov{ 0 };
     int fov{ 0 };
@@ -76,6 +78,7 @@ static void from_json(const json& j, VisualsConfig& v)
     read(j, "Thirdperson", v.thirdperson);
     read(j, "Thirdperson key", v.thirdpersonKey);
     read(j, "Thirdperson distance", v.thirdpersonDistance);
+    v.thirdpersonDistance = std::clamp(v.thirdpersonDistance, v.minThirdpersonDistance, v.maxThirdpersonDistance);
     read(j, "Thirdperson AA", v.thirdpersonAA);
     read(j, "Viewmodel FOV", v.viewmodelFov);
     read(j, "FOV", v.fov);
@@ -331,7 +334,23 @@ void Visuals::thirdperson() noexcept
         return;
 
     memory.input->isCameraInThirdPerson = (!visualsConfig.thirdpersonKey.isSet() || visualsConfig.thirdpersonKey.isToggled()) && localPlayer && localPlayer.get().isAlive();
-    memory.input->cameraOffset.z = static_cast<float>(visualsConfig.thirdpersonDistance); 
+}
+
+// The game moves the camera to its own distance every frame, so ours has to be set after that and before it is used.
+void Visuals::placeThirdpersonCamera() noexcept
+{
+    if (!thirdpersonActive() || !memory.input->isCameraInThirdPerson)
+        return;
+
+    auto& camera = memory.input->cameraOffset; // pitch, yaw, distance
+    const auto eyes = localPlayer.get().getEyePosition();
+    const auto distance = static_cast<float>(visualsConfig.thirdpersonDistance);
+    const auto behind = eyes - csgo::Vector::fromAngle(csgo::Vector{ camera.x, camera.y, 0.0f }) * distance;
+
+    // stay in front of walls
+    csgo::Trace trace;
+    engineInterfaces.engineTrace().traceRay({ eyes, behind, 6.0f }, 0x400B, WorldFilter{ clientInterfaces, memory.globalVars->maxClients }, trace);
+    camera.z = distance * trace.fraction;
 }
 
 bool Visuals::thirdpersonActive() noexcept
@@ -823,7 +842,7 @@ void Visuals::drawViewGUI() noexcept
     rice::toggle("Thirdperson", &visualsConfig.thirdperson);
     ImGui::hotkeyBeside("Thirdperson Key", visualsConfig.thirdpersonKey);
     rice::row("Distance");
-    ImGui::SliderInt("##Distance", &visualsConfig.thirdpersonDistance, 0, 1000, "%d");
+    ImGui::SliderInt("##Distance", &visualsConfig.thirdpersonDistance, visualsConfig.minThirdpersonDistance, visualsConfig.maxThirdpersonDistance, "%d");
     rice::toggle("Thirdperson AA", &visualsConfig.thirdpersonAA);
     rice::endGroup();
 

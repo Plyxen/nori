@@ -54,6 +54,7 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
                 record.clear();
             for (auto& updates : notDrawnYet)
                 updates.clear();
+            lagJumps = { };
             return;
         }
 
@@ -62,12 +63,18 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
             if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, localPlayer.get())) {
                 records[i].clear();
                 notDrawnYet[i].clear();
+                lagJumps[i].reset();
                 continue;
             }
 
             auto& updates = notDrawnYet[i];
-            if (updates.empty() ? records[i].empty() || records[i].front().simulationTime != entity.simulationTime() : updates.back().simulationTime != entity.simulationTime())
+            if (updates.empty() ? records[i].empty() || records[i].front().simulationTime != entity.simulationTime() : updates.back().simulationTime != entity.simulationTime()) {
+                if (lagJumps[i].add(entity.simulationTime(), entity.origin().x, entity.origin().y)) {
+                    records[i].clear();
+                    updates.clear();
+                }
                 updates.push_back({ entity.origin(), entity.simulationTime() });
+            }
 
             // The body moves on until it is drawn as it was in the update. Before that the head can be somewhere else.
             const float drawnTime = memory.globalVars->currenttime - getLerp();

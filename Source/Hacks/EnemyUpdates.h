@@ -20,6 +20,10 @@ struct Update {
     float x = 0.0f, y = 0.0f; // where they are
     bool inAir = false;
     bool ducking = false;
+    float speed = 0.0f, moveYaw = 0.0f; // where they go
+    // The layer with the legs as the server sent it. Its rate depends on where the feet point while they run.
+    int legs = 0;              // the animation, 0 if unknown
+    float legsRate = 0.0f, legsWeight = 0.0f, legsCycle = 0.0f;
     // filled in by add()
     int ticks = 0;            // how many commands came together
     float moved = 0.0f;       // since the packet before
@@ -66,6 +70,10 @@ public:
                 result += " air";
             if (update.ducking)
                 result += " duck";
+            if (update.legs && update.speed > 1.0f) {
+                std::snprintf(buffer, sizeof(buffer), " legs %d %.6f/%.2f/%.5f run %+.1f %.1f", update.legs, update.legsRate, update.legsWeight, update.legsCycle, delta(update.moveYaw, update.yaw), update.speed);
+                result += buffer;
+            }
             if (update.moved > tooFar) {
                 std::snprintf(buffer, sizeof(buffer), " moved %.0fu", update.moved);
                 result += buffer;

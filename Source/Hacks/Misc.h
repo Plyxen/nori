@@ -86,7 +86,6 @@ public:
     void drawAutoPeek(ImDrawList* drawList) noexcept;
     void updateClanTag(bool unhooking = false) noexcept;
     void spectatorList() noexcept;
-    void cheatRevealerList() noexcept;
     void cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept;
     void removeCheatsFromScoreboard() noexcept;
     void sendCheatSignature() noexcept;
@@ -123,6 +122,9 @@ public:
     [[nodiscard]] bool earlyStopEnabled() const noexcept;
     void fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept;
     void fakeCrouch(csgo::UserCmd* cmd) noexcept;
+    [[nodiscard]] bool fakeCrouching() const noexcept;
+    // how far to raise the camera, so that the view stays where it is while the body bobs
+    [[nodiscard]] float fakeCrouchViewOffset(float eyeHeight) const noexcept;
     void runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept;
     float resolverOffset(int entityIndex) noexcept;
     // null if there is nothing to resolve
