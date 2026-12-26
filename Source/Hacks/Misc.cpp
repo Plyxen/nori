@@ -453,8 +453,7 @@ void Misc::slowwalk(csgo::UserCmd* cmd) noexcept
         return;
 
     // Ctrl also crouches in the game. Walk upright with it, standing still it crouches as usual.
-    const bool fakeCrouching = miscConfig.fakeCrouch && (!miscConfig.fakeCrouchKey.isSet() || miscConfig.fakeCrouchKey.isDown());
-    if (miscConfig.slowwalkKey == KeyBind::LCTRL && !fakeCrouching && (cmd->forwardmove || cmd->sidemove))
+    if (miscConfig.slowwalkKey == KeyBind::LCTRL && !fakeCrouching() && (cmd->forwardmove || cmd->sidemove))
         cmd->buttons &= ~csgo::UserCmd::IN_DUCK;
 
     const float maxSpeed = (localPlayer.get().isScoped() ? weaponData->maxSpeedAlt : weaponData->maxSpeed) / 3;
@@ -1572,9 +1571,7 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
         return;
 
     // fake crouch (fake duck): choke the duck/un-duck alternation and send only the ducked tail command
-    if (miscConfig.fakeCrouch && (!miscConfig.fakeCrouchKey.isSet() || miscConfig.fakeCrouchKey.isDown())
-        && localPlayer && localPlayer.get().isAlive() && (localPlayer.get().flags() & 1)
-        && engineInterfaces.getEngine().isInGame()) {
+    if (fakeCrouching() && engineInterfaces.getEngine().isInGame()) {
         if (const auto netChannel = engineInterfaces.getEngine().getNetworkChannel(); netChannel) {
             sendPacket = sendPacket && netChannel->chokedPackets >= maxChokedCommands;
             return;
@@ -2344,7 +2341,7 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
     if (const auto cheat = cheatOf(shot.target); !cheat.empty())
         shot.details += " | they use " + cheat;
     std::string keys;
-    for (const auto& [held, name] : { std::pair{ aim->bodyOnly, "body aim" }, { aim->overrideDamage, "damage override" }, { autoPeekState.active && !backtrackPeekHeld(), "auto peek" }, { autoPeekState.active && backtrackPeekHeld(), "backtrack peek" } }) {
+    for (const auto& [held, name] : { std::pair{ aim->bodyOnly, "body aim" }, { aim->overrideDamage, "damage override" }, { autoPeekState.active && !backtrackPeekHeld(), "auto peek" }, { autoPeekState.active && backtrackPeekHeld(), "backtrack peek" }, { fakeCrouching(), "fake crouch" } }) {
         if (held)
             keys += (keys.empty() ? " | keys: " : ", ") + std::string{ name };
     }
@@ -2842,15 +2839,21 @@ void Misc::drawEventLog(ImDrawList* drawList) noexcept
     }
 }
 
+bool Misc::fakeCrouching() const noexcept
+{
+    return miscConfig.fakeCrouch && (!miscConfig.fakeCrouchKey.isSet() || miscConfig.fakeCrouchKey.isDown())
+        && localPlayer && localPlayer.get().isAlive() && (localPlayer.get().flags() & 1);
+}
+
+float Misc::fakeCrouchViewOffset(float eyeHeight) const noexcept
+{
+    constexpr float standing = 64.0f, crouched = 46.0f;
+    return fakeCrouching() ? std::clamp(localPlayer.get().getAbsOrigin().z + standing - eyeHeight, 0.0f, standing - crouched) : 0.0f;
+}
+
 void Misc::fakeCrouch(csgo::UserCmd* cmd) noexcept
 {
-    if (!miscConfig.fakeCrouch)
-        return;
-
-    if (miscConfig.fakeCrouchKey.isSet() && !miscConfig.fakeCrouchKey.isDown())
-        return;
-
-    if (!localPlayer || !localPlayer.get().isAlive() || !(localPlayer.get().flags() & 1))
+    if (!fakeCrouching())
         return;
 
     const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();

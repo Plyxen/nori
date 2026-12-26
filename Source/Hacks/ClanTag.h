@@ -95,16 +95,11 @@ constexpr std::size_t maxLength = 15; // bytes, longer tags are cut by the game
         return join(letters, count);
     }
     case Animation::Wave: {
-        const auto position = step % (count + 2);
-        for (unsigned i = 0; i < count; ++i) {
-            if (auto& letter = letters[i]; letter.length() == 1) {
-                if (letter[0] >= 'A' && letter[0] <= 'Z')
-                    letter[0] += 'a' - 'A';
-                if (i == position && letter[0] >= 'a' && letter[0] <= 'z')
-                    letter[0] -= 'a' - 'A';
-            }
-        }
-        return join(letters, count);
+        // A line runs through the text: "|Nori", "N|ori", ... "Nori". The letters stay as they were typed.
+        const auto position = step % (count + 3);
+        if (position <= count)
+            letters.insert(letters.begin() + position, "|");
+        return join(letters, letters.size());
     }
     case Animation::Blink:
         return step % 4 == 3 ? std::string{} : join(letters, count);

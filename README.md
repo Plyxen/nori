@@ -67,7 +67,7 @@ Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attac
 1. Load `Nori HvH`.
 2. Learn the keys, or change them in the menu:
    - `MOUSE5`, **Main > Movement > Auto peek**: hold it where you are safe and walk out. After a shot you run back.
-   - `MOUSE4`, **Main > Movement > Backtrack peek**: for corners where both of you wait, like palace (behind the inner corner of the exit) against stairs on Mirage. Stand just behind the edge and hold the key. While the enemy looks out you walk up to the corner, still hidden. When they go back, you step out the rest (up to 24 units in all), shoot at where they were up to 0.2 seconds ago and go back. It only takes shots that should kill, so nearly always the head. Stand far enough behind the edge that your arm doesn't stick out.
+   - `MOUSE4`, **Main > Movement > Backtrack peek**: for corners where both of you wait, like palace (behind the inner corner of the exit) against stairs on Mirage. Stand just behind the edge and hold the key. While the enemy looks out you walk up to the corner, still hidden. When they go back, you step out the rest (up to 24 units in all), shoot at where they were up to 0.2 seconds ago and go back. It prefers the head, but takes a shot with any damage. Stand far enough behind the edge that your arm doesn't stick out.
    - `Left Ctrl`, **Main > Movement > Slowwalk**: hold it to walk so slowly that you shoot nearly as well as standing. You walk upright and only crouch while you stand still or jump.
    - `MOUSE3`, **View > Camera > Thirdperson**: switches between first and third person.
    - **Aimbot > Damage > Override** (no key yet): a lower min damage while you hold the key.
