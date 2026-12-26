@@ -26,7 +26,7 @@ public:
     bool run(Misc& misc, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Config& config, const Memory& memory, csgo::UserCmd*) noexcept;
 
     // The side of us (1 left, -1 right when we look at the enemy) where a wall stops their bullets to our head, or 0
-    [[nodiscard]] static int coveredSide(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::EntityPOD* enemy) noexcept;
+    [[nodiscard]] static int coveredSide(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::EntityPOD* enemy, const csgo::Vector& peekWay) noexcept;
 
     void updateInput(const Config& config) noexcept;
 

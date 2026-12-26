@@ -83,7 +83,7 @@ namespace menu_help
         { "Anti-aim", "Yaw offset", "Only for Static and Jitter: how far Static is turned, and how far Jitter goes to each side." },
         { "Anti-aim", "Yaw jitter", "Switches this far to the left and right in turn, with Backward and At target. 0 turns it off." },
         { "Anti-aim", "At targets", "Measures the yaw from the enemy closest to your crosshair instead of from your view." },
-        { "Anti-aim", "Freestanding", "Next to a wall your head turns to it by itself, away from the enemy closest to your crosshair. It only counts walls that stop most of their bullet's damage. Your left and right keys come first." },
+        { "Anti-aim", "Freestanding", "Next to a wall your head turns to it by itself, away from the enemy closest to your crosshair. It only counts walls that stop most of their bullet's damage. Your left and right keys come first. While you hold an auto peek key it is always on, and turns away from the side you peek to." },
         { "Desync", "Desync", "Turns your body away from the yaw others see, up to 58 degrees. Holds back every other command to do it." },
         { "Desync", "Side", "Which way the body is turned. Auto: the side where a wall hides your head. Random: somewhere else in every packet, so no resolver can learn it." },
         { "Desync", "Amount", "How far the body is turned. 100% is as far as the game allows." },

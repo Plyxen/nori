@@ -186,7 +186,7 @@ static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd, bool
     return weapon.nextPrimaryAttack() <= soon && player.nextAttack() <= soon;
 }
 
-bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept
+bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, const std::optional<csgo::Vector>& peekWay, bool& sendPacket) noexcept
 {
     anglesFaked = false;
     if (!localPlayer || !localPlayer.get().isAlive())
@@ -226,7 +226,8 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     const int yawMode = spinbot ? YAW_SPIN : yaw;
     const float viewYaw = cmd->viewangles.y;
 
-    const bool targetWanted = atTargets || yawMode == YAW_AT_TARGET || freestanding || (desync && desyncSide == SIDE_AUTO);
+    const bool toTheWall = freestanding || peekWay; // in a peek also without the option
+    const bool targetWanted = atTargets || yawMode == YAW_AT_TARGET || toTheWall || (desync && desyncSide == SIDE_AUTO);
     const auto target = targetWanted ? findTarget(clientInterfaces, engineInterfaces, memory, cmd->viewangles) : nullptr;
 
     // where the front would be without anti-aim
@@ -257,10 +258,10 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         break;
     }
 
-    if (!freestanding || !target || manualYaw != MANUAL_NONE)
+    if (!toTheWall || !target || manualYaw != MANUAL_NONE)
         cover.forget();
     else if ((startOfPacket || !sendPacket) && cover.checkDue(lastTarget, time)) // the last command of a packet is too late to turn the body
-        cover.checked(lastTarget, Aimbot::coveredSide(engineInterfaces, clientInterfaces, interfaces, memory, target), time);
+        cover.checked(lastTarget, Aimbot::coveredSide(engineInterfaces, clientInterfaces, interfaces, memory, target, peekWay.value_or(csgo::Vector{ })), time);
 
     if (manualYaw != MANUAL_NONE) {
         fakeYaw = viewYaw + (manualYaw == MANUAL_LEFT ? 90.0f : manualYaw == MANUAL_RIGHT ? -90.0f : 180.0f);

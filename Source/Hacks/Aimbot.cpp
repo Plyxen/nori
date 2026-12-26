@@ -240,7 +240,7 @@ static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const Oth
     return result;
 }
 
-int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::EntityPOD* enemy) noexcept
+int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::EntityPOD* enemy, const csgo::Vector& peekWay) noexcept
 {
     const auto player = localPlayer.get();
     const auto shooter = csgo::Entity::from(retSpoofGadgets->client, enemy);
@@ -263,7 +263,7 @@ int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientIn
         }
         const auto scan = scanDamage(engineInterfaces, interfaces, memory, player, weapon, *weaponData, from, head, HitGroup::Head, worldFilter, true, { .neededDamage = health * head_cover::harmless, .budget = &budget });
         return scan.unfinished ? health : scan.damage; // not looked at to the end is not safe
-    });
+    }, head_cover::awayFrom(peekWay.x * toTheLeft.x + peekWay.y * toTheLeft.y));
 }
 
 namespace

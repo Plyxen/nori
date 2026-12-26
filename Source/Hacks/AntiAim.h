@@ -25,7 +25,7 @@ class AntiAim {
 public:
     // sendPacket is false if the command is held back; the desync may hold back more of them
     void drawManualYaw(ImDrawList* drawList) const noexcept; // an arrow next to the crosshair
-    bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept;
+    bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, const std::optional<csgo::Vector>& peekWay, bool& sendPacket) noexcept;
     // call for every command, after its angles are final
     void commandCreated(const Memory& memory, const csgo::UserCmd* cmd, bool sendPacket) noexcept;
 

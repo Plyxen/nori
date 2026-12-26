@@ -426,6 +426,22 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo:
         autoPeekState.returning = true;
 }
 
+std::optional<csgo::Vector> Misc::peekWay(const std::optional<csgo::Vector>& backtrackSpot) const noexcept
+{
+    if (!autoPeekState.active || !localPlayer || !localPlayer.get().isAlive())
+        return std::nullopt;
+
+    // where we are tells it on the way out and on the way back
+    auto way = autoPeekState.last - autoPeekState.start;
+    float least = 4.0f;
+    if (way.length2D() < least && !autoPeekState.returning) {
+        way = backtrackSpot ? *backtrackSpot - autoPeekState.start : localPlayer.get().velocity();
+        least = backtrackSpot ? 1.0f : 20.0f;
+    }
+    const float length = way.length2D();
+    return length >= least ? csgo::Vector{ way.x / length, way.y / length, 0.0f } : csgo::Vector{ };
+}
+
 void Misc::drawAutoPeek(ImDrawList* drawList) noexcept
 {
     if (!autoPeekState.active || !localPlayer || !localPlayer.get().isAlive() || !engineInterfaces.getEngine().isInGame())
