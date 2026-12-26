@@ -6,6 +6,8 @@ namespace csgo
 {
 
 enum class UserMessageType {
+    SayText = 5,
+    SayText2 = 6,
     Text = 7,
     VoteStart = 46,
     VotePass = 47,

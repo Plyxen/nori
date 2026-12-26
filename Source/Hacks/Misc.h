@@ -88,7 +88,7 @@ public:
     [[nodiscard]] std::optional<csgo::Vector> backtrackPeekStart() const noexcept;
     void drawAutoPeek(ImDrawList* drawList) noexcept;
     // The direction in which a peek leaves the cover, with length 1, or 0 while it isn't known. nullopt without a peek key
-    [[nodiscard]] std::optional<csgo::Vector> peekWay(const std::optional<csgo::Vector>& backtrackSpot) const noexcept;
+    [[nodiscard]] std::optional<csgo::Vector> peekWay() const noexcept;
     void updateClanTag(bool unhooking = false) noexcept;
     void spectatorList() noexcept;
     void cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept;
@@ -182,6 +182,7 @@ public:
     bool isPlayingDemoHook(ReturnAddress returnAddress, std::uintptr_t frameAddress) const;
     const csgo::DemoPlaybackParameters* getDemoPlaybackParametersHook(ReturnAddress returnAddress, const csgo::DemoPlaybackParameters& demoPlaybackParameters) const;
     std::optional<std::pair<csgo::Vector, csgo::Vector>> listLeavesInBoxHook(const Chams& chams, ReturnAddress returnAddress, std::uintptr_t frameAddress) const;
+    [[nodiscard]] bool hidesChatMessage(csgo::UserMessageType type, int size, const void* data);
     void dispatchUserMessageHook(csgo::UserMessageType type, int size, const void* data);
 
     void updateEventListeners(bool forceRemove = false) noexcept;

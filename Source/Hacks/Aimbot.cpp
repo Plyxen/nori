@@ -252,7 +252,8 @@ int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientIn
     const auto weapon = csgo::Entity::from(retSpoofGadgets->client, shooter.getActiveWeapon());
     const auto weaponData = weapon.getPOD() != nullptr && weapon.isGun() ? weapon.getWeaponData() : nullptr;
     const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
-    WallBudget budget{ 12 };
+    // at 128 tick the search for a place to peek from can take most of the tick already. Without an answer the side stays for a moment.
+    WallBudget budget{ .left = 12, .until = WallBudget::Clock::now() + std::chrono::microseconds{ static_cast<int>(memory.globalVars->intervalPerTick * 125000.0f) } };
 
     return head_cover::find(health, [&](float offset) noexcept {
         const auto head = eyes + toTheLeft * offset;

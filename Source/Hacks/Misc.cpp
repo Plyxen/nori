@@ -27,7 +27,9 @@
 #include <imgui/imgui_internal.h>
 #include <imgui/imgui_stdlib.h>
 
+#include "HeadCover.h"
 #include "SettingOverride.h"
+#include "ChatFilter.h"
 #include "CheatRevealer.h"
 #include "ClanTag.h"
 #include "../Config.h"
@@ -170,6 +172,7 @@ struct MiscConfig {
     bool eventLog{ true };
     bool disableModelOcclusion{ false };
     bool nameStealer{ false };
+    bool hideSpamChat{ false };
     bool disablePanoramablur{ false };
     bool killMessage{ false };
     bool nadePredict{ false };
@@ -360,7 +363,25 @@ namespace {
         bool returning = false; // a shot was fired, on the way back
         csgo::Vector start{ };
         csgo::Vector last{ }; // where we were a command ago
+        head_cover::PeekWay way;
+        int commands = 0; // since the key was pressed
     } autoPeekState;
+}
+
+static void updatePeekWay(const std::optional<csgo::Vector>& backtrackSpot, const csgo::Vector& velocity, float time) noexcept
+{
+    // where we are tells it on the way out and on the way back
+    auto way = autoPeekState.last - autoPeekState.start;
+    const bool sure = way.length2D() >= 4.0f;
+    if (!sure) {
+        if (autoPeekState.returning)
+            return;
+        way = backtrackSpot ? *backtrackSpot - autoPeekState.start : velocity;
+        if (way.length2D() < (backtrackSpot ? 1.0f : 20.0f))
+            return;
+    }
+    const float length = way.length2D();
+    autoPeekState.way.add(way.x / length, way.y / length, sure, time);
 }
 
 bool Misc::backtrackPeekHeld() const noexcept
@@ -393,8 +414,14 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo:
     }
     autoPeekState.last = player.getAbsOrigin();
 
+    // The key may be the one for the voice chat as well. Voice goes out together with the commands fake lag holds back,
+    // and then the server moves us back again and again. The game runs its own command for the key a little later than this.
+    if (const int command = autoPeekState.commands++; command < 4 || command % 32 == 0)
+        engineInterfaces.getEngine().clientCmdUnrestricted("-voicerecord");
+
     const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
     const float now = memory.globalVars->serverTime();
+    updatePeekWay(backtrackSpot, player.velocity(), now);
     const bool canFire = weapon.getPOD() != nullptr && weapon.isGun() && weapon.clip() && weapon.nextPrimaryAttack() <= now && player.nextAttack() <= now;
     const bool wantsToMove = cmd->buttons & (csgo::UserCmd::IN_FORWARD | csgo::UserCmd::IN_BACK | csgo::UserCmd::IN_MOVELEFT | csgo::UserCmd::IN_MOVERIGHT);
 
@@ -426,20 +453,11 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo:
         autoPeekState.returning = true;
 }
 
-std::optional<csgo::Vector> Misc::peekWay(const std::optional<csgo::Vector>& backtrackSpot) const noexcept
+std::optional<csgo::Vector> Misc::peekWay() const noexcept
 {
     if (!autoPeekState.active || !localPlayer || !localPlayer.get().isAlive())
         return std::nullopt;
-
-    // where we are tells it on the way out and on the way back
-    auto way = autoPeekState.last - autoPeekState.start;
-    float least = 4.0f;
-    if (way.length2D() < least && !autoPeekState.returning) {
-        way = backtrackSpot ? *backtrackSpot - autoPeekState.start : localPlayer.get().velocity();
-        least = backtrackSpot ? 1.0f : 20.0f;
-    }
-    const float length = way.length2D();
-    return length >= least ? csgo::Vector{ way.x / length, way.y / length, 0.0f } : csgo::Vector{ };
+    return csgo::Vector{ autoPeekState.way.x, autoPeekState.way.y, 0.0f };
 }
 
 void Misc::drawAutoPeek(ImDrawList* drawList) noexcept
@@ -523,12 +541,14 @@ void Misc::updateClanTag(bool unhooking) noexcept
     }
 
     static clan_tag::ServerCheck serverCheck;
-    if (!unhooking && !tag.empty() && miscConfig.eventLog && localPlayer && *memory.playerResource) {
+    if (!unhooking && !tag.empty() && localPlayer && *memory.playerResource) {
         const int index = localPlayer.get().getNetworkable().index();
         if (index >= 1 && index <= 64) {
             const auto& bytes = (*memory.playerResource)->clanTags()[index];
             const std::string onServer(bytes, std::find(std::begin(bytes), std::end(bytes), '\0'));
-            if (serverCheck.update(onServer, tag, now))
+            static clan_tag::Spelling spelling;
+            tag = spelling.fix(std::move(tag), onServer);
+            if (miscConfig.eventLog && serverCheck.update(onServer, tag, now))
                 appendShotLog(serverCheck.isStuck() ? "Clan tag: the server doesn't take changes any more, everybody sees \"" + onServer + "\". Joining again may help" : "Clan tag: the server takes changes again");
         }
     }
@@ -2101,7 +2121,7 @@ static std::string totalsText(const incoming_shots::Totals& totals)
 }
 
 // A voice message without sound is from a cheat. The log gets some of them, to find out how to recognize it: a few in a
-// row and then one every now and then. Returns the cheat if there are signs of one.
+// row and then one every now and then, but none of players whose cheat we know. Returns the cheat if there are signs of one.
 const char* Misc::unknownVoiceMessage(int index, const csgo::PlayerInfo& info, const cheat_revealer::VoiceMessage& message) noexcept
 {
     if (index < 1 || index >= static_cast<int>(unknownVoice.size()))
@@ -2112,9 +2132,11 @@ const char* Misc::unknownVoiceMessage(int index, const csgo::PlayerInfo& info, c
 
     const char* const cheat = player.neverlose.add(message) ? cheat_revealer::NeverloseSigns::name : nullptr;
 
-    constexpr int inARow = 30, most = 50;
+    constexpr int inARow = 8, most = 12;
     const float time = memory.globalVars->realtime;
-    if (!miscConfig.eventLog || player.logged >= most || (player.logged >= inARow && std::abs(time - player.lastTime) < 10.0f))
+    if (!miscConfig.eventLog || cheat || player.logged >= most || (player.logged >= inARow && std::abs(time - player.lastTime) < 10.0f))
+        return cheat;
+    if (const auto known = cheatOf(index); !known.empty() && known != cheat_revealer::unknownCheat)
         return cheat;
     ++player.logged;
     player.lastTime = time;
@@ -2520,7 +2542,7 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
     ++(reason == shot_tracker::MissReason::Resolver ? roundTotals.resolver : reason == shot_tracker::MissReason::Spread ? roundTotals.spread : roundTotals.otherMisses);
     if (reason != shot_tracker::MissReason::AimNotOnTarget && reason != shot_tracker::MissReason::Blocked && resolvedPlayer(shot.target)) {
         const auto fits = shot.resolverFits(0);
-        learnFromShot(shot.target, fits, shot.fireTime, false);
+        learnFromShot(shot.target, { resolver::fitOfMiss(fits[0]), resolver::fitOfMiss(fits[1]), resolver::fitOfMiss(fits[2]) }, shot.fireTime, false);
         countSigns(shot, fits);
     }
     if (const auto profile = profileOf(shot.target)) {
@@ -3652,6 +3674,25 @@ std::optional<std::pair<csgo::Vector, csgo::Vector>> Misc::listLeavesInBoxHook(c
     return std::pair{ min, max };
 }
 
+bool Misc::hidesChatMessage(csgo::UserMessageType type, int size, const void* data)
+{
+    using enum csgo::UserMessageType;
+    if (!miscConfig.hideSpamChat || unhook || (type != SayText && type != SayText2) || !data || size <= 0)
+        return false;
+
+    const ProtobufReader reader{ static_cast<const std::uint8_t*>(data), size };
+    const int sender = reader.readInt32(1);
+    if (sender < 1 || (localPlayer && localPlayer.get().getNetworkable().index() == sender)) // the server, or us
+        return false;
+
+    const auto first = [](const std::vector<std::string>& texts, std::size_t index) { return index < texts.size() ? texts[index] : std::string{ }; };
+    const auto name = first(reader.readRepeatedString(type == SayText2 ? 3 : 2), 0);
+    const auto written = type == SayText2 ? first(reader.readRepeatedString(4), 1) : std::string{ };
+    const auto text = chat_filter::writtenText(name, written);
+    static chat_filter::Filter filter;
+    return !text.empty() && filter.isSpam(sender, text, memory.globalVars->realtime);
+}
+
 void Misc::dispatchUserMessageHook(csgo::UserMessageType type, int size, const void* data)
 {
     switch (type) {
@@ -3816,6 +3857,7 @@ void Misc::drawMainGUI() noexcept
     rice::toggle("Kill message", &miscConfig.killMessage);
     rice::row("Message");
     ImGui::InputText("##Kill message", &miscConfig.killMessageString);
+    rice::toggle("Hide spam chat", &miscConfig.hideSpamChat);
     rice::toggle("Name stealer", &miscConfig.nameStealer);
     rice::row("Fake ban color");
     ImGui::Combo("##Fake ban color", &miscConfig.banColor, "White\0Red\0Purple\0Green\0Light green\0Turquoise\0Light red\0Gray\0Yellow\0Gray 2\0Light blue\0Gray/Purple\0Blue\0Pink\0Dark orange\0Orange\0");
@@ -4148,6 +4190,7 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Kill message", m.killMessage);
     read<value_t::string>(j, "Kill message string", m.killMessageString);
     read(j, "Name stealer", m.nameStealer);
+    read(j, "Hide spam chat", m.hideSpamChat);
     read(j, "Disable HUD blur", m.disablePanoramablur);
     read(j, "Ban color", m.banColor);
     read<value_t::string>(j, "Ban text", m.banText);
@@ -4319,6 +4362,7 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Kill message", killMessage);
     WRITE("Kill message string", killMessageString);
     WRITE("Name stealer", nameStealer);
+    WRITE("Hide spam chat", hideSpamChat);
     WRITE("Disable HUD blur", disablePanoramablur);
     WRITE("Ban color", banColor);
     WRITE("Ban text", banText);
