@@ -393,8 +393,8 @@
     "Enemies": {
       "All": {
         "Box": {
-          "Alpha": 0.75,
-          "Color": "#ebebeb",
+          "Alpha": 1.0,
+          "Color": "#6a2bb0",
           "Enabled": true
         },
         "Enabled": true,
@@ -403,7 +403,7 @@
         },
         "Name": {
           "Alpha": 1.0,
-          "Color": "#ebebeb",
+          "Color": "#a274d6",
           "Enabled": true
         },
         "Weapon": {
@@ -474,7 +474,7 @@
         {
           "Color": {
             "Alpha": 0.35,
-            "Color": "#de7f89"
+            "Color": "#6a2bb0"
           },
           "Enabled": true,
           "Ignore-Z": true,
@@ -483,7 +483,7 @@
         {
           "Color": {
             "Alpha": 1.0,
-            "Color": "#de7f89"
+            "Color": "#6a2bb0"
           },
           "Enabled": true,
           "Material": "Flat"
