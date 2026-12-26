@@ -68,6 +68,14 @@ enum Explanation : std::size_t {
     return 0.1f + 0.8f * chance; // nothing is impossible, our hitboxes are never exactly where the server's are
 }
 
+// What a hit chance at the head of somebody with anti-aim is worth. From real matches on 2026-12-26, positions up to 7
+// ticks old: 3 heads of 31 shots, where our three bodies would give about 40 %. If they had just fired it was 6 of 12,
+// they have to look at their target for that. The body was hit 23 times of 34. Few shots, so count again with more.
+[[nodiscard]] constexpr float headTrust(float secondsSinceTheyShot) noexcept
+{
+    return secondsSinceTheyShot >= 0.0f && secondsSinceTheyShot < 0.6f ? 1.0f : 0.25f;
+}
+
 // What everybody can see of somebody's anti-aim. It tells apart two configs without a single shot.
 struct Look {
     float pitch = 0.0f;

@@ -543,6 +543,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             hitboxes = { Hitbox::UpperChest, Hitbox::Thorax, Hitbox::LowerChest, Hitbox::Belly, Hitbox::Pelvis };
     }
     const bool bestDamage = cfg.bone == 1 || bodyOnly;
+    // Below 1 if their head most likely isn't where any of our bodies has it
+    const auto trustInHead = [&](const csgo::Entity& entity, int index) noexcept {
+        return cfg.bodyFirst && misc.resolvedPlayer(index) ? resolver::headTrust(lastShotOf(entity, memory.globalVars->serverTime()).ago) : 1.0f;
+    };
     const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
     Target best;
 
@@ -656,6 +660,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         // walls are only tried on every tick for the head and the chest, and the other points take turns. After that
         // every point counts, otherwise it would shoot a leg although the head comes free through the edge of a wall.
         auto& hittableTime = lastHittable[index][poseNumber];
+        const float headTrust = trustInHead(entity, index);
         bool everyPoint = hittableTime > 0.0f && now >= hittableTime && now - hittableTime < 0.1f;
         constexpr int turns = 4;
         int pointNumber = scanNumber;
@@ -745,7 +750,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     float result = 0.0f;
                     for (std::size_t group = 1; group < chances.size(); ++group) {
                         const float damage = hitgroupDamage[group] * damageScale;
-                        result += chances[group] * ((std::min)(damage, health) / health * 100.0f + (damage >= health ? killWorth : 0.0f));
+                        result += chances[group] * (group == static_cast<std::size_t>(HitGroup::Head) ? headTrust : 1.0f) * ((std::min)(damage, health) / health * 100.0f + (damage >= health ? killWorth : 0.0f));
                     }
                     return result;
                 };
@@ -1194,6 +1199,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         const auto head = best.pose.find(Hitbox::Head);
         const float damageHere = best.damage / (std::max)(scaleDamage(100.0f, best.hitgroup, target, activeWeapon, *weaponData), 1.0f);
         if (best.pose.simulationTime >= 0.0f) // an old position is gone sooner than the head shows up
+            return false;
+        if (trustInHead(target, best.index) < 1.0f)
             return false;
         if (!head || best.damage >= health || scaleDamage(100.0f, HitGroup::Head, target, activeWeapon, *weaponData) * damageHere < health)
             return false;

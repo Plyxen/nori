@@ -379,21 +379,42 @@ const char* AntiAim::keysInUse() const noexcept
 
 void AntiAim::updateInput() noexcept
 {
-    const auto toggleManual = [this](const KeyBind& key, ManualYaw direction) noexcept {
-        if (key.isSet() && key.isPressed())
-            manualYaw = manualYaw == direction ? MANUAL_NONE : direction;
+    // of several held keys the one pressed last counts
+    int held = MANUAL_NONE;
+    const auto look = [&](const KeyBind& key, ManualYaw direction) noexcept {
+        if (!key.isSet() || !key.isDown())
+            return;
+        if (key.isPressed())
+            lastManualKey = direction;
+        if (held == MANUAL_NONE || lastManualKey == direction)
+            held = direction;
     };
-    toggleManual(leftKey, MANUAL_LEFT);
-    toggleManual(rightKey, MANUAL_RIGHT);
-    toggleManual(backKey, MANUAL_BACK);
+    look(leftKey, MANUAL_LEFT);
+    look(rightKey, MANUAL_RIGHT);
+    look(backKey, MANUAL_BACK);
+    manualYaw = held;
 
     // another config may have no key to turn it off again
-    if ((manualYaw == MANUAL_LEFT && !leftKey.isSet()) || (manualYaw == MANUAL_RIGHT && !rightKey.isSet()) || (manualYaw == MANUAL_BACK && !backKey.isSet()))
-        manualYaw = MANUAL_NONE;
     inverted = inverted && invertKey.isSet();
 
     if (invertKey.isSet() && invertKey.isPressed())
         inverted = !inverted;
+}
+
+void AntiAim::drawManualYaw(ImDrawList* drawList) const noexcept
+{
+    if (!enabled || manualYaw == MANUAL_NONE || !localPlayer || !localPlayer.get().isAlive())
+        return;
+
+    const auto center = ImGui::GetIO().DisplaySize / 2.0f;
+    const ImVec2 way = manualYaw == MANUAL_LEFT ? ImVec2{ -1.0f, 0.0f } : manualYaw == MANUAL_RIGHT ? ImVec2{ 1.0f, 0.0f } : ImVec2{ 0.0f, 1.0f };
+    const ImVec2 side{ -way.y, way.x };
+    const auto arrow = [&](float size, ImU32 color) noexcept {
+        const auto middle = center + way * 52.0f;
+        drawList->AddTriangleFilled(middle + way * size, middle - way * (size * 0.6f) + side * (size * 0.9f), middle - way * (size * 0.6f) - side * (size * 0.9f), color);
+    };
+    arrow(15.0f, IM_COL32(0, 0, 0, 170));
+    arrow(11.0f, IM_COL32(224, 165, 184, 255));
 }
 
 csgo::Vector AntiAim::getLastFakeAngles() const noexcept
@@ -462,7 +483,7 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
     ImGui::hotkeyRow("Left", leftKey);
     ImGui::hotkeyRow("Right", rightKey);
     ImGui::hotkeyRow("Back", backKey);
-    ImGui::TextDisabled("Press again to go back to the yaw mode.");
+    ImGui::TextDisabled("Only while the key is held.");
     rice::endGroup();
 
     rice::beginGroup("Spin", 0);

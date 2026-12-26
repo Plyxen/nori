@@ -137,6 +137,7 @@ void GlobalContext::renderFrame()
         features->misc.drawOffscreenEnemies(ImGui::GetBackgroundDrawList());
         features->misc.drawBombTimer();
         features->misc.drawAutoPeek(ImGui::GetBackgroundDrawList());
+        features->antiAim.drawManualYaw(ImGui::GetBackgroundDrawList());
         features->misc.drawGrenadeWarnings(ImGui::GetBackgroundDrawList());
         features->misc.spectatorList();
         features->misc.profileList();
