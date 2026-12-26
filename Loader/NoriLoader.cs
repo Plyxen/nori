@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 static class Program
 {
@@ -82,9 +82,9 @@ static class Program
         return false;
     }
 
-    // Valve's switch for letting other software into the game. Without it (and without -insecure) the game only loads DLLs
-    // that are signed by somebody it trusts, and Nori isn't.
-    internal const string LaunchOption = "-allow_third_party_software";
+    // Without this the game checks every DLL before it loads it and refuses Nori. -allow_third_party_software sounds right,
+    // but the check stays on with it.
+    internal const string LaunchOption = "-insecure";
 
     static string CommandLine(IntPtr process)
     {
@@ -109,7 +109,7 @@ static class Program
         try
         {
             var line = CommandLine(h);
-            if (line == null || Regex.IsMatch(line, @"(^|[\s""])-(allow_third_party_software|insecure)([\s""]|$)", RegexOptions.IgnoreCase)) return false;
+            if (line == null || Regex.IsMatch(line, @"(^|[\s""])-insecure([\s""]|$)", RegexOptions.IgnoreCase)) return false;
             IntPtr open = GetProcAddress(GetModuleHandle("ntdll.dll"), "NtOpenFile"), read;
             byte[] here = new byte[5], there = new byte[5];
             if (open == IntPtr.Zero || !ReadProcessMemory(h, open, there, (IntPtr)there.Length, out read)) return false;
