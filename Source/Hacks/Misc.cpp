@@ -79,6 +79,7 @@
 #include <CSGO/LocalPlayer.h>
 #include <CSGO/NetworkChannel.h>
 #include <CSGO/Panorama.h>
+#include <CSGO/PlayerResource.h>
 #include <CSGO/UserCmd.h>
 #include <CSGO/UtlVector.h>
 #include <CSGO/Vector.h>
@@ -489,6 +490,17 @@ void Misc::updateClanTag(bool unhooking) noexcept
         tag = s;
     } else if (miscConfig.customClanTag) {
         tag = clan_tag::frame(clan_tag::Animation{ miscConfig.clanTagAnimation }, miscConfig.clanTag, miscConfig.clanTagFrames, static_cast<unsigned>(now / miscConfig.clanTagSpeed));
+    }
+
+    static clan_tag::ServerCheck serverCheck;
+    if (!unhooking && !tag.empty() && miscConfig.eventLog && localPlayer && *memory.playerResource) {
+        const int index = localPlayer.get().getNetworkable().index();
+        if (index >= 1 && index <= 64) {
+            const auto& bytes = (*memory.playerResource)->clanTags()[index];
+            const std::string onServer(bytes, std::find(std::begin(bytes), std::end(bytes), '\0'));
+            if (serverCheck.update(onServer, tag, now))
+                appendShotLog(serverCheck.isStuck() ? "Clan tag: the server doesn't take changes any more, everybody sees \"" + onServer + "\". Joining again may help" : "Clan tag: the server takes changes again");
+        }
     }
 
     // Send it when it changes, and once in a while because a new server doesn't know it yet

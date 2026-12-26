@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 static class Program
 {
@@ -365,6 +365,20 @@ static class Program
         catch { }
     }
 
+    static string TagOf(string json) { return Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value; }
+
+    // Is there another release than the one that is here? Only looks and says nothing, also not if it doesn't work.
+    static bool HasUpdate()
+    {
+        try
+        {
+            var token = Token();
+            var latest = TagOf(ApiGet("https://api.github.com/repos/" + Repo + "/releases/latest", ref token, delegate { }));
+            return latest != "" && latest != InstalledTag();
+        }
+        catch { return false; }
+    }
+
     // Downloads the newest release if it isn't here yet. Throws if that doesn't work, the DLL that was here is kept then.
     // Returns true if the loader itself was replaced and has to start again, that one goes on with the DLL.
     static bool Update(Action<string> say, Action<string> newest, Action<float> progress)
@@ -386,7 +400,7 @@ static class Program
         catch (Exception e) { say("the loader could not update itself: " + e.Message.TrimEnd('.', ' ')); }
         progress(-1.0f);
 
-        var latestTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
+        var latestTag = TagOf(json);
         var asset = FindAsset(json, @"[^""]*Nori[^""]*\.dll");
         if (asset == null) throw new Exception("the newest release has no DLL");
         newest(latestTag);
@@ -418,7 +432,7 @@ static class Program
     {
         const int W = 740, H = 500, TitleHeight = 44, StatusHeight = 40, Side = 28, ShownGames = 2;
         static readonly Rectangle GamesBox = new Rectangle(Side, 146, 432, 132), InfoBox = new Rectangle(476, 146, W - Side - 476, 132);
-        static readonly Rectangle LogBox = new Rectangle(Side, 298, W - 2 * Side, 92), Button = new Rectangle(Side, 406, 190, 38);
+        static readonly Rectangle LogBox = new Rectangle(Side, 298, W - 2 * Side, 92), Button = new Rectangle(Side, 406, 190, 38), CheckButton = new Rectangle(Side + 202, 406, 190, 38);
         static readonly Rectangle MinBox = new Rectangle(W - 72, 8, 28, 28), CloseBox = new Rectangle(W - 40, 8, 28, 28);
 
         static Color Grey(int value, int alpha = 255) { return Color.FromArgb(alpha, value, value, value); }
@@ -443,7 +457,7 @@ static class Program
         // a torii in front of the moon, simpler where it is small, and a bowl of rice once Nori is served
         readonly Image logo = FromResource("logo.png"), bowl = FromResource("bowl.png"), mark = FromResource("mark.png"), kanji = FromResource("kanji.png");
         Point mouse = new Point(-1, -1);
-        bool pressed;
+        bool pressed, checkPressed;
         volatile bool closing;
         DateTime injectedAt;
 
@@ -474,7 +488,7 @@ static class Program
             HaveDll = File.Exists(DllPath);
             if (live)
             {
-                Shown += delegate { if (justUpdated) Say("the loader is now v" + OwnVersion.ToString(2), Green); StartUpdate(); StartWatching(); };
+                Shown += delegate { if (justUpdated) Say("the loader is now v" + OwnVersion.ToString(2), Green); StartUpdate(); StartWatching(); StartChecking(); };
                 FormClosing += delegate { closing = true; };
             }
         }
@@ -649,6 +663,22 @@ static class Program
             });
         }
 
+        // A new release is downloaded while the window is open, so nobody has to start the loader again for it.
+        // GitHub answers 60 requests an hour without an account.
+        static readonly TimeSpan CheckEvery = TimeSpan.FromMinutes(5);
+
+        void StartChecking()
+        {
+            InBackground(delegate
+            {
+                while (!closing)
+                {
+                    Thread.Sleep(CheckEvery);
+                    if (HasUpdate()) OnWindow(StartUpdate); // does nothing while it is updating or injecting, the next look comes soon
+                }
+            });
+        }
+
         void StartWatching()
         {
             InBackground(delegate
@@ -769,7 +799,7 @@ static class Program
         protected override void OnMouseMove(MouseEventArgs e)
         {
             mouse = At(e);
-            bool hand = Button.Contains(mouse) && Now().Click != null;
+            bool hand = (Button.Contains(mouse) && Now().Click != null) || (CheckButton.Contains(mouse) && CanCheck());
             for (int i = FirstShown(); i <= LastShown(); i++) hand = hand || (CardAt(i).Contains(mouse) && Found[i].Pid != SelectedPid);
             Cursor = hand ? Cursors.Hand : Cursors.Default;
             Invalidate();
@@ -781,22 +811,26 @@ static class Program
         {
             mouse = At(e);
             pressed = e.Button == MouseButtons.Left && Button.Contains(mouse);
+            checkPressed = e.Button == MouseButtons.Left && CheckButton.Contains(mouse);
             Invalidate();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             mouse = At(e);
-            bool onButton = pressed;
-            pressed = false;
+            bool onButton = pressed, onCheck = checkPressed;
+            pressed = checkPressed = false;
             Invalidate();
             if (e.Button != MouseButtons.Left) return;
             if (CloseBox.Contains(mouse)) { Close(); return; }
             if (MinBox.Contains(mouse)) { WindowState = FormWindowState.Minimized; return; }
             if (onButton && Button.Contains(mouse)) { Press(); return; }
+            if (onCheck && CheckButton.Contains(mouse)) { StartUpdate(); return; }
             for (int i = FirstShown(), last = LastShown(); i <= last; i++)
                 if (CardAt(i).Contains(mouse)) { SelectedPid = Found[i].Pid; return; }
         }
+
+        bool CanCheck() { return !Updating && !Injecting; }
 
         void Press()
         {
@@ -816,6 +850,7 @@ static class Program
         protected override bool ProcessCmdKey(ref Message message, Keys key)
         {
             if (key == Keys.Enter) Press();
+            else if (key == Keys.F5) StartUpdate();
             else if (key == Keys.Down) Choose(1);
             else if (key == Keys.Up) Choose(-1);
             else return base.ProcessCmdKey(ref message, key);
@@ -1008,6 +1043,10 @@ static class Program
                 if (Updating && Progress > 0.0f) Fill(g, new Rectangle(Button.X + 1, Button.Y + 1, (int)((Button.Width - 2) * Math.Min(Progress, 1.0f)), Button.Height - 2), Grey(255, 50));
             }
             Put(g, now.Button, Button.X + (Button.Width - Wide(g, now.Button, bold)) / 2, Button.Y + 9, now.Click != null ? Ink : FgFaint, bold);
+
+            const string check = "check for updates";
+            Panel(g, CheckButton, CanCheck() && CheckButton.Contains(mouse) ? CardOver : Card, Edge);
+            Put(g, check, CheckButton.X + (CheckButton.Width - Wide(g, check, bold)) / 2, CheckButton.Y + 9, CanCheck() ? FgStrong : FgFaint, bold);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1047,6 +1086,7 @@ static class Program
             float x = W - 16;
             var hints = new List<string>(); // from the right: what it does, the key
             if (now.Click != null) hints.AddRange(new[] { now.Button, "enter" });
+            if (CanCheck()) hints.AddRange(new[] { "update", "f5" });
             if (Found.Count > 1) hints.AddRange(new[] { "choose", "\u2191\u2193" });
             for (int i = 0; i < hints.Count; i++)
             {
