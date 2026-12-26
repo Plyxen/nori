@@ -64,6 +64,12 @@ struct WindowsEnginePatternFinder {
         return finder("FF 90 A0 00 00 00 8D 4C 24 18 E8 ? ? ? ? 5E 8B E5"_pat).add(11).abs().as<csgo::ClientVoiceMessageFunction>();
     }
 
+    // true while the voice chat records us, from the function that sends it
+    [[nodiscard]] const bool* voiceRecording() const noexcept
+    {
+        return finder("80 3D ? ? ? ? 00 56 0F 84 ? ? ? ? 8D 44 24 14 BA 00 20 00 00"_pat).add(2).deref().as<const bool*>();
+    }
+
     [[nodiscard]] ReturnAddress keyValuesAlloc() const noexcept
     {
         return finder("E8 ? ? ? ? 83 C4 08 84 C0 75 10 FF 75 0C"_pat).add(1).abs().add(0x4A).as<ReturnAddress>();

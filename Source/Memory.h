@@ -105,6 +105,7 @@ public:
 #if IS_WIN32()
     csgo::ClientVoiceMessageFunction createVoiceMessage;
     csgo::ClientVoiceMessageFunction destroyVoiceMessage;
+    const bool* voiceRecording;
 #endif
     csgo::ActiveChannels* activeChannels;
     csgo::Channel* channels;
@@ -170,6 +171,7 @@ inline Memory::Memory(const ClientPatternFinder& clientPatternFinder, const Engi
 #if IS_WIN32()
     createVoiceMessage{ enginePatternFinder.createVoiceMessage() },
     destroyVoiceMessage{ enginePatternFinder.destroyVoiceMessage() },
+    voiceRecording{ enginePatternFinder.voiceRecording() },
 #endif
     activeChannels{ enginePatternFinder.activeChannels() },
     channels{ enginePatternFinder.channels() },

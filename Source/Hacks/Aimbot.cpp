@@ -255,7 +255,7 @@ int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientIn
     // at 128 tick the search for a place to peek from can take most of the tick already. Without an answer the side stays for a moment.
     WallBudget budget{ .left = 12, .until = WallBudget::Clock::now() + std::chrono::microseconds{ static_cast<int>(memory.globalVars->intervalPerTick * 125000.0f) } };
 
-    return head_cover::find(health, [&](float offset) noexcept {
+    const int side = head_cover::find(health, [&](float offset) noexcept {
         const auto head = eyes + toTheLeft * offset;
         if (!weaponData) { // a knife or a grenade now, so all that counts is whether they can see it
             csgo::Trace trace;
@@ -265,6 +265,7 @@ int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientIn
         const auto scan = scanDamage(engineInterfaces, interfaces, memory, player, weapon, *weaponData, from, head, HitGroup::Head, worldFilter, true, { .neededDamage = health * head_cover::harmless, .budget = &budget });
         return scan.unfinished ? health : scan.damage; // not looked at to the end is not safe
     }, head_cover::awayFrom(peekWay.x * toTheLeft.x + peekWay.y * toTheLeft.y));
+    return budget.ranOut ? 0 : side; // maybe only the side that was looked at first
 }
 
 namespace
@@ -528,14 +529,17 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     auto& backtrack = config.getFeatures().backtrack;
     const bool bodyOnly = config.bodyAimKey.isDown();
     const bool overrideDamage = cfg.damageOverride > 0 && config.damageOverrideKey.isDown();
-    // Out in the open for a moment any hit is better than none, the head still counts the most. See Misc::backtrackPeekHeld
-    const bool anyDamage = misc.backtrackPeekHeld() && !cfg.killshot;
+    // Out in the open for a moment most hits are better than none, the head still counts the most. See Misc::backtrackPeekHeld
+    // Weaker ones than this only show them where we are, and then the weapon isn't ready.
+    constexpr float leastPeekDamage = 20.0f;
+    const bool lessDamage = misc.backtrackPeekHeld() && !cfg.killshot;
     const auto leastDamage = [&](float health) noexcept {
         if (overrideDamage)
             return (std::min)(static_cast<float>(cfg.damageOverride), health);
         if (cfg.killshot)
             return health;
-        return anyDamage ? 1.0f : (std::min)(static_cast<float>(cfg.minDamage), health);
+        const float least = (std::min)(static_cast<float>(cfg.minDamage), health);
+        return lessDamage ? (std::min)(leastPeekDamage, least) : least;
     };
     auto hitboxes = wantedHitboxes(cfg.bone);
     if (bodyOnly) {
@@ -599,7 +603,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         }
     };
 
-    // The commands have to go out in time, or it feels like a bad connection. While any damage will do, no wall can be
+    // The commands have to go out in time, or it feels like a bad connection. While little damage is enough, few walls can be
     // left out early, and that is when it takes the longest.
     const auto partOfTick = [start = WallBudget::Clock::now(), tick = memory.globalVars->intervalPerTick](float part) noexcept {
         return start + std::chrono::microseconds{ static_cast<int>(part * tick * 1'000'000.0f) };
@@ -1242,7 +1246,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 hitChance *= shareNotBlocked(target, best.point.position, best.pose, best.neededDamage, 32);
         }
         if (hitChance < 0.0f || hitChance >= static_cast<float>(cfg.hitChance)) {
-            holdingBack = cfg.waitForKill > 0 && bestDamage && !bodyOnly && !overrideDamage && !anyDamage && headMayShowUp();
+            holdingBack = cfg.waitForKill > 0 && bestDamage && !bodyOnly && !overrideDamage && !lessDamage && headMayShowUp();
             if (holdingBack)
                 held.reason = held_shots::Reason::Head;
             else if (turningBack())
