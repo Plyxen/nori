@@ -181,7 +181,16 @@ using Profiles = std::unordered_map<std::uint64_t, Profile>;
             if (!std::isfinite(*value))
                 *value = -1.0f;
         }
+        setup.look.pitch = std::clamp(setup.look.pitch, -90.0f, 90.0f);
     }
+    // Older versions took every second that looked different for a new setup. Without results they tell nothing, only the last one stays.
+    std::vector<Setup> worthIt;
+    const auto last = std::max_element(profile.setups.begin(), profile.setups.end(), [](const Setup& a, const Setup& b) { return a.lastSeen < b.lastSeen; });
+    for (auto it = profile.setups.begin(); it != profile.setups.end(); ++it) {
+        if (it->habits.results || it == last)
+            worthIt.push_back(*it);
+    }
+    profile.setups = std::move(worthIt);
     return profile;
 }
 
@@ -219,14 +228,14 @@ inline void forgetOldest(Profiles& profiles, std::size_t limit) noexcept
 {
     std::int64_t newest = 0;
     for (const auto& setup : profile.setups) {
-        if (setup.look.similar(look) && habitOf(setup.habits) != Habit::Unclear)
+        if (setup.look.similar(look) && setup.habits.results)
             newest = (std::max)(newest, setup.lastSeen);
     }
 
     Average average;
     float results = 0.0f;
     for (const auto& setup : profile.setups) {
-        if (!setup.look.similar(look) || habitOf(setup.habits) == Habit::Unclear)
+        if (!setup.look.similar(look) || !setup.habits.results)
             continue;
         const float weight = static_cast<float>(std::clamp(setup.uses, 1, 10)) * (setup.lastSeen == newest ? 2.0f : 1.0f);
         average.add(setup.habits, weight);
@@ -240,7 +249,7 @@ inline void forgetOldest(Profiles& profiles, std::size_t limit) noexcept
 {
     const Setup* last = nullptr;
     for (const auto& setup : profile.setups) {
-        if (habitOf(setup.habits) != Habit::Unclear && (!last || setup.lastSeen > last->lastSeen))
+        if (setup.habits.results && (!last || setup.lastSeen > last->lastSeen))
             last = &setup;
     }
     return last ? last->habits : resolver::Habits{ };
@@ -263,12 +272,17 @@ inline void forgetOldest(Profiles& profiles, std::size_t limit) noexcept
 
 // Follows which setup somebody uses at the moment
 struct Watcher {
+    static constexpr int enough = 10;   // looks until we know how they usually look, each is a second or more
+    static constexpr int isAChange = 6; // looks in a row that don't fit to the ones before
+
     int current = -1;       // index of the setup, -1 if not known
     int looks = 0;
+    int seen = 0;
+    int different = 0;
     bool known = false;     // did we see how they look?
-    bool doubtful = false;  // the last look was a different one
-    resolver::Look look;
-    resolver::Look newLook;
+    resolver::Look look;    // the average of about the last ten looks
+
+    [[nodiscard]] bool settled() const noexcept { return seen >= enough; }
 
     [[nodiscard]] resolver::Habits habits(const Profile& profile) const noexcept
     {
@@ -281,30 +295,66 @@ struct Watcher {
         if (player.looks == looks)
             return false;
         looks = player.looks;
+        known = true;
 
-        if (!known) {
-            known = true;
-            look = player.look;
-            // somebody we know nothing about keeps the guess from the others
-            if (const auto habits = expected(profile, look); player.newResults() == 0 && (habits.results || lastUsed(profile).results))
+        // The same config can look different from second to second, for some people much more than for others
+        const auto unusual = [](float now, float usual, float spread, float least) { return std::abs(now - usual) > (std::max)(least, 2.5f * std::sqrt((std::max)(spread, 0.0f))); };
+        const bool fits = seen < enough || !(unusual(player.look.jitter, look.jitter, jitterSpread, 20.0f) || unusual(player.look.held, look.held, heldSpread, 4.0f));
+        if (!fits) {
+            const float share = 1.0f / static_cast<float>(++different);
+            blend(newer, player.look, share);
+            if (different >= isAChange) {
+                different = 0;
+                look = newer;
+                seen = isAChange;
+                jitterSpread = heldSpread = 0.0f;
+                current = -1;
+                // most settings don't change the side, so without a better guess the old one stays, but we trust it less
+                const auto habits = expected(profile, look);
+                player.startOver(habits.results ? habits : player.habits());
+                return true;
+            }
+            return false;
+        }
+        if (different > 0) { // back again, so that belongs to the same config
+            different = 0;
+            add(newer);
+        }
+        add(player.look);
+
+        // until now we took the setup they used last
+        if (seen >= 3 && !settled() && player.newResults() == 0 && player.shotsFired() == 0) {
+            if (const auto habits = expected(profile, look); habits.results)
                 player.startOver(habits);
-            return false;
         }
-        if (player.look.similar(look)) {
-            doubtful = false;
-            look.bodyBreak = (std::max)(look.bodyBreak, player.look.bodyBreak);
-            return false;
+        return false;
+    }
+
+private:
+    resolver::Look newer; // the average of the ones that don't fit
+    float jitterSpread = 0.0f, heldSpread = 0.0f; // variance
+
+    static void blend(resolver::Look& average, const resolver::Look& other, float share) noexcept
+    {
+        if (share >= 1.0f) {
+            average = other;
+            return;
         }
-        if (!doubtful || !player.look.similar(newLook)) { // a single strange moment is no new config
-            doubtful = true;
-            newLook = player.look;
-            return false;
-        }
-        doubtful = false;
-        look = newLook;
-        current = -1;
-        player.startOver(expected(profile, look));
-        return true;
+        average.pitch += (other.pitch - average.pitch) * share;
+        average.jitter += (other.jitter - average.jitter) * share;
+        average.held += (other.held - average.held) * share;
+        if (other.bodyBreak >= 0.0f)
+            average.bodyBreak = average.bodyBreak < 0.0f ? other.bodyBreak : average.bodyBreak + (other.bodyBreak - average.bodyBreak) * share;
+    }
+
+    void add(const resolver::Look& other) noexcept
+    {
+        seen = (std::min)(seen + 1, enough);
+        const float share = 1.0f / static_cast<float>(seen);
+        const float jitter = other.jitter - look.jitter, held = other.held - look.held;
+        jitterSpread = (1.0f - share) * (jitterSpread + share * jitter * jitter);
+        heldSpread = (1.0f - share) * (heldSpread + share * held * held);
+        blend(look, other, share);
     }
 };
 
@@ -333,33 +383,38 @@ inline bool rememberLook(Profile& profile, const resolver::Look& look, std::int6
     return true;
 }
 
-// Keeps what we learned with the setup it belongs to. A new habit is a new setup, so the old one isn't lost.
-// newResults: how many shots this comes from. current is the setup they used until now, -1 for none, and is set to the one they use now. True if that is another one.
-inline bool remember(Profile& profile, const resolver::Look& look, const resolver::Habits& habits, int newResults, std::int64_t now, int& current) noexcept
+// Keeps what we learned with the setup it belongs to, also if it is only a little: most people are shot at once or twice
+// in a match. A new habit is a new setup, so the old one isn't lost.
+// newResults: how many shots this comes from. settled: whether we saw enough of them to tell setups apart by the look.
+// current is the setup they used until now, -1 for none, and is set to the one they use now. True if that is another one.
+inline bool remember(Profile& profile, const resolver::Look& look, const resolver::Habits& habits, int newResults, bool settled, std::int64_t now, int& current) noexcept
 {
     const auto habit = habitOf(habits);
-    if (habit == Habit::Unclear || newResults < 3)
+    if (newResults < 1)
         return false;
 
-    auto found = std::find_if(profile.setups.begin(), profile.setups.end(), [&](const Setup& setup) { return setup.look.similar(look) && habitOf(setup.habits) == habit; });
-    if (found == profile.setups.end()) { // maybe we only knew how it looks
-        found = std::find_if(profile.setups.begin(), profile.setups.end(), [&](const Setup& setup) { return setup.look.similar(look) && habitOf(setup.habits) == Habit::Unclear; });
-        if (found != profile.setups.end())
-            found->habits = habits;
-    }
-    if (found == profile.setups.end()) {
-        // a few unlucky shots look like another habit as well
-        if (newResults < 8 && std::any_of(profile.setups.begin(), profile.setups.end(), [&](const Setup& setup) { return setup.look.similar(look); }))
+    const auto find = [&](auto&& wanted) {
+        return std::find_if(profile.setups.begin(), profile.setups.end(), [&](const Setup& setup) { return (!settled || setup.look.similar(look)) && wanted(habitOf(setup.habits)); });
+    };
+    auto found = find([&](Habit known) { return known == habit; });
+    if (found != profile.setups.end()) {
+        if (habit == Habit::Unclear) {
+            found->habits = habits; // it goes on from what we knew
+        } else { // slowly, the last shots before they change something don't fit to it any more
+            Average average;
+            average.add(found->habits, 0.75f);
+            average.add(habits, 0.25f);
+            found->habits = average.get((std::max)(found->habits.results, habits.results));
+        }
+        found->look.bodyBreak = (std::max)(found->look.bodyBreak, look.bodyBreak);
+    } else if (found = find([](Habit known) { return known == Habit::Unclear; }); found != profile.setups.end()) {
+        found->habits = habits;
+    } else {
+        // a few unlucky shots look like another habit as well, or like none
+        if ((habit == Habit::Unclear || newResults < 8) && find([](Habit) { return true; }) != profile.setups.end())
             return false;
         found = addSetup(profile, { look, habits });
         current = -1;
-    } else {
-        // slowly, the last shots before they change something don't fit to it any more
-        Average average;
-        average.add(found->habits, 0.75f);
-        average.add(habits, 0.25f);
-        found->habits = average.get((std::max)(found->habits.results, habits.results));
-        found->look.bodyBreak = (std::max)(found->look.bodyBreak, look.bodyBreak);
     }
 
     found->lastSeen = now;
@@ -369,6 +424,12 @@ inline bool remember(Profile& profile, const resolver::Look& look, const resolve
         ++found->uses;
     current = index;
     return changed;
+}
+
+// The ones we learned something about, not only how they look
+[[nodiscard]] inline int learnedSetups(const Profile& profile) noexcept
+{
+    return static_cast<int>(std::count_if(profile.setups.begin(), profile.setups.end(), [](const Setup& setup) { return setup.habits.results > 0; }));
 }
 
 [[nodiscard]] inline const char* nameOf(Habit habit) noexcept
