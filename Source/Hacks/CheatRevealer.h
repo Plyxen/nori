@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <utility>
 
 // Many cheats tell each other where the enemies are by sending voice messages without any sound in them. The server
@@ -111,10 +112,10 @@ namespace detail
 
 // Neverlose encrypts everything and has no fixed mark. But a part of its messages comes again a few messages later, while
 // GameSense never sends the same thing twice. The Cheat Revealer script for GameSense finds it by that as well
-// (https://github.com/dave8x3/revealer-lua). It is a sign and no proof, so the name has a question mark.
+// (https://github.com/dave8x3/revealer-lua). It is a sign and no proof, but a player it named said that it is right.
 class NeverloseSigns {
 public:
-    static constexpr const char* name = "neverlose?";
+    static constexpr const char* name = "neverlose";
 
     // Call for every message that isn't from a known cheat. Returns whether it looks like Neverlose.
     [[nodiscard]] bool add(const VoiceMessage& message) noexcept
@@ -162,14 +163,29 @@ public:
             player = { cheat, userId, 0, time };
         ++player.messages;
         player.lastSeen = time;
+        if (player.messages >= neededMessages)
+            known[index] = { cheat, userId };
     }
 
-    [[nodiscard]] const char* cheatOf(int index, int userId, float time) const noexcept
+    // What we found out about this player on another day, or before Nori was loaded again. New messages count more.
+    void remember(int index, int userId, std::string_view name) noexcept
     {
-        if (index < 1 || index >= static_cast<int>(players.size()))
+        if (index < 1 || index >= static_cast<int>(known.size()) || known[index].userId == userId)
+            return;
+        for (const auto cheat : { "gamesense", "fatality", "onetap", "ev0lve", "pandora", "rifk7", "plaguecheat", "primordial", "nori", NeverloseSigns::name }) {
+            if (name == cheat)
+                known[index] = { cheat, userId };
+        }
+        if (name == "neverlose?") // what older versions saved
+            known[index] = { NeverloseSigns::name, userId };
+    }
+
+    // Many send nothing for minutes, so it stays until they leave or show another cheat
+    [[nodiscard]] const char* cheatOf(int index, int userId) const noexcept
+    {
+        if (index < 1 || index >= static_cast<int>(known.size()))
             return nullptr;
-        const auto& player = players[index];
-        return player.userId == userId && player.messages >= neededMessages && !expired(player, time) ? player.cheat : nullptr;
+        return known[index].userId == userId ? known[index].cheat : nullptr;
     }
 
 private:
@@ -188,7 +204,13 @@ private:
         return time < player.lastSeen || time - player.lastSeen > lifetime;
     }
 
+    struct Known {
+        const char* cheat = nullptr;
+        int userId = 0;
+    };
+
     std::array<Player, 65> players{ };
+    std::array<Known, 65> known{ };
 };
 
 inline Players players;

@@ -39,10 +39,10 @@ It is meant for legacy community servers without VAC. Loading it on a server wit
 
 1. Download [`NoriLoader.exe`](https://github.com/Plyxen/nori/releases/latest/download/NoriLoader.exe).
 2. In Steam, right-click the game, open **Properties** and put `-insecure` at the start of the **launch options**, with a space after it. At the end it can get lost: Steam cuts them off after 256 characters. Without it the game refuses to load Nori. With it you can only join servers without VAC. If the game is already open, restart it.
-3. Start the loader, before or after the game. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases) and downloads it as `Nori.dll` if it is new. The game shows up in the window on its own, press **inject** once it is ready. The loader updates itself the same way. `NoriLoader.exe --check` only prints what it sees.
+3. Start the loader, before or after the game. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases) and downloads it as `Nori.dll` if it is new. The game shows up in the window on its own, press **inject** once it is ready. While it is open it looks for a new version every 5 minutes, **check for updates** (`F5`) looks right away. The loader updates itself the same way. `NoriLoader.exe --check` only prints what it sees.
 4. In the game, `INSERT` opens the menu. Rest the mouse on a setting to read what it does.
 
-To load another version, unhook Nori in the menu or close the game first.
+To load a new version, unhook Nori in the menu and press **inject** again. The game can stay open.
 
 ## Configs
 
@@ -97,7 +97,7 @@ Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attac
 - Side **Auto** keeps the head behind cover if only one side is covered.
 
 **Interface > Windows**
-- **Cheat revealer** shows which cheat others use, in the scoreboard (Tab) and the ESP. It knows GameSense, Primordial, Fatality, Onetap, Pandora, ev0lve, Rifk7 and Plaguecheat if they share their ESP, and Nori. Neverlose leaves no clear mark, so it is shown as "neverlose?" when somebody's messages look like it.
+- **Cheat revealer** shows which cheat others use, in the scoreboard (Tab) and the ESP. It knows GameSense, Primordial, Fatality, Onetap, Pandora, ev0lve, Rifk7 and Plaguecheat if they share their ESP, and Nori. Neverlose leaves no clear mark, it is recognized when somebody's messages look like it.
 - **Show others I use Nori** is off by default. The server can see it as well.
 
 ## Files Nori saves

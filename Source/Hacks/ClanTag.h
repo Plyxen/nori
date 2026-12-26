@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The text shown in the clan tag at every step of its animation. No game code in here, so it can be tested on its own.
@@ -57,6 +58,31 @@ constexpr std::size_t maxLength = 15; // bytes, longer tags are cut by the game
     }
     return result;
 }
+
+// Some servers stop taking changes of the tag after a while, then everybody keeps seeing the last one they took.
+class ServerCheck {
+public:
+    // Call often. Returns true when it starts or stops being stuck.
+    [[nodiscard]] bool update(std::string_view onServer, std::string_view wanted, float now) noexcept
+    {
+        const bool moves = onServer != last || onServer == wanted;
+        if (moves || now < since) {
+            last = onServer;
+            since = now;
+            return moves && std::exchange(stuck, false);
+        }
+        return now - since > patience && !std::exchange(stuck, true);
+    }
+
+    [[nodiscard]] bool isStuck() const noexcept { return stuck; }
+
+private:
+    static constexpr float patience = 15.0f; // longer than an animation stands still
+
+    std::string last;
+    float since = 0.0f;
+    bool stuck = false;
+};
 
 [[nodiscard]] inline std::string frame(Animation animation, std::string_view text, std::string_view ownFrames, unsigned step)
 {

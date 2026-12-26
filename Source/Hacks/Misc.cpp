@@ -79,6 +79,7 @@
 #include <CSGO/LocalPlayer.h>
 #include <CSGO/NetworkChannel.h>
 #include <CSGO/Panorama.h>
+#include <CSGO/PlayerResource.h>
 #include <CSGO/UserCmd.h>
 #include <CSGO/UtlVector.h>
 #include <CSGO/Vector.h>
@@ -491,6 +492,17 @@ void Misc::updateClanTag(bool unhooking) noexcept
         tag = clan_tag::frame(clan_tag::Animation{ miscConfig.clanTagAnimation }, miscConfig.clanTag, miscConfig.clanTagFrames, static_cast<unsigned>(now / miscConfig.clanTagSpeed));
     }
 
+    static clan_tag::ServerCheck serverCheck;
+    if (!unhooking && !tag.empty() && miscConfig.eventLog && localPlayer && *memory.playerResource) {
+        const int index = localPlayer.get().getNetworkable().index();
+        if (index >= 1 && index <= 64) {
+            const auto& bytes = (*memory.playerResource)->clanTags()[index];
+            const std::string onServer(bytes, std::find(std::begin(bytes), std::end(bytes), '\0'));
+            if (serverCheck.update(onServer, tag, now))
+                appendShotLog(serverCheck.isStuck() ? "Clan tag: the server doesn't take changes any more, everybody sees \"" + onServer + "\". Joining again may help" : "Clan tag: the server takes changes again");
+        }
+    }
+
     // Send it when it changes, and once in a while because a new server doesn't know it yet
     if (tag == shown && (tag.empty() || std::abs(now - lastTime) < 2.0f))
         return;
@@ -645,7 +657,7 @@ void Misc::cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept
         GameData::Lock lock;
         for (int i = 1; i <= memory.globalVars->maxClients; ++i) {
             if (csgo::PlayerInfo info; engine.getPlayerInfo(i, info)) {
-                if (const auto cheat = cheat_revealer::players.cheatOf(i, info.userId, time))
+                if (const auto cheat = cheat_revealer::players.cheatOf(i, info.userId))
                     cheats += std::to_string(i) + ":'" + cheat + "',";
             }
         }
@@ -1995,7 +2007,7 @@ std::string Misc::cheatOf(int entityIndex) const noexcept
     if (!engineInterfaces.getEngine().getPlayerInfo(entityIndex, info))
         return "";
     GameData::Lock lock;
-    const auto cheat = cheat_revealer::players.cheatOf(entityIndex, info.userId, memory.globalVars->realtime);
+    const auto cheat = cheat_revealer::players.cheatOf(entityIndex, info.userId);
     return cheat ? cheat : "";
 }
 
@@ -2752,7 +2764,9 @@ void Misc::updateProfiles() noexcept
                 profile->antiAim = watched.active;
             {
                 GameData::Lock lock;
-                if (const auto cheat = cheat_revealer::players.cheatOf(i, profileUserIds[i], time))
+                if (miscConfig.cheatRevealer)
+                    cheat_revealer::players.remember(i, profileUserIds[i], profile->cheat);
+                if (const auto cheat = cheat_revealer::players.cheatOf(i, profileUserIds[i]))
                     profile->cheat = cheat;
             }
 

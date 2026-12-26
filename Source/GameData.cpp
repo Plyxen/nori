@@ -429,7 +429,7 @@ void PlayerData::update(const EngineInterfaces& engineInterfaces, const OtherInt
     // the game puts the name together anew every time, that takes longer than everything else here
     if (name.empty() || shouldUpdatePlayerVisibility(memory))
         name = entity.getPlayerName(interfaces, memory);
-    cheat = cheat_revealer::players.cheatOf(entity.getNetworkable().index(), entity.getUserId(engineInterfaces.getEngine()), memory.globalVars->realtime);
+    cheat = cheat_revealer::players.cheatOf(entity.getNetworkable().index(), entity.getUserId(engineInterfaces.getEngine()));
 
     dormant = entity.getNetworkable().isDormant();
     if (dormant)
