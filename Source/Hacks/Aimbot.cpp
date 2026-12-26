@@ -256,7 +256,8 @@ int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientIn
             engineInterfaces.engineTrace().traceRay({ from, head }, 0x4600400B, worldFilter, trace);
             return trace.fraction < 1.0f ? 0.0f : health;
         }
-        return scanDamage(engineInterfaces, interfaces, memory, player, weapon, *weaponData, from, head, HitGroup::Head, worldFilter, true, { .neededDamage = health * head_cover::harmless, .budget = &budget }).damage;
+        const auto scan = scanDamage(engineInterfaces, interfaces, memory, player, weapon, *weaponData, from, head, HitGroup::Head, worldFilter, true, { .neededDamage = health * head_cover::harmless, .budget = &budget });
+        return scan.unfinished ? health : scan.damage; // not looked at to the end is not safe
     });
 }
 
