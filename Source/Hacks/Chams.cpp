@@ -180,10 +180,12 @@ void Chams::renderPlayer(Backtrack& backtrack, const csgo::Entity& player) noexc
 
     if (category == ChamsCategory::Enemies && isOn(ChamsCategory::Backtrack)) {
         const auto records = backtrack.getRecords(player.getNetworkable().index());
-        if (records && !records->empty() && backtrack.valid(engineInterfaces.getEngine(), memory, records->front().simulationTime)) {
+        // the oldest one we would shoot at
+        const auto oldest = records ? std::find_if(records->rbegin(), records->rend(), [&](const auto& record) { return backtrack.valid(engineInterfaces.getEngine(), memory, record.simulationTime); }) : std::deque<Backtrack::Record>::reverse_iterator{ };
+        if (records && oldest != records->rend()) {
             if (!appliedChams)
                 modelRenderHooks->getOriginalDrawModelExecute()(std::get<csgo::ModelRenderPOD*>(engineInterfaces.getPODs()), ctx, state, info, customBoneToWorld);
-            applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Backtrack)].materials, health, records->back().matrix);
+            applyChams(chamsMaterials[static_cast<std::size_t>(ChamsCategory::Backtrack)].materials, health, oldest->matrix);
             interfaces.getStudioRender().forcedMaterialOverride(nullptr);
         }
     }

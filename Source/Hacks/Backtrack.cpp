@@ -104,7 +104,8 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
             while (records[i].size() > 1 && record.simulationTime - records[i].back().simulationTime > static_cast<float>(timeLimit) / 1000.0f)
                 records[i].pop_back();
 
-            if (auto invalid = std::find_if(std::cbegin(records[i]), std::cend(records[i]), [&memory, &engineInterfaces, this](const Record & rec) { return !valid(engineInterfaces.getEngine(), memory, rec.simulationTime); }); invalid != std::cend(records[i]))
+            if (auto invalid = std::find_if(std::cbegin(records[i]), std::cend(records[i]), [&memory, &engineInterfaces, this](const Record & rec) { return window(engineInterfaces.getEngine(), memory, rec.simulationTime).leftOnScreen < 0.0f; }); // originAt() needs them longer than valid() allows
+                invalid != std::cend(records[i]))
                 records[i].erase(invalid, std::cend(records[i]));
         }
     }
@@ -232,17 +233,29 @@ std::optional<csgo::Vector> Backtrack::originAt(std::size_t index, float simulat
 
 bool Backtrack::valid(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept
 {
-    return windowLeft(engine, memory, simtime) >= backtrack_window::margin;
+    return window(engine, memory, simtime).left >= backtrack_window::margin;
 }
 
-float Backtrack::windowLeft(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept
+bool Backtrack::validOnScreen(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept
+{
+    return window(engine, memory, simtime).leftOnScreen >= backtrack_window::marginOnScreen;
+}
+
+Backtrack::Window Backtrack::window(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept
 {
     const auto network = engine.getNetworkChannel();
     if (!network)
-        return -1.0f;
+        return { };
 
     const auto channel = csgo::NetworkChannel::from(retSpoofGadgets->client, network);
-    return backtrack_window::left(memory.globalVars->serverTime() - simtime, channel.getLatency(0), channel.getLatency(1), getLerp(), cvars.maxUnlag.getFloat());
+    Window window;
+    window.age = memory.globalVars->serverTime() - simtime;
+    window.latencyToServer = channel.getLatency(0);
+    window.latencyToUs = channel.getLatency(1);
+    const float lerp = getLerp(), maxUnlag = cvars.maxUnlag.getFloat();
+    window.left = backtrack_window::left(window.age, window.latencyToServer, window.latencyToUs, lerp, maxUnlag);
+    window.leftOnScreen = backtrack_window::leftOnScreen(window.age, window.latencyToServer, window.latencyToUs, lerp, maxUnlag);
+    return window;
 }
 
 void Backtrack::menuBarItem() noexcept

@@ -346,7 +346,8 @@ void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd, boo
     if (sendPacket && anglesFaked)
         visualBodyYaw = serverBody.feetYaw;
     if (sendPacket)
-        looks[looksSize++ % looks.size()] = { memory.globalVars->realtime, anglesFaked, cmd->viewangles.y, ServerBody::wrap(serverBody.feetYaw - cmd->viewangles.y), player.getAbsOrigin(), player.getEyePosition() };
+        looks[looksSize++ % looks.size()] = { memory.globalVars->realtime, anglesFaked, cmd->viewangles.y, ServerBody::wrap(serverBody.feetYaw - cmd->viewangles.y), player.getAbsOrigin(), player.getEyePosition(),
+            player.velocity().length2D(), player.getMaxDesyncAngle(), player.duckAmount(), !player.isOnGround() };
 }
 
 std::vector<AntiAim::Look> AntiAim::looksBetween(float from, float to) const
