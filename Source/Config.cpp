@@ -297,6 +297,7 @@ static void from_json(const json& j, Config::Aimbot& a)
     read(j, "Max shot inaccuracy", a.maxShotInaccuracy);
     read(j, "Min damage", a.minDamage);
     read(j, "Damage override", a.damageOverride);
+    read(j, "Body first", a.bodyFirst);
     read(j, "Wait for kill", a.waitForKill);
     read(j, "Killshot", a.killshot);
     read(j, "Hit chance", a.hitChance);
@@ -550,6 +551,7 @@ static void to_json(json& j, const Config::Aimbot& o, const Config::Aimbot& dumm
     WRITE("Max shot inaccuracy", maxShotInaccuracy);
     WRITE("Min damage", minDamage);
     WRITE("Damage override", damageOverride);
+    WRITE("Body first", bodyFirst);
     WRITE("Wait for kill", waitForKill);
     WRITE("Killshot", killshot);
     WRITE("Hit chance", hitChance);

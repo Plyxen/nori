@@ -323,7 +323,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     cmd->buttonsBackup = cmd->buttons;
 
     features->misc.fakeLag(cmd, sendPacketNow);
-    if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), globalContext->getOtherInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade, features->misc.isCockingRevolver(), sendPacketNow)) // faked angles would throw the grenade the wrong way
+    if (features->antiAim.run(ClientInterfaces{ retSpoofGadgets->client, *globalContext->clientInterfaces }, globalContext->getEngineInterfaces(), globalContext->getOtherInterfaces(), *globalContext->memory, cmd, aimAdjusted || throwingGrenade, features->misc.isCockingRevolver(), features->misc.peekWay(features->aimbot.backtrackSpot()), sendPacketNow)) // faked angles would throw the grenade the wrong way
         features->misc.fixMovement(cmd, movementYaw, true);
 
     features->antiAim.commandCreated(*globalContext->memory, cmd, sendPacketNow);

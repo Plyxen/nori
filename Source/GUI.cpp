@@ -314,6 +314,7 @@ void GUI::renderAimbotWindow(Config& config, bool contentOnly) noexcept
     config.aimbot[currentWeapon].damageOverride = std::clamp(config.aimbot[currentWeapon].damageOverride, 0, 250);
     ImGui::hotkeyRow("Override key", config.damageOverrideKey);
     rice::toggle("Killshot", &config.aimbot[currentWeapon].killshot);
+    rice::toggle("Body first", &config.aimbot[currentWeapon].bodyFirst);
     rice::row("Wait for kill");
     ImGui::InputInt("##Wait for kill", &config.aimbot[currentWeapon].waitForKill, 50, 100);
     config.aimbot[currentWeapon].waitForKill = std::clamp(config.aimbot[currentWeapon].waitForKill, 0, 1000);

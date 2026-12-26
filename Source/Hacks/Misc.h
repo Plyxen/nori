@@ -87,6 +87,8 @@ public:
     // the safe place to step out from, if the key for it is held and it is time to
     [[nodiscard]] std::optional<csgo::Vector> backtrackPeekStart() const noexcept;
     void drawAutoPeek(ImDrawList* drawList) noexcept;
+    // The direction in which a peek leaves the cover, with length 1, or 0 while it isn't known. nullopt without a peek key
+    [[nodiscard]] std::optional<csgo::Vector> peekWay(const std::optional<csgo::Vector>& backtrackSpot) const noexcept;
     void updateClanTag(bool unhooking = false) noexcept;
     void spectatorList() noexcept;
     void cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept;

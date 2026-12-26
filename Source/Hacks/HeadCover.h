@@ -13,8 +13,9 @@ inline constexpr float harmless = 0.3f;
 
 // damage(offset): what a bullet of theirs would do to a head that far beside our eyes, above 0 is to our left when we
 // look at them. Returns 1 for the left side, -1 for the right one and 0 if no side is better.
+// deepInside: the answer if the wall protects us as far as we look on both sides
 template <typename Damage>
-[[nodiscard]] int find(float health, Damage damage)
+[[nodiscard]] int find(float health, Damage damage, int deepInside = 0)
 {
     // Turned sideways the head is about this far from the middle. The other distances are for when we are behind a wall
     // on both sides: the one that is open further out is where we would come out, or where they come from.
@@ -29,8 +30,12 @@ template <typename Damage>
         if ((std::max)(left, right) >= limit)
             return 0; // there is no protection where the head would be, so what is further out doesn't matter
     }
-    return 0;
+    return deepInside;
 }
+
+// The side to turn to in cover, away from the way out of a peek. sideways: how much of that way goes to our left when we
+// look at the enemy, from -1 to 1
+[[nodiscard]] constexpr int awayFrom(float sideways) noexcept { return sideways >= 0.3f ? -1 : sideways <= -0.3f ? 1 : 0; }
 
 // Keeps the side for a moment, or the body would turn back and forth at the end of a wall
 class Side {
