@@ -113,7 +113,7 @@ The last two have names of other players in them, so don't post them publicly.
 
 ## Something goes wrong
 
-**The loader says "launch option missing" or "the game could not load Nori.dll".** Add `-allow_third_party_software` to the start of the launch options of the game (step 2 of [Install](#install)) and restart it. Look whether all of it is still there, Steam cuts them off after 256 characters. **copy the option** in the loader copies it. `-insecure` works too, but then you can't join servers with VAC. If the option is there and it still fails, look whether an antivirus blocks the file.
+**The loader says "launch option missing" or "the game could not load Nori.dll".** Add `-allow_third_party_software` to the start of the launch options of the game (step 2 of [Install](#install)) and restart it. If your options are long, check that the last ones are still there: Steam cuts them off after 256 characters. **copy the option** in the loader copies it. `-insecure` works too, but then you can't join servers with VAC. If the option is there and it still fails, look whether an antivirus blocks the file.
 
 **Anything else:** please send the file of that day from the `logs` folder next to the DLL (or from `Documents\Nori\logs` if the DLL's folder can't be written to), say which version you use and what you did.
 
