@@ -21,11 +21,12 @@ template <typename Damage>
     for (const float distance : { 14.0f, 30.0f, 55.0f }) {
         const float left = (std::min)(damage(distance), health);
         const float right = (std::min)(damage(-distance), health);
-        if (left - right >= health * harmless)
+        const float limit = health * harmless;
+        if (right < limit && left - right >= limit)
             return -1;
-        if (right - left >= health * harmless)
+        if (left < limit && right - left >= limit)
             return 1;
-        if ((std::max)(left, right) >= health * harmless)
+        if ((std::max)(left, right) >= limit)
             return 0; // there is no protection where the head would be, so what is further out doesn't matter
     }
     return 0;

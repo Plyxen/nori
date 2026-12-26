@@ -5,6 +5,7 @@
 
 #include "Aimbot.h"
 #include "AntiAim.h"
+#include "FakeLag.h"
 #include "../Helpers.h"
 #include "../Memory.h"
 #include <CSGO/Engine.h>
@@ -260,7 +261,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
 
     if (!freestanding || !target || manualYaw != MANUAL_NONE)
         cover.forget();
-    else if (cover.checkDue(lastTarget, time))
+    else if ((startOfPacket || !sendPacket) && cover.checkDue(lastTarget, time)) // the last command of a packet is too late to turn the body
         cover.checked(lastTarget, Aimbot::coveredSide(engineInterfaces, clientInterfaces, interfaces, memory, target), time);
 
     if (manualYaw != MANUAL_NONE) {
@@ -290,7 +291,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         const float awayFromBody = breakLowerBodyYaw ? 2.0f * limit : 0.0f;
         const bool outOfStep = serverBody.outOfStep(time, fakeYaw - side * awayFromBody, tolerance) && serverBody.outOfStep(time, fakeYaw + (desyncSide == SIDE_JITTER || desyncSide == SIDE_RANDOM ? side : -side) * awayFromBody, tolerance);
         const bool lowerBodyFar = std::abs(ServerBody::wrap(serverBody.seenLowerBodyYaw - fakeYaw)) > tolerance;
-        const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw && (!outOfStep || (!lowerBodyFar && serverBody.stuck(time)));
+        const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw && fake_lag::timeForLowerBody(heldBack, lowerBodyJustMoved) && (!outOfStep || (!lowerBodyFar && serverBody.stuck(time)));
 
         const bool bodyTooFar = (desyncSide == SIDE_RANDOM || cover.get() != 0) && !moveLowerBody && serverBody.tooFarFrom(body, fakeYaw, limit);
 
@@ -299,7 +300,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         const bool secondCommand = bodyTooFar || (desyncSide == SIDE_RANDOM && heldBack == 0 && 2.0f * std::abs(yawJitter) + limit > 180.0f - limit - 2.0f);
 
         // after the lower body was turned the other way, the body needs another command to come back
-        if (netChannel && heldBack < 6 && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved || secondCommand || anotherCommand))
+        if (netChannel && heldBack < (moveLowerBody || lowerBodyJustMoved || anotherCommand ? fake_lag::most : 6) && (heldBack == 0 || moveLowerBody || lowerBodyJustMoved || secondCommand || anotherCommand))
             sendPacket = false;
 
         const bool bodyTurned = ServerBody::wrap(serverBody.feetYaw - fakeYaw) * side >= amount * 0.7f;
