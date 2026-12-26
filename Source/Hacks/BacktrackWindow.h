@@ -26,10 +26,12 @@ namespace backtrack_window
     // there were hits up to 10. This leaves 8 ticks. The shot log has the numbers to find the limit.
     constexpr float margin = 0.045f;
 
-    // For what is on the screen: too strict would only make us wait and lose the first shot
+    // For what is on the screen
     [[nodiscard]] inline float leftOnScreen(float age, float latencyToServer, float latencyToUs, float lerp, float maxUnlag) noexcept
     {
         return leftWith(age, latencyToServer + latencyToUs, lerp, maxUnlag);
     }
-    constexpr float marginOnScreen = 0.025f; // the bullet needs a moment to the server
+    // The bullet needs a moment to the server. From real shots at the newest update of somebody who holds commands back,
+    // at 64 tick with 93 + 17 ms: 10 to 13 ticks old 0 of 8 hit, up to 4 ticks 8 of 22. The next update comes soon then.
+    constexpr float marginOnScreen = 0.045f;
 }
