@@ -2068,6 +2068,7 @@ void Misc::recordEnemyUpdates(csgo::FrameStage stage) noexcept
             update.legs = legs->sequence;
             update.legsRate = legs->rate;
             update.legsWeight = legs->weight;
+            update.legsCycle = legs->cycle;
         }
 #endif
         enemyUpdates[i].add(update, memory.globalVars->intervalPerTick);
