@@ -1624,6 +1624,10 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
     if (afterShot.sendSoon(netChannel->chokedPackets))
         return;
 
+    // On the way back into cover everybody would see us stand outside until the packet arrives, and hit us there
+    if (autoPeekState.active && autoPeekState.returning)
+        return;
+
     const int limit = fake_lag::limitFor(miscConfig.fakeLagLimit, autoPeekState.active, memory.globalVars->intervalPerTick);
     int chokeLimit{ 0 };
 
