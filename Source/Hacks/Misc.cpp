@@ -89,6 +89,7 @@
 #include <CSGO/PODs/RenderableInfo.h>
 
 #include "../GUI.h"
+#include "WorldFilter.h"
 #include "../Helpers.h"
 #include "../Hooks.h"
 #include "../GameData.h"
@@ -2745,6 +2746,10 @@ void Misc::updateProfiles() noexcept
         profilesHere = { };
         profileWatchers = { };
         profiles.clear();
+        {
+            GameData::Lock lock;
+            cheat_revealer::players.forget();
+        }
         profilesChanged = true;
         saveProfiles();
     }
@@ -2860,10 +2865,19 @@ bool Misc::fakeCrouching() const noexcept
         && localPlayer && localPlayer.get().isAlive() && (localPlayer.get().flags() & 1);
 }
 
-float Misc::fakeCrouchViewOffset(float eyeHeight) const noexcept
+float Misc::fakeCrouchViewOffset(const csgo::Vector& eyes) const noexcept
 {
     constexpr float standing = 64.0f, crouched = 46.0f;
-    return fakeCrouching() ? std::clamp(localPlayer.get().getAbsOrigin().z + standing - eyeHeight, 0.0f, standing - crouched) : 0.0f;
+    if (!fakeCrouching())
+        return 0.0f;
+    const float offset = std::clamp(localPlayer.get().getAbsOrigin().z + standing - eyes.z, 0.0f, standing - crouched);
+    if (offset <= 0.0f)
+        return 0.0f;
+
+    // stay below a low ceiling
+    csgo::Trace trace;
+    engineInterfaces.engineTrace().traceRay({ eyes, eyes + csgo::Vector{ 0.0f, 0.0f, offset }, 6.0f }, 0x400B, WorldFilter{ clientInterfaces, memory.globalVars->maxClients }, trace);
+    return offset * trace.fraction;
 }
 
 void Misc::fakeCrouch(csgo::UserCmd* cmd) noexcept

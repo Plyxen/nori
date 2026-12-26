@@ -249,7 +249,8 @@ struct Entity : GameClass<Entity, EntityPOD> {
     [[nodiscard]] const AnimationLayer* legsLayer() const noexcept
     {
         const auto layers = *reinterpret_cast<const AnimationLayer* const*>(getThis() + 0x2990);
-        return getAnimstate() && layers ? &layers[6] : nullptr; // the animation state is only there for the version of the game we know
+        const int count = *reinterpret_cast<const int*>(getThis() + 0x299C);
+        return getAnimstate() && layers && count > 6 ? &layers[6] : nullptr; // the animation state is only there for the version of the game we know
     }
     NETVAR_OFFSET2(mostRecentBoneCounter, "CBaseAnimating", "m_flPoseParameter", -0xE8, int)
     NETVAR_OFFSET2(lastBoneSetupTime, "CBaseAnimating", "m_flPoseParameter", 0x1B0, float)

@@ -158,4 +158,5 @@ private:
     float visualFakePitch{ 0.0f };
     float visualFakeYaw{ 0.0f };
     bool visualValid{ false };
+    float lastFaked = 0.0f;
 };

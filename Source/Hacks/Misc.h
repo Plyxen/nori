@@ -124,7 +124,7 @@ public:
     void fakeCrouch(csgo::UserCmd* cmd) noexcept;
     [[nodiscard]] bool fakeCrouching() const noexcept;
     // how far to raise the camera, so that the view stays where it is while the body bobs
-    [[nodiscard]] float fakeCrouchViewOffset(float eyeHeight) const noexcept;
+    [[nodiscard]] float fakeCrouchViewOffset(const csgo::Vector& eyes) const noexcept;
     void runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept;
     float resolverOffset(int entityIndex) noexcept;
     // null if there is nothing to resolve

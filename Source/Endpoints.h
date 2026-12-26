@@ -488,7 +488,7 @@ void FASTCALL_CONV ClientModeHooks::overrideView(FASTCALL_THIS(csgo::ClientMode*
         setup->fov += globalContext->features->visuals.fov();
     setup->farZ += globalContext->features->visuals.farZ() * 10;
     globalContext->features->visuals.placeThirdpersonCamera();
-    const float raiseView = globalContext->features->misc.fakeCrouchViewOffset(setup->origin.z); // it is still at the eyes here
+    const float raiseView = globalContext->features->misc.fakeCrouchViewOffset(setup->origin); // it is still at the eyes here
     globalContext->hooks->clientModeHooks.getOriginalOverrideView()(thisptr, setup);
     setup->origin.z += raiseView;
     if (noZoom)

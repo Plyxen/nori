@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 static class Program
 {
@@ -367,16 +367,16 @@ static class Program
 
     static string TagOf(string json) { return Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value; }
 
-    // Is there another release than the one that is here? Only looks and says nothing, also not if it doesn't work.
-    static bool HasUpdate()
+    // The other release than the one that is here, "" if there is none. Only looks and says nothing, also not if it doesn't work.
+    static string OtherRelease()
     {
         try
         {
             var token = Token();
             var latest = TagOf(ApiGet("https://api.github.com/repos/" + Repo + "/releases/latest", ref token, delegate { }));
-            return latest != "" && latest != InstalledTag();
+            return latest != InstalledTag() ? latest : "";
         }
-        catch { return false; }
+        catch { return ""; }
     }
 
     // Downloads the newest release if it isn't here yet. Throws if that doesn't work, the DLL that was here is kept then.
@@ -671,10 +671,18 @@ static class Program
         {
             InBackground(delegate
             {
+                var tried = ""; // one that can't be downloaded or saved is only tried once, the button tries again
                 while (!closing)
                 {
                     Thread.Sleep(CheckEvery);
-                    if (HasUpdate()) OnWindow(StartUpdate); // does nothing while it is updating or injecting, the next look comes soon
+                    var tag = OtherRelease();
+                    if (tag == "" || tag == tried) continue;
+                    OnWindow(delegate
+                    {
+                        if (!CanCheck()) return; // the next look comes soon
+                        tried = tag;
+                        StartUpdate();
+                    });
                 }
             });
         }
