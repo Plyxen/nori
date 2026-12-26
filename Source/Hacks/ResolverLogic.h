@@ -75,10 +75,12 @@ struct Look {
     float held = 0.0f;        // ticks per update
     float bodyBreak = -1.0f;  // how often the lower body is turned away while standing, -1 if they didn't stand. Comes and goes with the same config
 
+    // Only for looks that are an average over a while: within a second the same config jitters or not, depending on
+    // whether they stand, walk, jump or peek
     [[nodiscard]] bool similar(const Look& other) const noexcept
     {
-        const auto close = [](float a, float b, float least) { return std::abs(a - b) <= (std::max)(least, 0.35f * (std::max)(a, b)); };
-        return std::abs(pitch - other.pitch) <= 25.0f && close(jitter, other.jitter, 12.0f) && close(held, other.held, 2.5f);
+        const auto close = [](float a, float b, float least) { return std::abs(a - b) <= (std::max)(least, 0.5f * (std::max)(a, b)); };
+        return std::abs(pitch - other.pitch) <= 60.0f && close(jitter, other.jitter, 20.0f) && close(held, other.held, 4.0f);
     }
 };
 
@@ -527,7 +529,7 @@ private:
     void watch(const Input& input, float elapsed, float lastEyeYaw) noexcept
     {
         ++watched.updates;
-        watched.pitch += input.eyePitch;
+        watched.pitch += angleDelta(input.eyePitch, 0.0f); // up can also come as 271
         watched.jitter += std::abs(angleDelta(input.eyeYaw, lastEyeYaw));
         watched.time += elapsed;
         if (input.speed <= 0.1f) {

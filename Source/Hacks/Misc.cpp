@@ -1719,7 +1719,7 @@ void Misc::watchSettings(int entityIndex, resolver::Player& player) noexcept
         return;
     if (watcher.update(player, *profile))
         logChangedSettings(entityIndex);
-    if (!watcher.doubtful && player_profiles::rememberLook(*profile, watcher.look, static_cast<std::int64_t>(std::time(nullptr))))
+    if (watcher.settled() && watcher.different == 0 && player_profiles::rememberLook(*profile, watcher.look, static_cast<std::int64_t>(std::time(nullptr))))
         profilesChanged = true;
 }
 
@@ -2777,7 +2777,7 @@ void Misc::learnFromShot(int player, const resolver::Sides& fits, float fireTime
 
     // a different habit with the same look: they only changed the side
     const bool hadSetup = watcher.current >= 0;
-    if (player_profiles::remember(*profile, watcher.look, resolverPlayers[player].habits(), resolverPlayers[player].newResults(), static_cast<std::int64_t>(std::time(nullptr)), watcher.current) && hadSetup)
+    if (player_profiles::remember(*profile, watcher.look, resolverPlayers[player].habits(), resolverPlayers[player].newResults(), watcher.settled(), static_cast<std::int64_t>(std::time(nullptr)), watcher.current) && hadSetup)
         logChangedSettings(player);
     profilesChanged = true;
 }
@@ -2833,8 +2833,9 @@ void Misc::updateProfiles() noexcept
                 habit = player_profiles::describe(watcher.look) + ", " + player_profiles::nameOf(player_profiles::habitOf(watcher.habits(*profile)));
             }
 
+            const int learned = player_profiles::learnedSetups(*profile);
             char numbers[128];
-            std::snprintf(numbers, sizeof(numbers), "K/D %d/%d, hit %d of %d, met %dx, %d setup%s known", profile->kills, profile->deaths, profile->hits, profile->shots, profile->matches, static_cast<int>(profile->setups.size()), profile->setups.size() == 1 ? "" : "s");
+            std::snprintf(numbers, sizeof(numbers), "K/D %d/%d, hit %d of %d, met %dx, %d setup%s learned", profile->kills, profile->deaths, profile->hits, profile->shots, profile->matches, learned, learned == 1 ? "" : "s");
             rows.push_back({ profile->name, (profile->cheat.empty() ? "" : profile->cheat + ", ") + habit, numbers });
             if (before != std::pair{ profile->antiAim, profile->cheat }) // when they were seen last is not worth a write
                 profilesChanged = true;
