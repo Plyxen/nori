@@ -1,9 +1,12 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -147,6 +150,38 @@ private:
     int count = 0;
 };
 
+// Somebody who shares nothing, but clearly uses anti-aim
+inline constexpr const char* unknownCheat = "unknown cheat";
+
+// Looking straight down or up and holding commands back at the same time, for seconds. A slow PC holds commands back as
+// well, and everybody looks at the floor once in a while, but hardly ever both for that long.
+class AntiAimSigns {
+public:
+    // Call for every update of a living player. Returns whether it is anti-aim.
+    // holdsBack: only what was measured, not guessed from where they look. nullopt if it can't be told.
+    [[nodiscard]] bool add(int userId, std::optional<bool> holdsBack, float pitch, float simulationTime) noexcept
+    {
+        if (userId != player) {
+            player = userId;
+            seconds = 0.0f;
+            lastTime = simulationTime;
+        }
+        constexpr float enough = 8.0f;
+        float elapsed = simulationTime - std::exchange(lastTime, simulationTime);
+        if (!(elapsed > 0.0f && elapsed < 0.3f)) // they were out of sight, that says nothing
+            elapsed = 0.0f;
+        const bool straight = std::abs(std::remainder(pitch, 360.0f)) >= 80.0f;
+        if (holdsBack || !straight)
+            seconds = std::clamp(seconds + (straight && *holdsBack ? elapsed : -2.0f * elapsed), 0.0f, enough);
+        return seconds >= enough;
+    }
+
+private:
+    int player = 0;
+    float lastTime = 0.0f;
+    float seconds = 0.0f;
+};
+
 // What we know about the players. One message may look like a cheat's by accident, several in a row don't.
 class Players {
 public:
@@ -167,10 +202,17 @@ public:
             known[index] = { cheat, userId };
     }
 
+    // Only as long as nothing better is known, and it isn't remembered for another day
+    void usesAntiAim(int index, int userId) noexcept
+    {
+        if (index >= 1 && index < static_cast<int>(known.size()) && known[index].userId != userId)
+            known[index] = { unknownCheat, userId };
+    }
+
     // What we found out about this player on another day, or before Nori was loaded again. New messages count more.
     void remember(int index, int userId, std::string_view name) noexcept
     {
-        if (index < 1 || index >= static_cast<int>(known.size()) || known[index].userId == userId)
+        if (index < 1 || index >= static_cast<int>(known.size()) || (known[index].userId == userId && known[index].cheat != unknownCheat))
             return;
         for (const auto cheat : { "gamesense", "fatality", "onetap", "ev0lve", "pandora", "rifk7", "plaguecheat", "primordial", "nori", NeverloseSigns::name }) {
             if (name == cheat)

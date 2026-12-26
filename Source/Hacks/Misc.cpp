@@ -1580,6 +1580,11 @@ void Misc::slowDown(csgo::UserCmd* cmd, float viewYaw) noexcept
 
 void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
 {
+    if (engineInterfaces.getEngine().isInGame()) {
+        if (const auto netChannel = engineInterfaces.getEngine().getNetworkChannel(); netChannel && fake_lag::mustSend(netChannel->chokedPackets))
+            sendPacket = true; // also if the engine wanted to hold it back
+    }
+
     // a shot goes out at once, or it arrives up to 14 ticks late
     const bool shotLeaves = [&]() noexcept {
         if (!(cmd->buttons & csgo::UserCmd::IN_ATTACK) || revolverCocking || !localPlayer || !localPlayer.get().isAlive())
@@ -1619,7 +1624,11 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
     if (afterShot.sendSoon(netChannel->chokedPackets))
         return;
 
-    const int limit = fake_lag::limitFor(miscConfig.fakeLagLimit, autoPeekState.active);
+    // On the way back into cover everybody would see us stand outside until the packet arrives, and hit us there
+    if (autoPeekState.active && autoPeekState.returning)
+        return;
+
+    const int limit = fake_lag::limitFor(miscConfig.fakeLagLimit, autoPeekState.active, memory.globalVars->intervalPerTick);
     int chokeLimit{ 0 };
 
     switch (miscConfig.fakeLagMode) {
@@ -1724,6 +1733,20 @@ void Misc::watchSettings(int entityIndex, resolver::Player& player) noexcept
         profilesChanged = true;
 }
 
+void Misc::lookForAntiAim(int entityIndex, const csgo::Entity& entity, const resolver::Player& player) noexcept
+{
+    static std::array<cheat_revealer::AntiAimSigns, 65> signs;
+    if (!miscConfig.cheatRevealer || entity.isDefusing()) // they look at the bomb for seconds
+        return;
+    using HeldBack = resolver::Player::HeldBack;
+    const auto holdsBack = player.active && player.newest == HeldBack::Guessed ? std::nullopt : std::optional{ player.active && player.newest == HeldBack::Measured };
+    const int userId = entity.getUserId(engineInterfaces.getEngine());
+    if (!signs[entityIndex].add(userId, holdsBack, entity.eyeAngles().x, entity.simulationTime()))
+        return;
+    GameData::Lock lock;
+    cheat_revealer::players.usesAntiAim(entityIndex, userId);
+}
+
 // Teammates can be enemies the next time. Nothing about how they are shown is changed.
 void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
 {
@@ -1741,7 +1764,10 @@ void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
     input.speed = entity.velocity().length2D();
     input.time = memory.globalVars->realtime;
     input.maxDesync = entity.getMaxDesyncAngle();
+    const bool moved = player.simulationTime != input.simulationTime;
     player.update(input);
+    if (moved)
+        lookForAntiAim(entityIndex, entity, player);
 
     if (!player.updates) { // the slot may belong to somebody else by now, or they were an enemy
         if (const int userId = entity.getUserId(engineInterfaces.getEngine()); userId != watchedUserIds[entityIndex] || resolverUserIds[entityIndex] == userId) {
@@ -1815,6 +1841,8 @@ void Misc::runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept
                 input.hiddenDistance = cover.distance;
             }
             player.update(input);
+            if (moved)
+                lookForAntiAim(i, entity, player);
 
             // the slot may belong to somebody else by now
             if (const int userId = player.updates ? resolverUserIds[i] : entity.getUserId(engineInterfaces.getEngine()); userId != resolverUserIds[i]) {
@@ -2851,7 +2879,7 @@ void Misc::updateProfiles() noexcept
                 GameData::Lock lock;
                 if (miscConfig.cheatRevealer)
                     cheat_revealer::players.remember(i, profileUserIds[i], profile->cheat);
-                if (const auto cheat = cheat_revealer::players.cheatOf(i, profileUserIds[i]))
+                if (const auto cheat = cheat_revealer::players.cheatOf(i, profileUserIds[i]); cheat && cheat != cheat_revealer::unknownCheat)
                     profile->cheat = cheat;
             }
 
@@ -2894,7 +2922,9 @@ void Misc::profileList() noexcept
     }
     ImGui::SetNextWindowSizeConstraints({ 180.0f, 0.0f }, { 600.0f, 600.0f });
     beginHudWindow("Player profiles", "player profiles", ImGuiWindowFlags_AlwaysAutoResize);
-    for (const auto& row : profileRows) {
+    constexpr std::size_t mostShown = 4; // everybody would cover half of the screen
+    for (std::size_t i = 0; i < (std::min)(profileRows.size(), mostShown); ++i) {
+        const auto& row = profileRows[i];
         ImGui::TextUnformatted(row.name.c_str());
         ImGui::SameLine();
         ImGui::TextDisabled("%s", row.habit.c_str());

@@ -96,7 +96,7 @@ namespace menu_help
         { "Spin", "Spin speed", "Degrees for each tick. Below 0 it turns the other way." },
         { "Fake lag", "Enabled", "Holds back your commands and sends several at once, so others see you jump from place to place." },
         { "Fake lag", "Mode", "Static: always the limit. Adaptive: up to the limit while you move, fewer when you are very fast, none while standing. Random: another number for each packet." },
-        { "Fake lag", "Limit", "The most commands that are held back at once. While you hold an auto peek key it is at most 6, as more can pull you back when you stop and turn around." },
+        { "Fake lag", "Limit", "The most commands that are held back at once. While you hold an auto peek key it is at most 6, as more can pull you back when you stop and turn around, and nothing on the way back. On 128 tick servers it is at most 10." },
 
         // ESP
         { "Entities", "", "Choose what the settings on the right are for. Drag one onto another to copy its settings." },
@@ -246,8 +246,8 @@ namespace menu_help
         // interface
         { "Windows", "HUD", "The bar with name, fps, ping and time, and the list of active keys. Click ... to choose what it shows." },
         { "Windows", "Spectator list", "Shows who is watching you." },
-        { "Windows", "Cheat revealer", "Shows which cheat other players use, in the scoreboard (Tab) and next to their name in the ESP. Knows Nori with its signature on, and GameSense, Primordial, Fatality, Onetap, Pandora, ev0lve, rifk7 and Plaguecheat if they share their ESP. A mark stays until the player leaves, and with Player profiles on it is there again the next time you meet. Neverlose is recognized by the pattern of its messages." },
-        { "Windows", "Player profiles", "Remembers the enemies and teammates you meet by their Steam ID: the anti-aim setups they use, their cheat and your score against them. It notices when they change their config, and the resolver uses what it learned about that setup before. The list shows while the menu or the scoreboard is open. Saved only on this PC, in nori_players.json in your Documents." },
+        { "Windows", "Cheat revealer", "Shows which cheat other players use, in the scoreboard (Tab) and next to their name in the ESP. Knows Nori with its signature on, and GameSense, Primordial, Fatality, Onetap, Pandora, ev0lve, rifk7 and Plaguecheat if they share their ESP. A mark stays until the player leaves, and with Player profiles on it is there again the next time you meet. Neverlose is recognized by the pattern of its messages. \"unknown cheat\" means they share nothing, but clearly use anti-aim." },
+        { "Windows", "Player profiles", "Remembers the enemies and teammates you meet by their Steam ID: the anti-aim setups they use, their cheat and your score against them. It notices when they change their config, and the resolver uses what it learned about that setup before. The list shows the first 4 players while the menu or the scoreboard is open, everybody else is saved as well. Saved only on this PC, in nori_players.json in your Documents." },
         { "Windows", "Show others I use Nori", "Lets other Nori users with the cheat revealer on see that you use it. The server can see it too. Leave it off where cheating is not allowed." },
         { "Windows", "Purchase List", "Shows what the enemies buy at the start of a round." },
         { "Windows", "Bomb timer", "Shows the time until the bomb goes off, and if a defuse is in time." },

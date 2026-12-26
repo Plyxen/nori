@@ -11,11 +11,19 @@ namespace fake_lag
 // read from the client, so stay a little under the default.
 inline constexpr int most = 14;
 
+// A packet has room for 15 new commands (CL_SendMove in engine.dll), the server never runs an older one and moves us back.
+// In a slow frame the engine makes two commands and never sends the first one. If that is the 15th, it has to go out
+// anyway. Ask before the angles are chosen, a held back command gets other ones.
+[[nodiscard]] constexpr bool mustSend(int heldBack) noexcept { return heldBack >= most; }
+
+// On 128 tick a late packet is late by twice as many commands, so fewer can wait
+[[nodiscard]] constexpr int mostAt(float tickInterval) noexcept { return tickInterval > 0.0f && tickInterval < 0.01f ? 10 : most; }
+
 // While an auto peek key is held. If a packet is late or lost, the server repeats the last command in the meantime or
 // never runs some of ours. Running straight on nobody notices, but a peek stops and turns around, and then we are pulled back.
 inline constexpr int mostWhilePeeking = 6;
 
-[[nodiscard]] constexpr int limitFor(int setting, bool peeking) noexcept { return std::clamp(setting, 1, peeking ? mostWhilePeeking : most); }
+[[nodiscard]] constexpr int limitFor(int setting, bool peeking, float tickInterval) noexcept { return std::clamp(setting, 1, peeking ? mostWhilePeeking : mostAt(tickInterval)); }
 
 // Everybody sees where we really look in the packet with our shot. Until the next one arrives that is our newest
 // picture, so that one shouldn't be held back.
