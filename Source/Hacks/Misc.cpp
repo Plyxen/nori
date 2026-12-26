@@ -1580,6 +1580,11 @@ void Misc::slowDown(csgo::UserCmd* cmd, float viewYaw) noexcept
 
 void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
 {
+    if (engineInterfaces.getEngine().isInGame()) {
+        if (const auto netChannel = engineInterfaces.getEngine().getNetworkChannel(); netChannel && fake_lag::mustSend(netChannel->chokedPackets))
+            sendPacket = true; // also if the engine wanted to hold it back
+    }
+
     // a shot goes out at once, or it arrives up to 14 ticks late
     const bool shotLeaves = [&]() noexcept {
         if (!(cmd->buttons & csgo::UserCmd::IN_ATTACK) || revolverCocking || !localPlayer || !localPlayer.get().isAlive())
@@ -1619,7 +1624,7 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
     if (afterShot.sendSoon(netChannel->chokedPackets))
         return;
 
-    const int limit = fake_lag::limitFor(miscConfig.fakeLagLimit, autoPeekState.active);
+    const int limit = fake_lag::limitFor(miscConfig.fakeLagLimit, autoPeekState.active, memory.globalVars->intervalPerTick);
     int chokeLimit{ 0 };
 
     switch (miscConfig.fakeLagMode) {

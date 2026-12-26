@@ -39,7 +39,7 @@ public:
             late += gap > command.tick * 2000.0f + 5.0f;
             // The way since the last command, against our speed. The game moves us when the server disagrees.
             const float off = std::hypot(command.x - last.x - command.vx * command.tick, command.y - last.y - command.vy * command.tick);
-            if (off > 3.0f) {
+            if (off > 1.5f) { // one lost command of a slow walk
                 ++jumps;
                 longestJump = (std::max)(longestJump, off);
             }
@@ -59,7 +59,7 @@ private:
     [[nodiscard]] std::string text() const noexcept
     {
         char buffer[320];
-        std::snprintf(buffer, sizeof(buffer), "Held %s for %d commands: Nori took %.1f ms per command, %.1f at most (%.1f to find the place), out of time in %d | %d commands came late, longest gap %.0f ms | moved by the server %d times, %.0fu at most | up to %d held back | stopped to shoot in %d",
+        std::snprintf(buffer, sizeof(buffer), "Held %s for %d commands: Nori took %.1f ms per command, %.1f at most (%.1f to find the place), left something for later in %d | %d commands came late, longest gap %.0f ms | moved by the server %d times, %.0fu at most | up to %d held back | stopped to shoot in %d",
             name, count, work / count, mostWork, mostSearch, outOfTime, late, longestGap, jumps, longestJump, mostHeldBack, stopped);
         return buffer;
     }
