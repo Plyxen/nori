@@ -645,7 +645,7 @@ void Misc::cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept
         GameData::Lock lock;
         for (int i = 1; i <= memory.globalVars->maxClients; ++i) {
             if (csgo::PlayerInfo info; engine.getPlayerInfo(i, info)) {
-                if (const auto cheat = cheat_revealer::players.cheatOf(i, info.userId, time))
+                if (const auto cheat = cheat_revealer::players.cheatOf(i, info.userId))
                     cheats += std::to_string(i) + ":'" + cheat + "',";
             }
         }
@@ -1995,7 +1995,7 @@ std::string Misc::cheatOf(int entityIndex) const noexcept
     if (!engineInterfaces.getEngine().getPlayerInfo(entityIndex, info))
         return "";
     GameData::Lock lock;
-    const auto cheat = cheat_revealer::players.cheatOf(entityIndex, info.userId, memory.globalVars->realtime);
+    const auto cheat = cheat_revealer::players.cheatOf(entityIndex, info.userId);
     return cheat ? cheat : "";
 }
 
@@ -2752,7 +2752,9 @@ void Misc::updateProfiles() noexcept
                 profile->antiAim = watched.active;
             {
                 GameData::Lock lock;
-                if (const auto cheat = cheat_revealer::players.cheatOf(i, profileUserIds[i], time))
+                if (miscConfig.cheatRevealer)
+                    cheat_revealer::players.remember(i, profileUserIds[i], profile->cheat);
+                if (const auto cheat = cheat_revealer::players.cheatOf(i, profileUserIds[i]))
                     profile->cheat = cheat;
             }
 

@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <utility>
 
 // Many cheats tell each other where the enemies are by sending voice messages without any sound in them. The server
@@ -162,14 +163,27 @@ public:
             player = { cheat, userId, 0, time };
         ++player.messages;
         player.lastSeen = time;
+        if (player.messages >= neededMessages)
+            known[index] = { cheat, userId };
     }
 
-    [[nodiscard]] const char* cheatOf(int index, int userId, float time) const noexcept
+    // What we found out about this player on another day, or before Nori was loaded again. New messages count more.
+    void remember(int index, int userId, std::string_view name) noexcept
     {
-        if (index < 1 || index >= static_cast<int>(players.size()))
+        if (index < 1 || index >= static_cast<int>(known.size()) || known[index].userId == userId)
+            return;
+        for (const auto cheat : { "gamesense", "fatality", "onetap", "ev0lve", "pandora", "rifk7", "plaguecheat", "primordial", "nori", NeverloseSigns::name }) {
+            if (name == cheat)
+                known[index] = { cheat, userId };
+        }
+    }
+
+    // Many send nothing for minutes, so it stays until they leave or show another cheat
+    [[nodiscard]] const char* cheatOf(int index, int userId) const noexcept
+    {
+        if (index < 1 || index >= static_cast<int>(known.size()))
             return nullptr;
-        const auto& player = players[index];
-        return player.userId == userId && player.messages >= neededMessages && !expired(player, time) ? player.cheat : nullptr;
+        return known[index].userId == userId ? known[index].cheat : nullptr;
     }
 
 private:
@@ -188,7 +202,13 @@ private:
         return time < player.lastSeen || time - player.lastSeen > lifetime;
     }
 
+    struct Known {
+        const char* cheat = nullptr;
+        int userId = 0;
+    };
+
     std::array<Player, 65> players{ };
+    std::array<Known, 65> known{ };
 };
 
 inline Players players;
