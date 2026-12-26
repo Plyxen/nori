@@ -86,6 +86,37 @@ private:
     bool stuck = false;
 };
 
+// The server keeps every text it has seen until the map changes, and doesn't tell "Nori" from "noRi": everybody gets the
+// spelling that came first. With a space at the end, which nobody sees, it is a new text.
+class Spelling {
+public:
+    // onServer: the tag the server has for us right now, it is a moment behind
+    [[nodiscard]] std::string fix(std::string tag, std::string_view onServer)
+    {
+        if (spaces < mostSpaces && onServer != padded(tag) && sameLetters(onServer, padded(tag)))
+            ++spaces;
+        return padded(std::move(tag));
+    }
+
+private:
+    static constexpr std::size_t mostSpaces = 3;
+
+    [[nodiscard]] std::string padded(std::string tag) const
+    {
+        if (!tag.empty() && tag.length() < maxLength)
+            tag.append((std::min)(spaces, maxLength - tag.length()), ' ');
+        return tag;
+    }
+
+    [[nodiscard]] static bool sameLetters(std::string_view a, std::string_view b) noexcept
+    {
+        constexpr auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [lower](char x, char y) { return lower(x) == lower(y); });
+    }
+
+    std::size_t spaces = 0;
+};
+
 [[nodiscard]] inline std::string frame(Animation animation, std::string_view text, std::string_view ownFrames, unsigned step)
 {
     auto letters = characters(text);
