@@ -330,8 +330,12 @@ struct Player {
     void expect(const Habits& habits, float mostTrust = 0.3f) noexcept
     {
         const float trust = mostTrust * static_cast<float>(std::clamp(habits.results, 0, 8)) / 8.0f;
-        const auto expected = [trust](const Sides& sides) {
-            return Sides{ sides[0] * trust + (1.0f - trust) / 3.0f, sides[1] * trust + (1.0f - trust) / 3.0f, sides[2] * trust + (1.0f - trust) / 3.0f };
+        // A side we are sure of survives one result against it, one we only know a little about doesn't
+        const auto expected = [](const Sides& sides) {
+            Sides result{ };
+            for (std::size_t i = 0; i < sides.size(); ++i)
+                result[i] = std::sqrt((std::max)(sides[i], 0.01f));
+            return normalized(result);
         };
         // Who switches when hit or missed starts on the side they have set, like who stays. Who switches with every
         // shot is on either side when we meet them.
