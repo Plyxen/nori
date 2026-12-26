@@ -611,6 +611,8 @@ void FASTCALL_CONV CSPlayerInventoryHooks::soUpdated(FASTCALL_THIS(csgo::CSPlaye
 
 bool FASTCALL_CONV ClientHooks::dispatchUserMessage(FASTCALL_THIS(csgo::ClientPOD* thisptr), csgo::UserMessageType type, int passthroughFlags, int size, const void* data) noexcept
 {
+    if (globalContext->features->misc.hidesChatMessage(type, size, data))
+        return true;
     globalContext->features->misc.dispatchUserMessageHook(type, size, data);
     if (type == csgo::UserMessageType::Text)
         globalContext->features->inventoryChanger.onUserTextMsg(*globalContext->memory, data, size);

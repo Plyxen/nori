@@ -29,6 +29,7 @@
 
 #include "HeadCover.h"
 #include "SettingOverride.h"
+#include "ChatFilter.h"
 #include "CheatRevealer.h"
 #include "ClanTag.h"
 #include "../Config.h"
@@ -171,6 +172,7 @@ struct MiscConfig {
     bool eventLog{ true };
     bool disableModelOcclusion{ false };
     bool nameStealer{ false };
+    bool hideSpamChat{ false };
     bool disablePanoramablur{ false };
     bool killMessage{ false };
     bool nadePredict{ false };
@@ -362,6 +364,7 @@ namespace {
         csgo::Vector start{ };
         csgo::Vector last{ }; // where we were a command ago
         head_cover::PeekWay way;
+        int commands = 0; // since the key was pressed
     } autoPeekState;
 }
 
@@ -410,6 +413,11 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo:
         autoPeekState = { true, false, player.getAbsOrigin() };
     }
     autoPeekState.last = player.getAbsOrigin();
+
+    // The key may be the one for the voice chat as well. Voice goes out together with the commands fake lag holds back,
+    // and then the server moves us back again and again. The game runs its own command for the key a little later than this.
+    if (const int command = autoPeekState.commands++; command < 4 || command % 32 == 0)
+        engineInterfaces.getEngine().clientCmdUnrestricted("-voicerecord");
 
     const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
     const float now = memory.globalVars->serverTime();
@@ -3666,6 +3674,25 @@ std::optional<std::pair<csgo::Vector, csgo::Vector>> Misc::listLeavesInBoxHook(c
     return std::pair{ min, max };
 }
 
+bool Misc::hidesChatMessage(csgo::UserMessageType type, int size, const void* data)
+{
+    using enum csgo::UserMessageType;
+    if (!miscConfig.hideSpamChat || unhook || (type != SayText && type != SayText2) || !data || size <= 0)
+        return false;
+
+    const ProtobufReader reader{ static_cast<const std::uint8_t*>(data), size };
+    const int sender = reader.readInt32(1);
+    if (sender < 1 || (localPlayer && localPlayer.get().getNetworkable().index() == sender)) // the server, or us
+        return false;
+
+    const auto first = [](const std::vector<std::string>& texts, std::size_t index) { return index < texts.size() ? texts[index] : std::string{ }; };
+    const auto name = first(reader.readRepeatedString(type == SayText2 ? 3 : 2), 0);
+    const auto written = type == SayText2 ? first(reader.readRepeatedString(4), 1) : std::string{ };
+    const auto text = chat_filter::writtenText(name, written);
+    static chat_filter::Filter filter;
+    return !text.empty() && filter.isSpam(sender, text, memory.globalVars->realtime);
+}
+
 void Misc::dispatchUserMessageHook(csgo::UserMessageType type, int size, const void* data)
 {
     switch (type) {
@@ -3830,6 +3857,7 @@ void Misc::drawMainGUI() noexcept
     rice::toggle("Kill message", &miscConfig.killMessage);
     rice::row("Message");
     ImGui::InputText("##Kill message", &miscConfig.killMessageString);
+    rice::toggle("Hide spam chat", &miscConfig.hideSpamChat);
     rice::toggle("Name stealer", &miscConfig.nameStealer);
     rice::row("Fake ban color");
     ImGui::Combo("##Fake ban color", &miscConfig.banColor, "White\0Red\0Purple\0Green\0Light green\0Turquoise\0Light red\0Gray\0Yellow\0Gray 2\0Light blue\0Gray/Purple\0Blue\0Pink\0Dark orange\0Orange\0");
@@ -4162,6 +4190,7 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Kill message", m.killMessage);
     read<value_t::string>(j, "Kill message string", m.killMessageString);
     read(j, "Name stealer", m.nameStealer);
+    read(j, "Hide spam chat", m.hideSpamChat);
     read(j, "Disable HUD blur", m.disablePanoramablur);
     read(j, "Ban color", m.banColor);
     read<value_t::string>(j, "Ban text", m.banText);
@@ -4333,6 +4362,7 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Kill message", killMessage);
     WRITE("Kill message string", killMessageString);
     WRITE("Name stealer", nameStealer);
+    WRITE("Hide spam chat", hideSpamChat);
     WRITE("Disable HUD blur", disablePanoramablur);
     WRITE("Ban color", banColor);
     WRITE("Ban text", banText);

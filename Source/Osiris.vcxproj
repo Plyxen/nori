@@ -313,6 +313,7 @@
     <ClInclude Include="Hacks\Backtrack.h" />
     <ClInclude Include="Hacks\Chams.h" />
     <ClInclude Include="Hacks\CheatRevealer.h" />
+    <ClInclude Include="Hacks\ChatFilter.h" />
     <ClInclude Include="Hacks\ClanTag.h" />
     <ClInclude Include="Hacks\SettingOverride.h" />
     <ClInclude Include="Hacks\PlayerProfiles.h" />

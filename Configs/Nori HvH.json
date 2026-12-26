@@ -374,7 +374,8 @@
     "Slowwalk key": "LCTRL",
     "Fake lag": true,
     "Fake lag mode": 1,
-    "Fake lag limit": 12
+    "Fake lag limit": 12,
+    "Hide spam chat": true
   },
   "ESP": {
     "Allies": {
