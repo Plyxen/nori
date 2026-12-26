@@ -523,7 +523,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         const float limit = entity.getMaxDesyncAngle();
         const auto exact = resolved->exactUpdate();
         // the server doesn't go back to an update that is too old, see below
-        const auto origin = exact && backtrack.valid(engineInterfaces.getEngine(), memory, exact->simulationTime) ? backtrack.originAt(index, exact->simulationTime) : std::nullopt;
+        const auto origin = exact && backtrack.validOnScreen(engineInterfaces.getEngine(), memory, exact->simulationTime) ? backtrack.originAt(index, exact->simulationTime) : std::nullopt;
         const float viewYaw = origin ? exact->eyeYaw : entity.eyeAngles().y;
         for (const int side : { -1, 0, 1 }) {
             const auto turnedPose = [&](float eyeYaw) noexcept -> std::optional<Pose> {
@@ -998,9 +998,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         bool found = false;
         int poseNumber = 0;
         auto oldest = records->size() - 1;
-        while (oldest > records->size() / 2 && !backtrack.valid(engine, memory, (*records)[oldest].simulationTime))
+        while (oldest > 0 && !backtrack.valid(engine, memory, (*records)[oldest].simulationTime))
             --oldest;
-        for (const auto recordIndex : { oldest, records->size() / 2 }) {
+        for (const auto recordIndex : { oldest, (oldest + 1) / 2 }) {
             const auto& record = (*records)[recordIndex];
             if (++poseNumber == 2 && recordIndex == oldest)
                 break; // the same one again
@@ -1064,7 +1064,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const float newestUpdate = csgo::Entity::from(retSpoofGadgets->client, best.entity).simulationTime();
     const float standingFor = best.pose.simulationTime < 0.0f && backtrack.packetsInTime() ? backtrack.drawnTime() - newestUpdate : -1.0f;
     const bool standsOnUpdate = standingFor >= 0.0f;
-    const bool updateTooOld = standsOnUpdate && !backtrack.valid(engineInterfaces.getEngine(), memory, newestUpdate);
+    const bool updateTooOld = standsOnUpdate && !backtrack.validOnScreen(engineInterfaces.getEngine(), memory, newestUpdate);
     const bool waitForNext = updateTooOld && standingFor < 0.3f && backtrack.valid(engineInterfaces.getEngine(), memory, backtrack.drawnTime());
 
     const bool jumpingAway = best.pose.simulationTime < 0.0f ? backtrack.jumpingAway(best.index, now) : backtrack.jumpsBefore(best.index, now);
