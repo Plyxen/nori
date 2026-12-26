@@ -2392,6 +2392,10 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed, Backtrack& back
         targetHealth, targetSpeed, memory.globalVars->tickCount - cmd->tickCount, netChannel ? netChannel->chokedPackets : 0, GameData::getNetOutgoingLatency(),
         memory.globalVars->absoluteFrameTime > 0.0f ? 1.0f / memory.globalVars->absoluteFrameTime : 0.0f);
     shot.details = buffer;
+    if (const float time = aim->poseTime >= 0.0f ? aim->poseTime : aim->exactTime; time >= 0.0f) {
+        std::snprintf(buffer, sizeof(buffer), " | window left %.0f ms", backtrack.windowLeft(engine, memory, time) * 1000.0f);
+        shot.details += buffer;
+    }
     if (theirShot >= 0.0f && theirShot < 1.0f) {
         std::snprintf(buffer, sizeof(buffer), " | they shot %.0f ms ago", theirShot * 1000.0f);
         shot.details += buffer;

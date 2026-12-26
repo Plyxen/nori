@@ -41,7 +41,9 @@ public:
     std::deque<Record>* getRecords(std::size_t index) noexcept;
     // where the player was in that update, nothing if we don't know it any more
     [[nodiscard]] std::optional<csgo::Vector> originAt(std::size_t index, float simulationTime) const noexcept;
+    // will the server go back to that time for a shot now?
     bool valid(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept;
+    [[nodiscard]] float windowLeft(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept; // seconds, see backtrack_window
     // They jump from packet to packet and the server won't have them where we see them, see LagJump
     [[nodiscard]] bool jumpingAway(std::size_t index, float serverTime) noexcept { return enabled && lagJumps[index].wrongMoment(drawnTime(), serverTime); }
     // the same for a shot at one of their older positions

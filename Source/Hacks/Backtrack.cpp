@@ -5,6 +5,7 @@
 
 #include "Aimbot.h"
 #include "Backtrack.h"
+#include "BacktrackWindow.h"
 #include "../ConfigStructs.h"
 #include "../Memory.h"
 #include <CSGO/Cvar.h>
@@ -231,12 +232,17 @@ std::optional<csgo::Vector> Backtrack::originAt(std::size_t index, float simulat
 
 bool Backtrack::valid(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept
 {
+    return windowLeft(engine, memory, simtime) >= backtrack_window::margin;
+}
+
+float Backtrack::windowLeft(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept
+{
     const auto network = engine.getNetworkChannel();
     if (!network)
-        return false;
+        return -1.0f;
 
-    auto delta = std::clamp(csgo::NetworkChannel::from(retSpoofGadgets->client, network).getLatency(0) + csgo::NetworkChannel::from(retSpoofGadgets->client, network).getLatency(1) + getLerp(), 0.f, cvars.maxUnlag.getFloat()) - (memory.globalVars->serverTime() - simtime);
-    return std::abs(delta) <= 0.2f;
+    const auto channel = csgo::NetworkChannel::from(retSpoofGadgets->client, network);
+    return backtrack_window::left(memory.globalVars->serverTime() - simtime, channel.getLatency(0), channel.getLatency(1), getLerp(), cvars.maxUnlag.getFloat());
 }
 
 void Backtrack::menuBarItem() noexcept
