@@ -40,6 +40,16 @@ private:
     return std::clamp(static_cast<int>(std::ceil(64.0f / (speed * tickInterval))), 1, limit);
 }
 
+// The limit of a packet can only go up while it is filled. Turning around in a peek we stand for a moment, and that is
+// the worst place to send one from.
+class PacketLimit {
+public:
+    [[nodiscard]] int update(int heldBack, int wanted) noexcept { return limit = heldBack == 0 ? wanted : (std::max)(limit, wanted); }
+
+private:
+    int limit = 0;
+};
+
 // Turning the lower body away takes up to 4 commands and the body back another one. If they don't all fit into the
 // packet, it shows the body on the wrong side.
 [[nodiscard]] constexpr bool timeForLowerBody(int heldBack, bool started) noexcept { return started || heldBack <= most - 5; }

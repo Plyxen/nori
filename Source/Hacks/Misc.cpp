@@ -1622,9 +1622,11 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
     int chokeLimit{ 0 };
 
     switch (miscConfig.fakeLagMode) {
-    case 1:
-        chokeLimit = fake_lag::adaptive(localPlayer.get().velocity().length2D(), memory.globalVars->intervalPerTick, limit);
+    case 1: {
+        static fake_lag::PacketLimit packetLimit;
+        chokeLimit = packetLimit.update(netChannel->chokedPackets, fake_lag::adaptive(localPlayer.get().velocity().length2D(), memory.globalVars->intervalPerTick, limit));
         break;
+    }
     case 2: { // Random: once per packet
         static int random = 1;
         if (netChannel->chokedPackets == 0)
