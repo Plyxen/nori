@@ -15,7 +15,7 @@ public:
         const float elapsed = simulationTime - time;
         if (time >= 0.0f && elapsed == 0.0f)
             return false; // the same packet again
-        const bool outOfReach = time >= 0.0f && std::hypot(x - lastX, y - lastY, z - lastZ) > tooFar;
+        const bool outOfReach = time >= 0.0f && (x - lastX) * (x - lastX) + (y - lastY) * (y - lastY) + (z - lastZ) * (z - lastZ) > tooFar * tooFar;
         // after a longer time it is another life or they were out of sight, that says nothing about the next packet
         holdBack = outOfReach && elapsed > 0.0f && elapsed <= longestHoldBack ? elapsed : 0.0f;
         time = simulationTime;
