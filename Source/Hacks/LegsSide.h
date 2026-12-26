@@ -28,7 +28,7 @@ struct Packet {
     float tickInterval = 1.0f / 64.0f;
     float eyeYaw = 0.0f;
     float velocityYaw = 0.0f;  // the direction of the way since the packet before
-    float speed = 0.0f;        // that way without the height, divided by the time: the average, not the speed at the end
+    float speed = 0.0f;        // that way without the height, divided by the time: the average, not the speed at the end. See setWay()
     float maxSpeed = 260.0f;   // of their weapon, as scoped as they are
     float duckAmount = 0.0f;
     bool onGround = true;
@@ -38,6 +38,18 @@ struct Packet {
     float cycle = 0.0f;
     float strafeWeight = 0.0f; // the weight of layer 7. At 1 the server lets move_yaw follow at once
 };
+
+// Fills in speed and velocityYaw from where they are now and where they were in the packet before. commands and
+// tickInterval have to be set already. With nothing to compare (first packet) pass the same place twice.
+inline void setWay(Packet& packet, float x, float y, float lastX, float lastY) noexcept
+{
+    const float dx = x - lastX, dy = y - lastY;
+    const float way = std::sqrt(dx * dx + dy * dy);
+    const float time = static_cast<float>(packet.commands) * packet.tickInterval;
+    packet.speed = time > 0.0f ? way / time : 0.0f;
+    if (way > 0.0f)
+        packet.velocityYaw = std::atan2(dy, dx) * 57.29578f;
+}
 
 struct Result {
     int side = 0;              // +1: the feet are turned left of the view (their yaw is higher), -1: right, 0: closer to no offset
@@ -170,12 +182,14 @@ public:
     static constexpr int maxCommands = 16;
     static constexpr float slowest = 12.0f;     // units per second. Below it the cycle moves too little to read
     static constexpr float longestGap = 0.35f;  // seconds between two packets
+    static constexpr float gaitTime = 0.5f;     // seconds the change between walk and run takes
 
+    // for a new round or another player in the slot
     void reset() noexcept
     {
-        known = false;
-        scored = 0.0f;
-        latest.reset();
+        forget();
+        seen = false;
+        stoodStill = false;
     }
 
     // the last answer, nothing if the legs don't tell at the moment
@@ -189,14 +203,34 @@ public:
     const std::optional<Result>& add(const Packet& packet) noexcept
     {
         latest.reset();
-        const bool moving = packet.onGround && packet.speed >= 0.5f && packet.sequence > 1 && packet.maxSpeed > 1.0f
-            && packet.commands >= 1 && packet.commands <= maxCommands && packet.tickInterval > 0.0f;
+        const bool usable = packet.maxSpeed > 1.0f && packet.commands >= 1 && packet.commands <= maxCommands && packet.tickInterval > 0.0f;
+
+        // The change between walk and run goes on in the air and while they stand, so it is followed through every
+        // packet. After a gap it is only known again once a whole change would be over.
+        const float sinceSeen = packet.simulationTime - seenAt;
+        const bool gap = !usable || !seen || sinceSeen <= 0.0f || sinceSeen > longestGap;
+        seen = usable;
+        seenAt = packet.simulationTime;
+        if (gap) {
+            gait.start(packet.speed);
+            gaitSince = packet.simulationTime;
+            gaitKnown = false;
+            known = false;
+        } else if (packet.simulationTime - gaitSince >= gaitTime) {
+            gaitKnown = true;
+        }
+
+        const bool moving = usable && packet.onGround && packet.speed >= 0.5f && packet.sequence > 1;
         if (!moving) {
+            if (!gap) {
+                for (int i = 0; i < packet.commands; ++i)
+                    gait.advance(packet.speed, packet.tickInterval);
+            }
             // Standing with the legs faded out: the server starts move_yaw anew with their next step
             stoodStill = packet.onGround && packet.speed < 0.5f && packet.weight <= 0.0f;
             stoodAt = packet.simulationTime;
             stoodYaw = wrapAny(packet.eyeYaw);
-            reset();
+            forget();
             return latest;
         }
 
@@ -215,7 +249,6 @@ public:
             contradictions = 0;
             viewWentLeft = true;
             changeBefore = 0.0f;
-            gait.start(fromStanding ? 0.0f : packet.speed);
             // After standing the server sets move_yaw to the new direction in the first tick. Otherwise it is somewhere
             // else at first, and what is left of that gets less by its share in every tick.
             unsure = fromStanding ? 0.0f : 1.0f;
@@ -269,7 +302,7 @@ public:
         float advance = packet.cycle - last.cycle;
         advance -= std::floor(advance);
         const float sentPart = packet.rate;
-        const bool score = !anew && unsure < sureEnough && sameWay && sameDuck && advance < 0.5f && packet.speed >= slowest && last.speed >= slowest && packet.rate > 0.0f && packet.weight > 0.0f;
+        const bool score = !anew && gaitKnown && unsure < sureEnough && sameWay && sameDuck && advance < 0.5f && packet.speed >= slowest && last.speed >= slowest && packet.rate > 0.0f && packet.weight > 0.0f;
 
         std::array<float, guessCount> misfitNow{ };
         std::array<signed char, guessCount> sides{ };
@@ -335,6 +368,13 @@ public:
     }
 
 private:
+    void forget() noexcept
+    {
+        known = false;
+        scored = 0.0f;
+        latest.reset();
+    }
+
     static constexpr int turnCount = 32;                 // how far the held commands are turned: 0, 30, 35, ... 180 degrees
     static constexpr int guessCount = turnCount * 4 + 1; // to the left, to the right, with the view, against the view, and feet that were never turned
     static constexpr float remembered = 0.85f;           // of the misfit after one more packet
@@ -342,9 +382,9 @@ private:
     static constexpr float worstFit = 4.0f;              // misfit per packet of a guess that still counts as an explanation
     static constexpr float worstMisfit = 60.0f;          // of one packet
     static constexpr float evenSpeed = 0.003f;           // how much the change of speed may change, as a part of the speed
-    static constexpr float rateError = 0.004f;           // of the rate, as a part of it
+    static constexpr float rateError = 0.015f;           // of the rate, as a part of it. Wide on purpose: a table that is 1% off must not decide
     static constexpr float cycleStep = 1.6e-5f;          // the cycle is sent in steps of 1/32768
-    static constexpr float cycleError = 0.005f;          // of the advance, as a part of it
+    static constexpr float cycleError = 0.015f;          // of the advance, as a part of it
     static constexpr float sureEnough = 0.08f;           // how much of the unknown first move_yaw may be left for a packet to count
 
     struct Guess {
@@ -412,6 +452,8 @@ private:
     float unsure = 1.0f;       // how much of the unknown first move_yaw is still in the server's one
     float changeBefore = 0.0f; // of the speed per tick, in the packet before
     float stoodAt = -1e6f, stoodYaw = 0.0f; // the last packet in which they stood, and their view then
+    float seenAt = 0.0f, gaitSince = 0.0f;  // the last packet of any kind, and since when the gait is followed without a gap
+    bool seen = false, gaitKnown = false;
     int contradictions = 0;
     bool known = false;
     bool stoodStill = false;

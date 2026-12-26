@@ -53,13 +53,16 @@ public:
             update.ticks = static_cast<int>(std::lround(elapsed / tickInterval));
             update.moved = std::hypot(update.x - newest().x, update.y - newest().y);
             update.wayYaw = update.moved > 0.0f ? std::atan2(update.y - newest().y, update.x - newest().x) * 57.29578f : 0.0f;
-            const auto& result = legs.add({ .simulationTime = update.simulationTime, .commands = update.ticks, .tickInterval = tickInterval, .eyeYaw = update.yaw, .velocityYaw = update.wayYaw,
-                .speed = update.moved / elapsed, .maxSpeed = update.maxSpeed, .duckAmount = update.duckAmount, .onGround = !update.inAir, .sequence = update.legs, .rate = update.legsRate,
-                .weight = update.legsWeight, .cycle = update.legsCycle, .strafeWeight = update.strafeWeight });
-            update.feetKnown = result.has_value();
-            update.feetOffset = result ? result->feetOffset : 0.0f;
-            update.misfit = legs.misfit();
         }
+
+        legs::Packet packet{ .simulationTime = update.simulationTime, .commands = (std::max)(update.ticks, 1), .tickInterval = tickInterval, .eyeYaw = update.yaw,
+            .maxSpeed = update.maxSpeed, .duckAmount = update.duckAmount, .onGround = !update.inAir, .sequence = update.legs, .rate = update.legsRate,
+            .weight = update.legsWeight, .cycle = update.legsCycle, .strafeWeight = update.strafeWeight };
+        legs::setWay(packet, update.x, update.y, count ? newest().x : update.x, count ? newest().y : update.y);
+        const auto& result = legs.add(packet);
+        update.feetKnown = result.has_value();
+        update.feetOffset = result ? result->feetOffset : 0.0f;
+        update.misfit = legs.misfit();
         updates[static_cast<std::size_t>(count++) % updates.size()] = update;
     }
 
@@ -88,8 +91,8 @@ public:
                 result += " air";
             if (update.ducking)
                 result += " duck";
-            if (update.legs && update.speed > 1.0f) {
-                std::snprintf(buffer, sizeof(buffer), " legs %d %.6f/%.2f/%.5f run %+.1f %.1f way %+.1f %.2f max %.0f", update.legs, update.legsRate, update.legsWeight, update.legsCycle, delta(update.moveYaw, update.yaw), update.speed,
+            if (update.legs && (update.speed > 1.0f || update.moved > 0.0f)) {
+                std::snprintf(buffer, sizeof(buffer), " legs %d %.6f/%.3f/%.5f run %+.1f %.1f way %+.1f %.2f max %.0f", update.legs, update.legsRate, update.legsWeight, update.legsCycle, delta(update.moveYaw, update.yaw), update.speed,
                     delta(update.wayYaw, update.yaw), update.moved, update.maxSpeed);
                 result += buffer;
                 if (update.duckAmount > 0.0f || update.strafeWeight > 0.0f) {
