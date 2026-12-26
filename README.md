@@ -69,7 +69,7 @@ Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attac
    - `MOUSE5`, **Main > Movement > Auto peek**: hold it where you are safe and walk out. After a shot you run back.
    - `MOUSE4`, **Main > Movement > Backtrack peek**: for corners where both of you wait, like palace (behind the inner corner of the exit) against stairs on Mirage. Stand just behind the edge and hold the key. While the enemy looks out you walk up to the corner, still hidden. When they go back, you step out the rest (up to 24 units in all), shoot at where they were up to 0.2 seconds ago and go back. It prefers the head, but takes a shot with any damage. Stand far enough behind the edge that your arm doesn't stick out.
    - `Left Ctrl`, **Main > Movement > Slowwalk**: hold it to walk so slowly that you shoot nearly as well as standing. You walk upright and only crouch while you stand still or jump.
-   - `MOUSE3`, **View > Camera > Thirdperson**: switches between first and third person.
+   - `MOUSE3`, **View > Camera > Thirdperson**: switches between first and third person. Your own model is red there and stands the way your anti-aim shows it to others, looking down with the back turned. The color is under **Chams > Local player**.
    - **Aimbot > Damage > Override** (no key yet): a lower min damage while you hold the key.
    - The body aim key in the same group (no key yet): no head and neck while you hold it.
 3. The config is tuned for the scout (SSG 08). It waits a moment for the head instead of shooting at the body, because a body shot leaves the enemy alive. If you want faster but weaker shots, set **Wait for kill** to 0.

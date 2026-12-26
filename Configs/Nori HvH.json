@@ -419,6 +419,24 @@
     }
   },
   "Chams": {
+    "LocalPlayer": {
+      "Materials": [
+        {
+          "Enabled": true,
+          "Material": "Normal",
+          "Color": {
+            "Color": "#de7f89",
+            "Alpha": 1.0
+          }
+        },
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ]
+    },
     "Enemies": {
       "Materials": [
         {
