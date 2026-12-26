@@ -39,6 +39,7 @@
 #include "EnginePrediction.h"
 #include "GrenadeMath.h"
 #include "EnemyUpdates.h"
+#include "HiddenSide.h"
 #include "HeldShots.h"
 #include "IncomingShots.h"
 #include "PlayerProfilesFile.h"
@@ -1685,19 +1686,17 @@ namespace {
     std::deque<EventLogEntry> eventLogEntries;
 }
 
-// On which side of the enemy a wall is closer to hiding the head from us, as anti-aim usually picks that side
-static int hiddenSide(const csgo::EngineTrace& engineTrace, const csgo::Entity& enemy, float eyeYaw) noexcept
+static hidden_side::Cover hiddenSide(const csgo::EngineTrace& engineTrace, const WorldFilter& onlyWorld, const csgo::Entity& enemy, float eyeYaw) noexcept
 {
     const auto eyePosition = localPlayer.get().getEyePosition();
-    const auto head = enemy.getAbsOrigin() + csgo::Vector{ 0.0f, 0.0f, 62.0f };
-    const auto visible = [&](float yaw) noexcept {
+    const auto head = enemy.origin() + csgo::Vector{ 0.0f, 0.0f, 62.0f };
+    const float yawToUs = (eyePosition - head).toAngle().y;
+    const auto toTheLeft = csgo::Vector::fromAngle({ 0.0f, yawToUs + 90.0f, 0.0f });
+    return hidden_side::find(eyeYaw, yawToUs, [&](float offset) noexcept {
         csgo::Trace trace;
-        engineTrace.traceRay({ eyePosition, head + csgo::Vector::fromAngle({ 0.0f, yaw, 0.0f }) * 25.0f }, 0x4600400B, localPlayer.get().getPOD(), trace);
-        return trace.fraction >= 0.97f || trace.entity == enemy.getPOD();
-    };
-    const bool left = visible(eyeYaw + 60.0f);
-    const bool right = visible(eyeYaw - 60.0f);
-    return left == right ? 0 : left ? -1 : 1;
+        engineTrace.traceRay({ eyePosition, head + toTheLeft * offset }, 0x4600400B, onlyWorld, trace);
+        return trace.fraction < 0.999f;
+    });
 }
 
 void Misc::watchSettings(int entityIndex, resolver::Player& player) noexcept
@@ -1759,6 +1758,10 @@ void Misc::runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept
     if (!localPlayer || !localPlayer.get().isAlive())
         return;
 
+    std::optional<WorldFilter> onlyWorld;
+    if (serverUpdate)
+        onlyWorld.emplace(clientInterfaces, engineInterfaces.getEngine().getMaxClients());
+
     for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients() && i < static_cast<int>(resolverPlayers.size()); i++) {
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive())
@@ -1795,7 +1798,11 @@ void Misc::runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept
                 if (const auto weaponData = weapon.getWeaponData())
                     input.cycleTime = weaponData->cycletime;
             }
-            input.hiddenSide = player.active && moved ? hiddenSide(engineInterfaces.engineTrace(), entity, eyeYaw) : 0;
+            if (player.active && moved) {
+                const auto cover = hiddenSide(engineInterfaces.engineTrace(), *onlyWorld, entity, eyeYaw);
+                input.hiddenSide = cover.side;
+                input.hiddenDistance = cover.distance;
+            }
             player.update(input);
 
             // the slot may belong to somebody else by now
@@ -2374,8 +2381,8 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed) noexcept
         // what could be seen of them before this shot, to find out later what each sign is worth
         const auto signs = resolved->signs();
         const auto sideName = [](int side) { return side > 0 ? "left" : side < 0 ? "right" : "-"; };
-        std::snprintf(buffer, sizeof(buffer), " | signs: lower body %s, wall %s, view jump %+.0f, shot %d at them, %d results from before",
-            sideName(signs.lowerBody), sideName(signs.hidden), signs.viewJump, resolved->shotsFired() + 1, resolved->resultsFromBefore());
+        std::snprintf(buffer, sizeof(buffer), " | signs: lower body %s, wall %s %.0fu, view jump %+.0f, shot %d at them, %d results from before",
+            sideName(signs.lowerBody), sideName(signs.hidden), signs.hiddenDistance, signs.viewJump, resolved->shotsFired() + 1, resolved->resultsFromBefore());
         shot.details += buffer;
         if (!shot.record) { // at an old position the body was where it was back then
             shot.signs = signs;
