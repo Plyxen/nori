@@ -2193,7 +2193,7 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
     if (!antiAim.isEnabled()) {
         result += " | anti-aim: off";
     } else {
-        result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left):";
+        result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left, s speed, m most the body can turn, d duck in %, a in air):";
         const auto looks = antiAim.looksBetween(shotTime - latency - oldestSeen, shotTime - latency);
         constexpr std::size_t most = 13;
         for (std::size_t i = 0; i < looks.size() && i < most; ++i) {
@@ -2209,6 +2209,14 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
                 std::snprintf(buffer, sizeof(buffer), "? %+.0f", look.bodyOffset);
                 result += buffer;
             }
+            std::snprintf(buffer, sizeof(buffer), " s%.0f m%.0f", look.speed, look.limit);
+            result += buffer;
+            if (look.duck > 0.0f) {
+                std::snprintf(buffer, sizeof(buffer), " d%.0f", look.duck * 100.0f);
+                result += buffer;
+            }
+            if (look.inAir)
+                result += " a";
         }
     }
     if (const std::string_view keys = antiAim.keysInUse(); !keys.empty())

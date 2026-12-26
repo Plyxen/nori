@@ -34,6 +34,10 @@ public:
         float bodyOffset = 0.0f; // of the body from the view, positive is to the left
         csgo::Vector feet{ };
         csgo::Vector head{ };
+        float speed = 0.0f;
+        float limit = 0.0f; // how far the body could be turned at most
+        float duck = 0.0f;  // 0 standing, 1 ducking
+        bool inAir = false;
     };
     [[nodiscard]] std::vector<Look> looksBetween(float from, float to) const; // the newest one first
     [[nodiscard]] const char* keysInUse() const noexcept; // "" if there are none
