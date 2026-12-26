@@ -328,6 +328,13 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
 
 void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd, bool sendPacket) noexcept
 {
+    // On a ladder or with a grenade everybody sees where we really look. For a single shot the picture stays as it is.
+    const float now = memory.globalVars->realtime;
+    if (anglesFaked)
+        lastFaked = now;
+    else if (std::abs(now - lastFaked) > 0.25f)
+        visualValid = false;
+
     if (!localPlayer || !localPlayer.get().isAlive())
         return;
 

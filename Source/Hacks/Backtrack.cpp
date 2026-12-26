@@ -69,7 +69,7 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
 
             auto& updates = notDrawnYet[i];
             if (updates.empty() ? records[i].empty() || records[i].front().simulationTime != entity.simulationTime() : updates.back().simulationTime != entity.simulationTime()) {
-                if (lagJumps[i].add(entity.simulationTime(), entity.origin().x, entity.origin().y)) {
+                if (lagJumps[i].add(entity.simulationTime(), entity.origin().x, entity.origin().y, entity.origin().z)) {
                     records[i].clear();
                     updates.clear();
                 }

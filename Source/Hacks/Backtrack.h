@@ -44,6 +44,8 @@ public:
     bool valid(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept;
     // They jump from packet to packet and the server won't have them where we see them, see LagJump
     [[nodiscard]] bool jumpingAway(std::size_t index, float serverTime) noexcept { return enabled && lagJumps[index].wrongMoment(drawnTime(), serverTime); }
+    // the same for a shot at one of their older positions
+    [[nodiscard]] bool jumpsBefore(std::size_t index, float serverTime) const noexcept { return enabled && lagJumps[index].goneBefore(serverTime); }
     // the tick count of a command that shoots at the players as they were at that time
     [[nodiscard]] int commandTick(const Memory& memory, float simulationTime) noexcept;
     // ... to hit players where they are on the screen. That is up to a tick newer than the time of the command, or older with less than one frame per tick

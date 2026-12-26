@@ -1068,7 +1068,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const bool updateTooOld = standsOnUpdate && !backtrack.valid(engineInterfaces.getEngine(), memory, newestUpdate - almostTooOld);
     const bool waitForNext = updateTooOld && standingFor < 0.3f && backtrack.valid(engineInterfaces.getEngine(), memory, backtrack.drawnTime());
 
-    const bool jumpingAway = best.pose.simulationTime < 0.0f && backtrack.jumpingAway(best.index, now);
+    const bool jumpingAway = best.pose.simulationTime < 0.0f ? backtrack.jumpingAway(best.index, now) : backtrack.jumpsBefore(best.index, now);
 
     // Somebody with anti-aim turns around for a moment to shoot. Until the server has them turned back at the time it
     // goes back to for our bullet, their body isn't where it looks. With a slow weapon they can't use that time either.
