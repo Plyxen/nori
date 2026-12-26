@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -147,6 +149,31 @@ private:
     int count = 0;
 };
 
+// Somebody who shares nothing, but clearly uses anti-aim
+inline constexpr const char* unknownCheat = "unknown cheat";
+
+// Looking straight down or up and holding commands back at the same time, for seconds. A slow PC holds commands back as
+// well, and everybody looks at the floor once in a while, but hardly ever both for that long.
+class AntiAimSigns {
+public:
+    // Call for every update of a living player. Returns whether it is anti-aim.
+    [[nodiscard]] bool add(int userId, bool holdsBack, float pitch) noexcept
+    {
+        if (userId != player) {
+            player = userId;
+            count = 0;
+        }
+        constexpr int enough = 200; // updates, about 9 seconds
+        const bool straight = std::abs(std::remainder(pitch, 360.0f)) >= 80.0f;
+        count = std::clamp(count + (holdsBack && straight ? 1 : -2), 0, enough);
+        return count >= enough;
+    }
+
+private:
+    int player = 0;
+    int count = 0;
+};
+
 // What we know about the players. One message may look like a cheat's by accident, several in a row don't.
 class Players {
 public:
@@ -167,10 +194,17 @@ public:
             known[index] = { cheat, userId };
     }
 
+    // Only as long as nothing better is known, and it isn't remembered for another day
+    void usesAntiAim(int index, int userId) noexcept
+    {
+        if (index >= 1 && index < static_cast<int>(known.size()) && known[index].userId != userId)
+            known[index] = { unknownCheat, userId };
+    }
+
     // What we found out about this player on another day, or before Nori was loaded again. New messages count more.
     void remember(int index, int userId, std::string_view name) noexcept
     {
-        if (index < 1 || index >= static_cast<int>(known.size()) || known[index].userId == userId)
+        if (index < 1 || index >= static_cast<int>(known.size()) || (known[index].userId == userId && known[index].cheat != unknownCheat))
             return;
         for (const auto cheat : { "gamesense", "fatality", "onetap", "ev0lve", "pandora", "rifk7", "plaguecheat", "primordial", "nori", NeverloseSigns::name }) {
             if (name == cheat)

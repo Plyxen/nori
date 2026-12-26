@@ -207,6 +207,7 @@ private:
     const char* unknownVoiceMessage(int index, const csgo::PlayerInfo& info, const cheat_revealer::VoiceMessage& message) noexcept;
     [[nodiscard]] std::string nameOf(int entityIndex) const noexcept;
     [[nodiscard]] float ping() const noexcept; // seconds, there and back
+    void lookForAntiAim(int entityIndex, const csgo::Entity& entity, bool holdsBack) noexcept; // call for every update they sent
     [[nodiscard]] std::string cheatOf(int entityIndex) const noexcept; // for the shot log, "" if nothing is known
     [[nodiscard]] std::string situation(int enemy, float shotTime, const AntiAim& antiAim) const noexcept;
     void logChangedSettings(int player) noexcept;

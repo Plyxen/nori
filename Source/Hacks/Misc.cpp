@@ -1724,6 +1724,18 @@ void Misc::watchSettings(int entityIndex, resolver::Player& player) noexcept
         profilesChanged = true;
 }
 
+void Misc::lookForAntiAim(int entityIndex, const csgo::Entity& entity, bool holdsBack) noexcept
+{
+    static std::array<cheat_revealer::AntiAimSigns, 65> signs;
+    if (!miscConfig.cheatRevealer)
+        return;
+    const int userId = entity.getUserId(engineInterfaces.getEngine());
+    if (!signs[entityIndex].add(userId, holdsBack, entity.eyeAngles().x))
+        return;
+    GameData::Lock lock;
+    cheat_revealer::players.usesAntiAim(entityIndex, userId);
+}
+
 // Teammates can be enemies the next time. Nothing about how they are shown is changed.
 void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
 {
@@ -1741,7 +1753,10 @@ void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
     input.speed = entity.velocity().length2D();
     input.time = memory.globalVars->realtime;
     input.maxDesync = entity.getMaxDesyncAngle();
+    const bool moved = player.simulationTime != input.simulationTime;
     player.update(input);
+    if (moved)
+        lookForAntiAim(entityIndex, entity, player.active);
 
     if (!player.updates) { // the slot may belong to somebody else by now, or they were an enemy
         if (const int userId = entity.getUserId(engineInterfaces.getEngine()); userId != watchedUserIds[entityIndex] || resolverUserIds[entityIndex] == userId) {
@@ -1815,6 +1830,8 @@ void Misc::runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept
                 input.hiddenDistance = cover.distance;
             }
             player.update(input);
+            if (moved)
+                lookForAntiAim(i, entity, player.active);
 
             // the slot may belong to somebody else by now
             if (const int userId = player.updates ? resolverUserIds[i] : entity.getUserId(engineInterfaces.getEngine()); userId != resolverUserIds[i]) {
@@ -2851,7 +2868,7 @@ void Misc::updateProfiles() noexcept
                 GameData::Lock lock;
                 if (miscConfig.cheatRevealer)
                     cheat_revealer::players.remember(i, profileUserIds[i], profile->cheat);
-                if (const auto cheat = cheat_revealer::players.cheatOf(i, profileUserIds[i]))
+                if (const auto cheat = cheat_revealer::players.cheatOf(i, profileUserIds[i]); cheat && cheat != cheat_revealer::unknownCheat)
                     profile->cheat = cheat;
             }
 
