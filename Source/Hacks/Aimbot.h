@@ -8,12 +8,14 @@
 
 namespace csgo
 {
+    struct EntityPOD;
     struct UserCmd;
     struct Vector;
 }
 
 class ClientInterfaces;
 class EngineInterfaces;
+class OtherInterfaces;
 
 class Aimbot {
 public:
@@ -22,6 +24,9 @@ public:
     static csgo::Vector calculateRelativeAngle(const csgo::Vector& source, const csgo::Vector& destination, const csgo::Vector& viewAngles) noexcept;
     // returns whether there is a target, even if it is not the time to shoot at it yet
     bool run(Misc& misc, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Config& config, const Memory& memory, csgo::UserCmd*) noexcept;
+
+    // The side of us (1 left, -1 right when we look at the enemy) where a wall stops their bullets to our head, or 0
+    [[nodiscard]] static int coveredSide(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::EntityPOD* enemy) noexcept;
 
     void updateInput(const Config& config) noexcept;
 

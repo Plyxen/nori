@@ -597,7 +597,7 @@ void Misc::voiceMessage(const csgo::VoiceData& message) noexcept
     fields.hasSound = (message.fieldsSet & 0x10) && message.sound && !message.sound->empty();
 
     auto cheat = cheat_revealer::identify(fields, index, info.xuidLow);
-    if (!cheat && !fields.hasSound)
+    if (!cheat && !fields.hasSound && !(localPlayer && localPlayer.get().getNetworkable().index() == index))
         cheat = unknownVoiceMessage(index, info, fields);
 
     GameData::Lock lock;
@@ -2193,7 +2193,7 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
     if (!antiAim.isEnabled()) {
         result += " | anti-aim: off";
     } else {
-        result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left, s speed, m most the body can turn, d duck in %, a in air):";
+        result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left, s speed, m most the body can turn, d duck in %, a in air, w head turned to a wall):";
         const auto looks = antiAim.looksBetween(shotTime - latency - oldestSeen, shotTime - latency);
         constexpr std::size_t most = 13;
         for (std::size_t i = 0; i < looks.size() && i < most; ++i) {
@@ -2217,6 +2217,8 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
             }
             if (look.inAir)
                 result += " a";
+            if (look.behindWall)
+                result += " w";
         }
     }
     if (const std::string_view keys = antiAim.keysInUse(); !keys.empty())

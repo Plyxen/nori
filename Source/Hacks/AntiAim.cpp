@@ -126,6 +126,9 @@ int AntiAim::chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPO
 
 ServerBody::Place AntiAim::chooseBody(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw, float limit) noexcept
 {
+    if (cover.get() != 0)
+        return serverBody.middle(fakeYaw); // turned to a side, the head would come halfway back from the wall
+
     const float amount = limit * std::clamp(desyncAmount, 0.0f, 100.0f) / 100.0f;
     if (desyncSide != SIDE_RANDOM)
         return { static_cast<float>(chooseSide(engineInterfaces, target, fakeYaw)), amount };
@@ -182,7 +185,7 @@ static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd, bool
     return weapon.nextPrimaryAttack() <= soon && player.nextAttack() <= soon;
 }
 
-bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept
+bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept
 {
     anglesFaked = false;
     if (!localPlayer || !localPlayer.get().isAlive())
@@ -253,16 +256,16 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         break;
     }
 
+    if (!freestanding || !target || manualYaw != MANUAL_NONE)
+        cover.forget();
+    else if (cover.checkDue(lastTarget, time))
+        cover.checked(lastTarget, Aimbot::coveredSide(engineInterfaces, clientInterfaces, interfaces, memory, target), time);
+
     if (manualYaw != MANUAL_NONE) {
         fakeYaw = viewYaw + (manualYaw == MANUAL_LEFT ? 90.0f : manualYaw == MANUAL_RIGHT ? -90.0f : 180.0f);
-    } else if (freestanding && target) {
-        // turn the head behind the cover, if only one side has some
-        const auto enemy = csgo::Entity::from(retSpoofGadgets->client, target);
-        const float toEnemy = (enemy.getAbsOrigin() - player.getAbsOrigin()).toAngle().y;
-        const bool leftExposed = headExposed(engineInterfaces.engineTrace(), enemy, toEnemy + 90.0f, 25.0f);
-        const bool rightExposed = headExposed(engineInterfaces.engineTrace(), enemy, toEnemy - 90.0f, 25.0f);
-        if (leftExposed != rightExposed)
-            fakeYaw = toEnemy + (leftExposed ? -90.0f : 90.0f);
+    } else if (cover.get() != 0) {
+        const float toEnemy = (csgo::Entity::from(retSpoofGadgets->client, target).getAbsOrigin() - player.getAbsOrigin()).toAngle().y;
+        fakeYaw = toEnemy + static_cast<float>(cover.get()) * 90.0f;
     }
 
     float commandYaw = fakeYaw;
@@ -287,7 +290,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         const bool lowerBodyFar = std::abs(ServerBody::wrap(serverBody.seenLowerBodyYaw - fakeYaw)) > tolerance;
         const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw && (!outOfStep || (!lowerBodyFar && serverBody.stuck(time)));
 
-        const bool bodyTooFar = desyncSide == SIDE_RANDOM && !moveLowerBody && serverBody.tooFarFrom(body, fakeYaw, limit);
+        const bool bodyTooFar = (desyncSide == SIDE_RANDOM || cover.get() != 0) && !moveLowerBody && serverBody.tooFarFrom(body, fakeYaw, limit);
 
         // With a view that jumps this far the body can be too far away. Then every packet gets the second command, or a
         // longer one would tell that the body is in the middle.
@@ -347,7 +350,7 @@ void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd, boo
         visualBodyYaw = serverBody.feetYaw;
     if (sendPacket)
         looks[looksSize++ % looks.size()] = { memory.globalVars->realtime, anglesFaked, cmd->viewangles.y, ServerBody::wrap(serverBody.feetYaw - cmd->viewangles.y), player.getAbsOrigin(), player.getEyePosition(),
-            player.velocity().length2D(), player.getMaxDesyncAngle(), player.duckAmount(), !player.isOnGround() };
+            player.velocity().length2D(), player.getMaxDesyncAngle(), player.duckAmount(), !player.isOnGround(), anglesFaked && cover.get() != 0 };
 }
 
 std::vector<AntiAim::Look> AntiAim::looksBetween(float from, float to) const

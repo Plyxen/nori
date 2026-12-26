@@ -1,0 +1,67 @@
+#pragma once
+
+#include <algorithm>
+#include <initializer_list>
+
+// On which side of us a wall protects our head from an enemy. Most cheats shoot through walls, so what counts is how
+// much damage would get through and not whether they can see the head. No game access in here.
+namespace head_cover
+{
+
+// Less than this part of our health is worth being hit for
+inline constexpr float harmless = 0.3f;
+
+// damage(offset): what a bullet of theirs would do to a head that far beside our eyes, above 0 is to our left when we
+// look at them. Returns 1 for the left side, -1 for the right one and 0 if no side is better.
+template <typename Damage>
+[[nodiscard]] int find(float health, Damage damage)
+{
+    // Turned sideways the head is about this far from the middle. The other distances are for when we are behind a wall
+    // on both sides: the one that is open further out is where we would come out, or where they come from.
+    for (const float distance : { 14.0f, 30.0f, 55.0f }) {
+        const float left = (std::min)(damage(distance), health);
+        const float right = (std::min)(damage(-distance), health);
+        if (left - right >= health * harmless)
+            return -1;
+        if (right - left >= health * harmless)
+            return 1;
+        if ((std::max)(left, right) >= health * harmless)
+            return 0; // there is no protection where the head would be, so what is further out doesn't matter
+    }
+    return 0;
+}
+
+// Keeps the side for a moment, or the body would turn back and forth at the end of a wall
+class Side {
+public:
+    static constexpr float keepFor = 0.15f;
+    static constexpr float checkEvery = 0.03f; // looking for walls takes time
+
+    [[nodiscard]] bool checkDue(int target, float time) const noexcept
+    {
+        return target != lastTarget || !(time >= lastCheck && time - lastCheck < checkEvery);
+    }
+
+    void checked(int target, int found, float time) noexcept
+    {
+        if (found != 0) {
+            side = found;
+            lastFound = time;
+        } else if (target != lastTarget || !(time >= lastFound && time - lastFound < keepFor)) {
+            side = 0;
+        }
+        lastTarget = target;
+        lastCheck = time;
+    }
+
+    void forget() noexcept { *this = { }; }
+    [[nodiscard]] int get() const noexcept { return side; }
+
+private:
+    int side = 0;
+    int lastTarget = 0;
+    float lastFound = 0.0f;
+    float lastCheck = 0.0f;
+};
+
+}

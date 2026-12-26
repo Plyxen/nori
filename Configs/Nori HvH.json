@@ -320,6 +320,7 @@
     "Desync": true,
     "Desync side": 4,
     "Yaw jitter": 40.0,
+    "Freestanding": true,
     "Break lower body yaw": true,
     "Switch side when shot at": true
   },
@@ -370,7 +371,10 @@
     "Knifebot mode": 1,
     "Prepare revolver": true,
     "Slowwalk": true,
-    "Slowwalk key": "LCTRL"
+    "Slowwalk key": "LCTRL",
+    "Fake lag": true,
+    "Fake lag mode": 1,
+    "Fake lag limit": 14
   },
   "ESP": {
     "Allies": {
