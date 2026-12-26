@@ -327,14 +327,16 @@ struct Player {
 
     // Start with what we know from before. They may have changed their settings since, so a few shots have to be
     // enough to change our mind.
-    void expect(const Habits& habits, float mostTrust = 0.3f) noexcept
+    // aboutThem: false if this is only what others do
+    void expect(const Habits& habits, bool aboutThem = true) noexcept
     {
-        const float trust = mostTrust * static_cast<float>(std::clamp(habits.results, 0, 8)) / 8.0f;
-        // A side we are sure of survives one result against it, one we only know a little about doesn't
-        const auto expected = [](const Sides& sides) {
+        const float trust = 0.3f * static_cast<float>(std::clamp(habits.results, 0, 8)) / 8.0f;
+        // A side of theirs we are sure of survives one result against it, one we only know a little about doesn't.
+        // What others do counts less, and a few of them never outweigh the lower body.
+        const auto expected = [trust, aboutThem](const Sides& sides) {
             Sides result{ };
             for (std::size_t i = 0; i < sides.size(); ++i)
-                result[i] = std::sqrt((std::max)(sides[i], 0.01f));
+                result[i] = aboutThem ? std::sqrt((std::max)(sides[i], 0.01f)) : sides[i] * trust + (1.0f - trust) / 3.0f;
             return normalized(result);
         };
         // Who switches when hit or missed starts on the side they have set, like who stays. Who switches with every
@@ -356,7 +358,7 @@ struct Player {
     // Somebody we never met: start with what most of the others do
     void expectLikeOthers(const Habits& others) noexcept
     {
-        expect(others);
+        expect(others, false);
         resultsBefore = 0; // that wasn't about them
     }
 
