@@ -911,6 +911,13 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         static std::array<int, 65> wallTurnOf{ };
         auto& wallTurn = wallTurnOf[index];
         const bool allWallsLeft = spotWallBudget.left == spotWalls;
+        // On one side the way often leads deeper into cover, where every line ends in the wall. It must not take the walls
+        // of the other side, nor of the step we are going to.
+        const bool going = lastSpot.index == index && now >= lastSpot.time && now - lastSpot.time < 0.12f;
+        const int wallsHere = (std::max)(spotWallBudget.left, 0), wallsForSpot = going ? wallsHere / 2 : 0;
+        WallBudget goingBudget{ .left = wallsForSpot, .until = searchUntil };
+        std::array<WallBudget, 2> sideBudgets;
+        sideBudgets.fill({ .left = (wallsHere - wallsForSpot) / 2, .until = searchUntil });
         std::optional<csgo::Vector> waitingSpot, unsureSpot;
         float waitingStep = std::numeric_limits<float>::max();
         for (const float direction : { -1.0f, 1.0f }) {
@@ -949,8 +956,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     // Nor while we shoot and turn around. So this waits until they are on their way back, and then hits an old position.
                     return covered() && !bodyHiddenFrom(theirEyes + entity.velocity() * (arrival + 0.1f), eyesThere, direction);
                 };
-                const bool throughWalls = !cfg.visibleOnly && !spotWallBudget.ranOut
-                    && ((static_cast<int>(step / stepSize) + wallTurn) % wallTurns == 0 || (lastSpot.index == index && now >= lastSpot.time && now - lastSpot.time < 0.12f && (lastSpot.position - spot).length2D() < 1.0f));
+                const bool goingHere = going && (lastSpot.position - spot).length2D() < 1.0f;
+                auto& walls = goingHere ? goingBudget : sideBudgets[direction > 0.0f ? 1 : 0];
+                const bool throughWalls = !cfg.visibleOnly && !walls.ranOut && (goingHere || (static_cast<int>(step / stepSize) + wallTurn) % wallTurns == 0);
                 enum class Line { None, Unsure, Good };
                 const auto lineTo = [&](const Pose& pose) noexcept {
                     auto best = Line::None;
@@ -959,7 +967,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                         if (!capsule)
                             continue;
                         const auto enoughFrom = [&](const csgo::Vector& from) noexcept {
-                            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, from, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire, { neededDamage, capsule->hitgroup, throughWalls, &spotWallBudget });
+                            const auto scan = scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, from, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire, { neededDamage, capsule->hitgroup, throughWalls, &walls });
                             return scan.damage >= 1.0f && scan.damage >= neededDamage && !(scan.throughWall && cfg.visibleOnly);
                         };
                         if (!enoughFrom(eyesThere))
@@ -1006,7 +1014,11 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             }
         }
 
-        if (allWallsLeft || !spotWallBudget.ranOut) // otherwise the same steps again
+        const bool ranOut = goingBudget.ranOut || sideBudgets[0].ranOut || sideBudgets[1].ranOut;
+        const int wallsTaken = wallsForSpot + 2 * ((wallsHere - wallsForSpot) / 2) - goingBudget.left - sideBudgets[0].left - sideBudgets[1].left;
+        spotWallBudget.left -= wallsTaken;
+        spotWallBudget.ranOut |= ranOut;
+        if (!ranOut || (allWallsLeft && wallsTaken > 0)) // otherwise the same steps again
             wallTurn = (wallTurn + 1) % wallTurns;
 
         // Don't turn around halfway because of a moment in which their movement can't be predicted
