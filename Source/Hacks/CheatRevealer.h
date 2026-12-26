@@ -112,10 +112,10 @@ namespace detail
 
 // Neverlose encrypts everything and has no fixed mark. But a part of its messages comes again a few messages later, while
 // GameSense never sends the same thing twice. The Cheat Revealer script for GameSense finds it by that as well
-// (https://github.com/dave8x3/revealer-lua). It is a sign and no proof, so the name has a question mark.
+// (https://github.com/dave8x3/revealer-lua). It is a sign and no proof, but a player it named said that it is right.
 class NeverloseSigns {
 public:
-    static constexpr const char* name = "neverlose?";
+    static constexpr const char* name = "neverlose";
 
     // Call for every message that isn't from a known cheat. Returns whether it looks like Neverlose.
     [[nodiscard]] bool add(const VoiceMessage& message) noexcept
@@ -176,6 +176,8 @@ public:
             if (name == cheat)
                 known[index] = { cheat, userId };
         }
+        if (name == "neverlose?") // what older versions saved
+            known[index] = { NeverloseSigns::name, userId };
     }
 
     // Many send nothing for minutes, so it stays until they leave or show another cheat
