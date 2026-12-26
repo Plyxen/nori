@@ -2101,7 +2101,7 @@ static std::string totalsText(const incoming_shots::Totals& totals)
 }
 
 // A voice message without sound is from a cheat. The log gets some of them, to find out how to recognize it: a few in a
-// row and then one every now and then. Returns the cheat if there are signs of one.
+// row and then one every now and then, but none of players whose cheat we know. Returns the cheat if there are signs of one.
 const char* Misc::unknownVoiceMessage(int index, const csgo::PlayerInfo& info, const cheat_revealer::VoiceMessage& message) noexcept
 {
     if (index < 1 || index >= static_cast<int>(unknownVoice.size()))
@@ -2112,9 +2112,11 @@ const char* Misc::unknownVoiceMessage(int index, const csgo::PlayerInfo& info, c
 
     const char* const cheat = player.neverlose.add(message) ? cheat_revealer::NeverloseSigns::name : nullptr;
 
-    constexpr int inARow = 30, most = 50;
+    constexpr int inARow = 8, most = 12;
     const float time = memory.globalVars->realtime;
-    if (!miscConfig.eventLog || player.logged >= most || (player.logged >= inARow && std::abs(time - player.lastTime) < 10.0f))
+    if (!miscConfig.eventLog || cheat || player.logged >= most || (player.logged >= inARow && std::abs(time - player.lastTime) < 10.0f))
+        return cheat;
+    if (const auto known = cheatOf(index); !known.empty() && known != cheat_revealer::unknownCheat)
         return cheat;
     ++player.logged;
     player.lastTime = time;
@@ -2520,7 +2522,7 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
     ++(reason == shot_tracker::MissReason::Resolver ? roundTotals.resolver : reason == shot_tracker::MissReason::Spread ? roundTotals.spread : roundTotals.otherMisses);
     if (reason != shot_tracker::MissReason::AimNotOnTarget && reason != shot_tracker::MissReason::Blocked && resolvedPlayer(shot.target)) {
         const auto fits = shot.resolverFits(0);
-        learnFromShot(shot.target, fits, shot.fireTime, false);
+        learnFromShot(shot.target, { resolver::fitOfMiss(fits[0]), resolver::fitOfMiss(fits[1]), resolver::fitOfMiss(fits[2]) }, shot.fireTime, false);
         countSigns(shot, fits);
     }
     if (const auto profile = profileOf(shot.target)) {

@@ -68,6 +68,15 @@ enum Explanation : std::size_t {
     return 0.1f + 0.8f * chance; // nothing is impossible, our hitboxes are never exactly where the server's are
 }
 
+// A miss says less about the side than a hit: in the matches of 2026-12-26 a quarter of the bullets at the middle of the
+// body missed as well, and there the side hardly matters. So this part of the misses is taken for ones that would have
+// missed anywhere.
+[[nodiscard]] constexpr float fitOfMiss(float likelihood) noexcept
+{
+    constexpr float saysNothing = 0.25f;
+    return saysNothing + (1.0f - saysNothing) * likelihood;
+}
+
 // What a hit chance at the head of somebody with anti-aim is worth. From real matches on 2026-12-26, positions up to 7
 // ticks old: 3 heads of 31 shots, where our three bodies would give about 40 %. If they had just fired it was 6 of 12,
 // they have to look at their target for that. The body was hit 23 times of 34. Few shots, so count again with more.
