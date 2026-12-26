@@ -455,8 +455,9 @@ void Misc::slowwalk(csgo::UserCmd* cmd) noexcept
     if (!weaponData)
         return;
 
-    // Ctrl also crouches in the game. Walk upright with it, standing still it crouches as usual.
-    if (miscConfig.slowwalkKey == KeyBind::LCTRL && !fakeCrouching() && (cmd->forwardmove || cmd->sidemove))
+    // Ctrl also crouches in the game. Stay upright with it, also between two steps and when the auto peek moves us:
+    // crouched, the body can turn away from the view only half as far, and the head is easy to hit.
+    if (miscConfig.slowwalkKey == KeyBind::LCTRL && !fakeCrouching())
         cmd->buttons &= ~csgo::UserCmd::IN_DUCK;
 
     const float maxSpeed = (localPlayer.get().isScoped() ? weaponData->maxSpeedAlt : weaponData->maxSpeed) / 3;
