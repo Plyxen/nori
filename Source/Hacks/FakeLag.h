@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+
 // How many commands may be held back, and when it is better not to. No game access in here.
 namespace fake_lag
 {
@@ -25,6 +28,26 @@ public:
 private:
     enum class State { None, Shot, NextPacket };
     State state = State::None;
+};
+
+// Adaptive: about one held back command per 64 units travelled, at most the limit. Standing there is no way to hide,
+// and the first packet of a peek begins with the first step.
+[[nodiscard]] inline int adaptive(float speed, float tickInterval, int limit) noexcept
+{
+    constexpr float standing = 15.0f;
+    if (!(speed >= standing))
+        return 0;
+    return std::clamp(static_cast<int>(std::ceil(64.0f / (speed * tickInterval))), 1, limit);
+}
+
+// The limit of a packet can only go up while it is filled. Turning around in a peek we stand for a moment, and that is
+// the worst place to send one from.
+class PacketLimit {
+public:
+    [[nodiscard]] int update(int heldBack, int wanted) noexcept { return limit = heldBack == 0 ? wanted : (std::max)(limit, wanted); }
+
+private:
+    int limit = 0;
 };
 
 // Turning the lower body away takes up to 4 commands and the body back another one. If they don't all fit into the
