@@ -95,7 +95,7 @@ Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attac
 - Side **Auto** keeps the head behind cover if only one side is covered.
 
 **Interface > Windows**
-- **Cheat revealer** shows which cheat others use, in a list, the scoreboard and the ESP. It knows GameSense, Primordial, Fatality, Onetap, Pandora, ev0lve, Rifk7 and Plaguecheat if they share their ESP, and Nori. Neverlose leaves no clear mark, so it is shown as "neverlose?" when somebody's messages look like it.
+- **Cheat revealer** shows which cheat others use, in the scoreboard (Tab) and the ESP. It knows GameSense, Primordial, Fatality, Onetap, Pandora, ev0lve, Rifk7 and Plaguecheat if they share their ESP, and Nori. Neverlose leaves no clear mark, so it is shown as "neverlose?" when somebody's messages look like it.
 - **Show others I use Nori** is off by default. The server can see it as well.
 
 ## Files Nori saves

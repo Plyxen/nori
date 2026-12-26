@@ -196,7 +196,6 @@ struct MiscConfig {
     SpectatorList spectatorList;
     bool cheatRevealer = false;
     bool cheatSignature = false;
-    ImVec2 cheatRevealerPos{ 15.0f, 250.0f };
     bool playerProfiles = false;
     ImVec2 playerProfilesPos{ 15.0f, 500.0f };
     struct Watermark {
@@ -575,38 +574,6 @@ void Misc::voiceMessage(const csgo::VoiceData& message) noexcept
 
     GameData::Lock lock;
     cheat_revealer::players.seen(index, info.userId, cheat, memory.globalVars->realtime);
-}
-
-void Misc::cheatRevealerList() noexcept
-{
-    if (!miscConfig.cheatRevealer)
-        return;
-
-    GameData::Lock lock;
-    const auto& players = GameData::players();
-    if (std::ranges::none_of(players, [](const auto& player) { return player.cheat != nullptr; }) && !gui->isOpen())
-        return;
-
-    if (miscConfig.cheatRevealerPos != ImVec2{}) {
-        ImGui::SetNextWindowPos(miscConfig.cheatRevealerPos);
-        miscConfig.cheatRevealerPos = {};
-    }
-    ImGui::SetNextWindowSizeConstraints({ 180.0f, 0.0f }, { 400.0f, 600.0f });
-    beginHudWindow("Cheat users", "cheat users", ImGuiWindowFlags_AlwaysAutoResize);
-
-    bool anybody = false;
-    for (const auto& player : players) {
-        if (!player.cheat)
-            continue;
-        anybody = true;
-        ImGui::TextUnformatted(player.name.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", player.cheat);
-    }
-    if (!anybody)
-        ImGui::TextDisabled("Nobody so far");
-
-    ImGui::End();
 }
 
 // Returns false if the game has no HUD at the moment.
@@ -3996,7 +3963,6 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Cheat signature", m.cheatSignature);
     read(j, "Player profiles", m.playerProfiles);
     read<value_t::object>(j, "Player profiles pos", m.playerProfilesPos);
-    read<value_t::object>(j, "Cheat revealer pos", m.cheatRevealerPos);
     read<value_t::object>(j, "Watermark", m.watermark);
     read<value_t::object>(j, "Offscreen Enemies", m.offscreenEnemies);
     read(j, "Fix animation LOD", m.fixAnimationLOD);
@@ -4168,8 +4134,6 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Player profiles", playerProfiles);
     if (const auto window = ImGui::FindWindowByName("Player profiles"))
         j["Player profiles pos"] = window->Pos;
-    if (const auto window = ImGui::FindWindowByName("Cheat users"))
-        j["Cheat revealer pos"] = window->Pos;
     WRITE("Watermark", watermark);
     WRITE("Offscreen Enemies", offscreenEnemies);
     WRITE("Fix animation LOD", fixAnimationLOD);

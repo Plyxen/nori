@@ -86,7 +86,6 @@ public:
     void drawAutoPeek(ImDrawList* drawList) noexcept;
     void updateClanTag(bool unhooking = false) noexcept;
     void spectatorList() noexcept;
-    void cheatRevealerList() noexcept;
     void cheatsInScoreboard(const csgo::UserCmd* cmd) noexcept;
     void removeCheatsFromScoreboard() noexcept;
     void sendCheatSignature() noexcept;
