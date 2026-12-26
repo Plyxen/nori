@@ -27,6 +27,7 @@
 #include <imgui/imgui_internal.h>
 #include <imgui/imgui_stdlib.h>
 
+#include "HeadCover.h"
 #include "SettingOverride.h"
 #include "CheatRevealer.h"
 #include "ClanTag.h"
@@ -360,7 +361,24 @@ namespace {
         bool returning = false; // a shot was fired, on the way back
         csgo::Vector start{ };
         csgo::Vector last{ }; // where we were a command ago
+        head_cover::PeekWay way;
     } autoPeekState;
+}
+
+static void updatePeekWay(const std::optional<csgo::Vector>& backtrackSpot, const csgo::Vector& velocity, float time) noexcept
+{
+    // where we are tells it on the way out and on the way back
+    auto way = autoPeekState.last - autoPeekState.start;
+    const bool sure = way.length2D() >= 4.0f;
+    if (!sure) {
+        if (autoPeekState.returning)
+            return;
+        way = backtrackSpot ? *backtrackSpot - autoPeekState.start : velocity;
+        if (way.length2D() < (backtrackSpot ? 1.0f : 20.0f))
+            return;
+    }
+    const float length = way.length2D();
+    autoPeekState.way.add(way.x / length, way.y / length, sure, time);
 }
 
 bool Misc::backtrackPeekHeld() const noexcept
@@ -395,6 +413,7 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo:
 
     const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
     const float now = memory.globalVars->serverTime();
+    updatePeekWay(backtrackSpot, player.velocity(), now);
     const bool canFire = weapon.getPOD() != nullptr && weapon.isGun() && weapon.clip() && weapon.nextPrimaryAttack() <= now && player.nextAttack() <= now;
     const bool wantsToMove = cmd->buttons & (csgo::UserCmd::IN_FORWARD | csgo::UserCmd::IN_BACK | csgo::UserCmd::IN_MOVELEFT | csgo::UserCmd::IN_MOVERIGHT);
 
@@ -426,20 +445,11 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo:
         autoPeekState.returning = true;
 }
 
-std::optional<csgo::Vector> Misc::peekWay(const std::optional<csgo::Vector>& backtrackSpot) const noexcept
+std::optional<csgo::Vector> Misc::peekWay() const noexcept
 {
     if (!autoPeekState.active || !localPlayer || !localPlayer.get().isAlive())
         return std::nullopt;
-
-    // where we are tells it on the way out and on the way back
-    auto way = autoPeekState.last - autoPeekState.start;
-    float least = 4.0f;
-    if (way.length2D() < least && !autoPeekState.returning) {
-        way = backtrackSpot ? *backtrackSpot - autoPeekState.start : localPlayer.get().velocity();
-        least = backtrackSpot ? 1.0f : 20.0f;
-    }
-    const float length = way.length2D();
-    return length >= least ? csgo::Vector{ way.x / length, way.y / length, 0.0f } : csgo::Vector{ };
+    return csgo::Vector{ autoPeekState.way.x, autoPeekState.way.y, 0.0f };
 }
 
 void Misc::drawAutoPeek(ImDrawList* drawList) noexcept
@@ -523,12 +533,14 @@ void Misc::updateClanTag(bool unhooking) noexcept
     }
 
     static clan_tag::ServerCheck serverCheck;
-    if (!unhooking && !tag.empty() && miscConfig.eventLog && localPlayer && *memory.playerResource) {
+    if (!unhooking && !tag.empty() && localPlayer && *memory.playerResource) {
         const int index = localPlayer.get().getNetworkable().index();
         if (index >= 1 && index <= 64) {
             const auto& bytes = (*memory.playerResource)->clanTags()[index];
             const std::string onServer(bytes, std::find(std::begin(bytes), std::end(bytes), '\0'));
-            if (serverCheck.update(onServer, tag, now))
+            static clan_tag::Spelling spelling;
+            tag = spelling.fix(std::move(tag), onServer);
+            if (miscConfig.eventLog && serverCheck.update(onServer, tag, now))
                 appendShotLog(serverCheck.isStuck() ? "Clan tag: the server doesn't take changes any more, everybody sees \"" + onServer + "\". Joining again may help" : "Clan tag: the server takes changes again");
         }
     }

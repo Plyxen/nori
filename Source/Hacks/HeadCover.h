@@ -37,6 +37,33 @@ template <typename Damage>
 // look at the enemy, from -1 to 1
 [[nodiscard]] constexpr int awayFrom(float sideways) noexcept { return sideways >= 0.3f ? -1 : sideways <= -0.3f ? 1 : 0; }
 
+// The direction in which a peek leaves the cover. It is kept until the key is let go: back at the start nothing shows it
+// for a moment, and without it the head would turn away and back once per peek.
+class PeekWay {
+public:
+    static constexpr float changeAfter = 0.15f;
+
+    // x, y: with length 1. sure: from where we stand and not from a guess where we will go, which can jump from side to side
+    void add(float newX, float newY, bool sure, float time) noexcept
+    {
+        const bool opposite = newX * x + newY * y < 0.0f;
+        if (opposite && !sure && !(oppositeSince >= 0.0f && time >= oppositeSince && time - oppositeSince >= changeAfter)) {
+            if (oppositeSince < 0.0f || time < oppositeSince)
+                oppositeSince = time;
+            return;
+        }
+        x = newX;
+        y = newY;
+        oppositeSince = -1.0f;
+    }
+
+    float x = 0.0f; // both 0 while it isn't known
+    float y = 0.0f;
+
+private:
+    float oppositeSince = -1.0f;
+};
+
 // Keeps the side for a moment, or the body would turn back and forth at the end of a wall
 class Side {
 public:
