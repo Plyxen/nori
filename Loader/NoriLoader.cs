@@ -678,10 +678,10 @@ static class Program
                     {
                         if (Injecting || started < injectedAt) return; // looked before Nori was in there
                         Found = games;
-                        // stay on the chosen one while it runs, otherwise the first one Nori isn't in
+                        // stay on the chosen one while it runs, otherwise the first one that is ready, or at least without Nori
                         if (!games.Exists(g => g.Pid == SelectedPid))
                         {
-                            var free = games.Find(g => g.State != GameState.Loaded) ?? (games.Count > 0 ? games[0] : null);
+                            var free = games.Find(g => g.State == GameState.Ready) ?? games.Find(g => g.State != GameState.Loaded) ?? (games.Count > 0 ? games[0] : null);
                             SelectedPid = free != null ? free.Pid : 0;
                         }
                     });
