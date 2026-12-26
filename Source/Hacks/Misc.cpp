@@ -40,6 +40,7 @@
 #include "GrenadeMath.h"
 #include "EnemyUpdates.h"
 #include "FakeLag.h"
+#include "LagWatch.h"
 #include "HiddenSide.h"
 #include "HeldShots.h"
 #include "IncomingShots.h"
@@ -1618,7 +1619,7 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
     if (afterShot.sendSoon(netChannel->chokedPackets))
         return;
 
-    const int limit = std::clamp(miscConfig.fakeLagLimit, 1, fake_lag::most);
+    const int limit = fake_lag::limitFor(miscConfig.fakeLagLimit, autoPeekState.active);
     int chokeLimit{ 0 };
 
     switch (miscConfig.fakeLagMode) {
@@ -2275,6 +2276,22 @@ void Misc::logDamageTaken(const csgo::GameEvent& event, const AntiAim& antiAim) 
     char buffer[128];
     std::snprintf(buffer, sizeof(buffer), " for %d (%s) with %s, %d hp left", event.getInt("dmg_health"), hitgroupName(hitgroup), weapon.c_str(), event.getInt("health"));
     appendShotLog("Hit by " + nameOf(attacker) + buffer + situation(attacker, time, antiAim));
+}
+
+void Misc::watchPeek(float work, float search, bool outOfTime, bool stopped) noexcept
+{
+    static lag_watch::Peek peek;
+    const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();
+    if (!miscConfig.eventLog || !localPlayer || !netChannel) {
+        peek = { };
+        return;
+    }
+    // Where this command leads: EnginePrediction has already moved us. Before that, the game smooths the position for the screen.
+    const auto origin = localPlayer.get().getAbsOrigin();
+    const auto velocity = localPlayer.get().velocity();
+    const char* const key = !autoPeekState.active ? nullptr : backtrackPeekHeld() ? "backtrack peek" : "auto peek";
+    if (const auto line = peek.update(key, { memory.globalVars->realtime, memory.globalVars->intervalPerTick, work, search, origin.x, origin.y, velocity.x, velocity.y, netChannel->chokedPackets, outOfTime, stopped }))
+        appendShotLog(*line);
 }
 
 void Misc::logIncomingShots(const AntiAim& antiAim) noexcept

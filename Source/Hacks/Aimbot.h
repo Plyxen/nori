@@ -40,6 +40,10 @@ public:
     // for it is held.
     [[nodiscard]] const std::optional<csgo::Vector>& backtrackSpot() const noexcept { return oldPositionSpot; }
 
+    // For the log: the time run() took to find that place, and whether something had to wait for the next command
+    [[nodiscard]] float spotSearchTime() const noexcept { return searchMs; }
+    [[nodiscard]] bool ranOutOfTime() const noexcept { return leftForLater; }
+
 private:
     bool aboutToShow = false;
     bool holdingBack = false;
@@ -49,6 +53,12 @@ private:
         int index = 0;
         float time = 0.0f;
     } lastSpot;
+    struct {
+        int index = 0;
+        float time = 0.0f;
+    } peekedPlayer; // the one we last had a place for
+    float searchMs = 0.0f;
+    bool leftForLater = false;
 
     // a shot at the body held back for one at the head
     float waitingSince = 0.0f;

@@ -454,8 +454,8 @@
       "Materials": [
         {
           "Color": {
-            "Alpha": 0.25,
-            "Color": "#808080"
+            "Alpha": 0.6,
+            "Color": "#ffffff"
           },
           "Enabled": true,
           "Ignore-Z": true,
