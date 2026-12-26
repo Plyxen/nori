@@ -2064,8 +2064,16 @@ void Misc::recordEnemyUpdates(csgo::FrameStage stage) noexcept
         if (entity.getPOD() == nullptr || entity.getPOD() == localPlayer.get().getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, localPlayer.get()))
             continue;
         const auto origin = entity.origin();
-        enemyUpdates[i].add({ .simulationTime = entity.simulationTime(), .yaw = entity.eyeAngles().y, .pitch = entity.eyeAngles().x, .lowerBodyYaw = entity.lby(),
-            .x = origin.x, .y = origin.y, .inAir = !entity.isOnGround(), .ducking = (entity.flags() & 2) != 0 }, memory.globalVars->intervalPerTick);
+        enemy_updates::Update update{ .simulationTime = entity.simulationTime(), .yaw = entity.eyeAngles().y, .pitch = entity.eyeAngles().x, .lowerBodyYaw = entity.lby(),
+            .x = origin.x, .y = origin.y, .inAir = !entity.isOnGround(), .ducking = (entity.flags() & 2) != 0, .speed = entity.velocity().length2D(), .moveYaw = entity.velocity().toAngle().y };
+#if IS_WIN32()
+        if (const auto legs = entity.legsLayer()) {
+            update.legs = legs->sequence;
+            update.legsRate = legs->rate;
+            update.legsWeight = legs->weight;
+        }
+#endif
+        enemyUpdates[i].add(update, memory.globalVars->intervalPerTick);
     }
 }
 

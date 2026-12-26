@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "../JsonForward.h"
+#include "LagJump.h"
 
 #include <CSGO/matrix3x4.h>
 #include <CSGO/Vector.h>
@@ -41,6 +42,8 @@ public:
     // where the player was in that update, nothing if we don't know it any more
     [[nodiscard]] std::optional<csgo::Vector> originAt(std::size_t index, float simulationTime) const noexcept;
     bool valid(const csgo::Engine& engine, const Memory& memory, float simtime) noexcept;
+    // They jump from packet to packet and the server won't have them where we see them, see LagJump
+    [[nodiscard]] bool jumpingAway(std::size_t index, float serverTime) noexcept { return enabled && lagJumps[index].wrongMoment(drawnTime(), serverTime); }
     // the tick count of a command that shoots at the players as they were at that time
     [[nodiscard]] int commandTick(const Memory& memory, float simulationTime) noexcept;
     // ... to hit players where they are on the screen. That is up to a tick newer than the time of the command, or older with less than one frame per tick
@@ -95,6 +98,7 @@ private:
         float simulationTime;
     };
     std::array<std::deque<Update>, 65> notDrawnYet;
+    std::array<LagJump, 65> lagJumps;
     float drawnAt = 0.0f; // the time of the last frame
     float newestPacket = 0.0f; // the server's time in the newest packet we have
     bool backtrackWindowOpen = false;

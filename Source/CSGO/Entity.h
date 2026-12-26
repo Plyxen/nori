@@ -238,7 +238,19 @@ struct Entity : GameClass<Entity, EntityPOD> {
     NETVAR2(body, "CBaseAnimating", "m_nBody", int)
     NETVAR2(hitboxSet, "CBaseAnimating", "m_nHitboxSet", int)
     NETVAR2(poseParameters, "CBaseAnimating", "m_flPoseParameter", float[24])
+    // one of the animations the server mixes for a player, 6 moves the legs
+    struct AnimationLayer {
+        PAD(0x18);
+        int sequence;
+        float previousCycle, weight, weightChange, rate, cycle;
+        PAD(0x8);
+    };
 #if IS_WIN32()
+    [[nodiscard]] const AnimationLayer* legsLayer() const noexcept
+    {
+        const auto layers = *reinterpret_cast<const AnimationLayer* const*>(getThis() + 0x2990);
+        return getAnimstate() && layers ? &layers[6] : nullptr; // the animation state is only there for the version of the game we know
+    }
     NETVAR_OFFSET2(mostRecentBoneCounter, "CBaseAnimating", "m_flPoseParameter", -0xE8, int)
     NETVAR_OFFSET2(lastBoneSetupTime, "CBaseAnimating", "m_flPoseParameter", 0x1B0, float)
 #endif

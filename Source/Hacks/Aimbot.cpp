@@ -1060,6 +1060,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     const bool updateTooOld = standsOnUpdate && !backtrack.valid(engineInterfaces.getEngine(), memory, newestUpdate - almostTooOld);
     const bool waitForNext = updateTooOld && standingFor < 0.3f && backtrack.valid(engineInterfaces.getEngine(), memory, backtrack.drawnTime());
 
+    const bool jumpingAway = best.pose.simulationTime < 0.0f && backtrack.jumpingAway(best.index, now);
+
     // Somebody with anti-aim turns around for a moment to shoot. Until the server has them turned back at the time it
     // goes back to for our bullet, their body isn't where it looks. With a slow weapon they can't use that time either.
     // Two ticks more, because the pose we aim at is up to a frame older than that time and still has a part of the turn.
@@ -1123,7 +1125,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 held.reason = held_shots::Reason::Head;
             else if (turningBack())
                 held.reason = held_shots::Reason::TurningBack;
-            else if (waitForNext)
+            else if (waitForNext || jumpingAway)
                 held.reason = held_shots::Reason::NextUpdate;
             else
                 cmd->buttons |= csgo::UserCmd::IN_ATTACK;
