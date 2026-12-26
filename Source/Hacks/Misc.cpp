@@ -364,7 +364,6 @@ namespace {
         csgo::Vector start{ };
         csgo::Vector last{ }; // where we were a command ago
         head_cover::PeekWay way;
-        int commands = 0; // since the key was pressed
     } autoPeekState;
 }
 
@@ -399,10 +398,17 @@ std::optional<csgo::Vector> Misc::backtrackPeekStart() const noexcept
 void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo::Vector>& backtrackSpot, bool aiming) noexcept
 {
     const bool normalPeek = miscConfig.autoPeek && miscConfig.autoPeekKey.isSet() && miscConfig.autoPeekKey.isDown();
+    static int commandsHeld = 0; // in the air too, where no peek starts
     if ((!normalPeek && !backtrackPeekHeld()) || !localPlayer || !localPlayer.get().isAlive()) {
         autoPeekState = { };
+        commandsHeld = 0;
         return;
     }
+
+    // The key may be the one for the voice chat as well. Voice goes out together with the commands fake lag holds back,
+    // and then the server moves us back again and again. The game runs its own command for the key a little later than this.
+    if (const int command = commandsHeld++; command < 4 || command % 32 == 0)
+        engineInterfaces.getEngine().clientCmdUnrestricted("-voicerecord");
 
     const auto player = localPlayer.get();
     if (autoPeekState.active && (autoPeekState.last - player.getAbsOrigin()).length2D() > 100.0f)
@@ -413,11 +419,6 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo:
         autoPeekState = { true, false, player.getAbsOrigin() };
     }
     autoPeekState.last = player.getAbsOrigin();
-
-    // The key may be the one for the voice chat as well. Voice goes out together with the commands fake lag holds back,
-    // and then the server moves us back again and again. The game runs its own command for the key a little later than this.
-    if (const int command = autoPeekState.commands++; command < 4 || command % 32 == 0)
-        engineInterfaces.getEngine().clientCmdUnrestricted("-voicerecord");
 
     const auto weapon = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
     const float now = memory.globalVars->serverTime();
