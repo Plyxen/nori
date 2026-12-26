@@ -439,6 +439,15 @@ void Misc::drawAutoPeek(ImDrawList* drawList) noexcept
     drawList->AddPolyline(points.data(), pointCount, IM_COL32(255, 255, 255, 200), ImDrawFlags_Closed, 1.5f);
 }
 
+bool Misc::crouchesInGame(const KeyBind& key) const noexcept
+{
+    const int buttonCode = key == KeyBind::LSHIFT ? 79 : key == KeyBind::LALT ? 81 : key == KeyBind::LCTRL ? 83 : 0; // the game's numbers
+    if (!buttonCode)
+        return false;
+    const char* const binding = engineInterfaces.getEngine().bindingForKey(buttonCode);
+    return binding && std::string_view{ binding } == "+duck";
+}
+
 void Misc::slowwalk(csgo::UserCmd* cmd) noexcept
 {
     if (!miscConfig.slowwalk || !miscConfig.slowwalkKey.isDown())
@@ -455,9 +464,8 @@ void Misc::slowwalk(csgo::UserCmd* cmd) noexcept
     if (!weaponData)
         return;
 
-    // Ctrl also crouches in the game. Stay upright with it, also between two steps and when the auto peek moves us:
-    // crouched, the body can turn away from the view only half as far, and the head is easy to hit.
-    if (miscConfig.slowwalkKey == KeyBind::LCTRL && !fakeCrouching())
+    // The key may also crouch in the game, Ctrl does if nobody changed it. Walk upright with it, standing still it crouches as usual.
+    if ((cmd->forwardmove || cmd->sidemove) && !fakeCrouching() && crouchesInGame(miscConfig.slowwalkKey))
         cmd->buttons &= ~csgo::UserCmd::IN_DUCK;
 
     const float maxSpeed = (localPlayer.get().isScoped() ? weaponData->maxSpeedAlt : weaponData->maxSpeed) / 3;

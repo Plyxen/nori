@@ -192,7 +192,7 @@ namespace menu_help
         { "Movement", "Auto strafe", "Steers in the air for you: hold a direction and you gain speed that way." },
         { "Movement", "Strafe angle", "How far to the side it pushes. auto is the fastest, lower is slower and calmer." },
         { "Movement", "Edge Jump", "Hold the key and you jump at the last moment when you run over an edge." },
-        { "Movement", "Slowwalk", "Hold the key to walk so slowly that you shoot nearly as well as standing. With Ctrl as the key you stay upright and only crouch in the air." },
+        { "Movement", "Slowwalk", "Hold the key to walk so slowly that you shoot nearly as well as standing. If it is your crouch key as well, you walk upright and only crouch while you stand still or jump." },
         { "Movement", "Auto peek", "Hold the key where you are safe, then walk out. After you shoot, or when you let go of the movement keys, you run back to that place. You stay there until the weapon can fire again." },
         { "Movement", "Backtrack peek", "Stand just behind your corner, with no arm sticking out, and hold the key. When an enemy shows up and goes back, you step out just far enough to shoot where they were and run back. It waits for a moment in which they shouldn't see you. It prefers the head, but any damage is enough for a shot. Override damage and Killshot still count. Needs Backtrack and Auto shot." },
         { "Movement", "Fake crouch", "Fake duck: while the key is held, or always without a key, you bob between standing and crouching, but others only see you crouched. Your own view stays up. On 128 tick others see you half crouched, because there is less time to go down. Works on the ground and replaces fake lag while it is on." },
