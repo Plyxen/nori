@@ -400,6 +400,12 @@
     <ClInclude Include="Hacks\LegsSide.h">
       <Filter>Hacks</Filter>
     </ClInclude>
+    <ClInclude Include="Hacks\FakeLag.h">
+      <Filter>Hacks</Filter>
+    </ClInclude>
+    <ClInclude Include="Hacks\HeadCover.h">
+      <Filter>Hacks</Filter>
+    </ClInclude>
     <ClInclude Include="Hacks\HiddenSide.h">
       <Filter>Hacks</Filter>
     </ClInclude>

@@ -39,6 +39,7 @@
 #include "EnginePrediction.h"
 #include "GrenadeMath.h"
 #include "EnemyUpdates.h"
+#include "FakeLag.h"
 #include "HiddenSide.h"
 #include "HeldShots.h"
 #include "IncomingShots.h"
@@ -597,7 +598,7 @@ void Misc::voiceMessage(const csgo::VoiceData& message) noexcept
     fields.hasSound = (message.fieldsSet & 0x10) && message.sound && !message.sound->empty();
 
     auto cheat = cheat_revealer::identify(fields, index, info.xuidLow);
-    if (!cheat && !fields.hasSound)
+    if (!cheat && !fields.hasSound && !(localPlayer && localPlayer.get().getNetworkable().index() == index))
         cheat = unknownVoiceMessage(index, info, fields);
 
     GameData::Lock lock;
@@ -1576,10 +1577,6 @@ void Misc::slowDown(csgo::UserCmd* cmd, float viewYaw) noexcept
     }
 }
 
-// The server runs at most 16 commands per packet (sv_maxusrcmdprocessticks) and drops the rest. Its value can't be
-// read from the client, so stay a little under the default.
-static constexpr int maxChokedCommands = 14;
-
 void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
 {
     // a shot goes out at once, or it arrives up to 14 ticks late
@@ -1591,13 +1588,16 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
         const float now = memory.globalVars->serverTime();
         return weapon.getPOD() != nullptr && weapon.isGun() && weapon.nextPrimaryAttack() <= now && player.nextAttack() <= now;
     }();
-    if (shotLeaves)
+    static fake_lag::AfterShot afterShot;
+    if (shotLeaves) {
+        afterShot.shot();
         return;
+    }
 
     // fake crouch (fake duck): choke the duck/un-duck alternation and send only the ducked tail command
     if (fakeCrouching() && engineInterfaces.getEngine().isInGame()) {
         if (const auto netChannel = engineInterfaces.getEngine().getNetworkChannel(); netChannel) {
-            sendPacket = sendPacket && netChannel->chokedPackets >= maxChokedCommands;
+            sendPacket = sendPacket && netChannel->chokedPackets >= fake_lag::most;
             return;
         }
     }
@@ -1615,7 +1615,10 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
     if (!netChannel)
         return;
 
-    const int limit = std::clamp(miscConfig.fakeLagLimit, 1, maxChokedCommands);
+    if (afterShot.sendSoon(netChannel->chokedPackets))
+        return;
+
+    const int limit = std::clamp(miscConfig.fakeLagLimit, 1, fake_lag::most);
     int chokeLimit{ 0 };
 
     switch (miscConfig.fakeLagMode) {
@@ -2193,7 +2196,7 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
     if (!antiAim.isEnabled()) {
         result += " | anti-aim: off";
     } else {
-        result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left, s speed, m most the body can turn, d duck in %, a in air):";
+        result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left, s speed, m most the body can turn, d duck in %, a in air, w head turned to a wall):";
         const auto looks = antiAim.looksBetween(shotTime - latency - oldestSeen, shotTime - latency);
         constexpr std::size_t most = 13;
         for (std::size_t i = 0; i < looks.size() && i < most; ++i) {
@@ -2217,6 +2220,8 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
             }
             if (look.inAir)
                 result += " a";
+            if (look.behindWall)
+                result += " w";
         }
     }
     if (const std::string_view keys = antiAim.keysInUse(); !keys.empty())
@@ -2953,7 +2958,7 @@ void Misc::fakeCrouch(csgo::UserCmd* cmd) noexcept
 
     // classic fake duck: toggle IN_DUCK inside the choke window, the server only processes the ducked tail command
     cmd->buttons |= csgo::UserCmd::IN_BULLRUSH;
-    if (netChannel->chokedPackets >= maxChokedCommands / 2)
+    if (netChannel->chokedPackets >= fake_lag::most / 2)
         cmd->buttons |= csgo::UserCmd::IN_DUCK;
     else
         cmd->buttons &= ~csgo::UserCmd::IN_DUCK;

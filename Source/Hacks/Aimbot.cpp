@@ -13,6 +13,7 @@
 #include "Aimbot.h"
 #include "BulletMath.h"
 #include "Features.h"
+#include "HeadCover.h"
 #include "HeldShots.h"
 #include "../Config.h"
 #include "../InputUtil.h"
@@ -232,6 +233,32 @@ static ScanResult scanDamage(const EngineInterfaces& engineInterfaces, const Oth
         damage = handleBulletPenetration(interfaces, memory, surfaceData, trace, direction, start, weaponData.penetration, damage);
     }
     return result;
+}
+
+int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::EntityPOD* enemy) noexcept
+{
+    const auto player = localPlayer.get();
+    const auto shooter = csgo::Entity::from(retSpoofGadgets->client, enemy);
+    const auto from = shooter.getEyePosition();
+    const auto eyes = player.getEyePosition();
+    const auto toTheLeft = csgo::Vector::fromAngle({ 0.0f, (from - eyes).toAngle().y + 90.0f, 0.0f });
+    const float health = static_cast<float>((std::max)(player.health(), 1));
+
+    const auto weapon = csgo::Entity::from(retSpoofGadgets->client, shooter.getActiveWeapon());
+    const auto weaponData = weapon.getPOD() != nullptr && weapon.isGun() ? weapon.getWeaponData() : nullptr;
+    const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
+    WallBudget budget{ 12 };
+
+    return head_cover::find(health, [&](float offset) noexcept {
+        const auto head = eyes + toTheLeft * offset;
+        if (!weaponData) { // a knife or a grenade now, so all that counts is whether they can see it
+            csgo::Trace trace;
+            engineInterfaces.engineTrace().traceRay({ from, head }, 0x4600400B, worldFilter, trace);
+            return trace.fraction < 1.0f ? 0.0f : health;
+        }
+        const auto scan = scanDamage(engineInterfaces, interfaces, memory, player, weapon, *weaponData, from, head, HitGroup::Head, worldFilter, true, { .neededDamage = health * head_cover::harmless, .budget = &budget });
+        return scan.unfinished ? health : scan.damage; // not looked at to the end is not safe
+    });
 }
 
 namespace

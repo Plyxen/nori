@@ -300,6 +300,8 @@
     <ClInclude Include="GlobalContext.h" />
     <ClInclude Include="Hacks\Aimbot.h" />
     <ClInclude Include="Hacks\WorldFilter.h" />
+    <ClInclude Include="Hacks\FakeLag.h" />
+    <ClInclude Include="Hacks\HeadCover.h" />
     <ClInclude Include="Hacks\HiddenSide.h" />
     <ClInclude Include="Hacks\TeamMarker.h" />
     <ClInclude Include="Hacks\ShotReplay.h" />

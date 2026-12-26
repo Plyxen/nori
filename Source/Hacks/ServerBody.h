@@ -89,8 +89,11 @@ struct ServerBody {
             return { 1.0f, amount };
         if (draw < 2.0f / 3.0f)
             return { -1.0f, amount };
-        return { wrap(feetYaw - fakeYaw) > 0.0f ? -1.0f : 1.0f, 0.0f }; // the middle is reached from the other side
+        return middle(fakeYaw);
     }
+
+    // It is reached from the other side
+    [[nodiscard]] Place middle(float fakeYaw) const noexcept { return { wrap(feetYaw - fakeYaw) > 0.0f ? -1.0f : 1.0f, 0.0f }; }
 
     // The yaw of a held back command that drags the body to this place, wherever it is now on the way there
     [[nodiscard]] static float draggingYaw(const Place& place, float fakeYaw, float maxDesync) noexcept

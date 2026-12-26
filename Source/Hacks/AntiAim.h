@@ -8,6 +8,7 @@
 
 #include <CSGO/Vector.h>
 #include "../InputUtil.h"
+#include "HeadCover.h"
 #include "ServerBody.h"
 
 namespace csgo { struct UserCmd; struct EntityPOD; }
@@ -15,6 +16,7 @@ namespace csgo { struct UserCmd; struct EntityPOD; }
 class ClientInterfaces;
 class EngineInterfaces;
 class Memory;
+class OtherInterfaces;
 struct ImDrawList;
 
 class Misc;
@@ -22,7 +24,7 @@ class Misc;
 class AntiAim {
 public:
     // sendPacket is false if the command is held back; the desync may hold back more of them
-    bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept;
+    bool run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, bool& sendPacket) noexcept;
     // call for every command, after its angles are final
     void commandCreated(const Memory& memory, const csgo::UserCmd* cmd, bool sendPacket) noexcept;
 
@@ -38,6 +40,7 @@ public:
         float limit = 0.0f; // how far the body could be turned at most
         float duck = 0.0f;  // 0 standing, 1 ducking
         bool inAir = false;
+        bool behindWall = false; // the head was turned to a wall, see head_cover
     };
     [[nodiscard]] std::vector<Look> looksBetween(float from, float to) const; // the newest one first
     [[nodiscard]] const char* keysInUse() const noexcept; // "" if there are none
@@ -146,6 +149,7 @@ private:
     std::array<SeenWeapon, 65> seenWeapons{ };
     bool sideSwitched = false;
     int autoSide = 1;
+    head_cover::Side cover;
     bool commandWasSent = true;
     bool lowerBodyJustMoved = false;
     bool anotherCommand = false; // is needed before the packet can go, see ServerBody::tooFarFrom()

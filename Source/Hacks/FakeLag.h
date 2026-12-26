@@ -1,0 +1,34 @@
+#pragma once
+
+// How many commands may be held back, and when it is better not to. No game access in here.
+namespace fake_lag
+{
+
+// The server runs at most 16 commands per packet (sv_maxusrcmdprocessticks) and drops the rest. Its value can't be
+// read from the client, so stay a little under the default.
+inline constexpr int most = 14;
+
+// Everybody sees where we really look in the packet with our shot. Until the next one arrives that is our newest
+// picture, so that one shouldn't be held back.
+class AfterShot {
+public:
+    void shot() noexcept { state = State::Shot; }
+
+    // heldBack: commands already held back in this packet. Call for every command that is no shot.
+    [[nodiscard]] bool sendSoon(int heldBack) noexcept
+    {
+        if (heldBack == 0 && state != State::None) // a new packet begins
+            state = state == State::Shot ? State::NextPacket : State::None;
+        return state != State::None;
+    }
+
+private:
+    enum class State { None, Shot, NextPacket };
+    State state = State::None;
+};
+
+// Turning the lower body away takes up to 4 commands and the body back another one. If they don't all fit into the
+// packet, it shows the body on the wrong side.
+[[nodiscard]] constexpr bool timeForLowerBody(int heldBack, bool started) noexcept { return started || heldBack <= most - 5; }
+
+}
