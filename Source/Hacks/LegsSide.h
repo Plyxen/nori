@@ -110,7 +110,8 @@ struct Strides {
     // units per cycle with this move_yaw (-180 to 180)
     [[nodiscard]] float length(float moveYaw) const noexcept
     {
-        const float place = std::clamp((moveYaw + 180.0f) * (1.0f / 45.0f), 0.0f, 7.9999f);
+        // not a number (a server can send anything) must not become an index
+        const float place = std::isfinite(moveYaw) ? std::clamp((moveYaw + 180.0f) * (1.0f / 45.0f), 0.0f, 7.9999f) : 0.0f;
         const auto first = static_cast<std::size_t>(place);
         const float part = place - static_cast<float>(first);
         const float x = keys[first].x + (keys[first + 1].x - keys[first].x) * part;
@@ -183,6 +184,7 @@ public:
     static constexpr float slowest = 12.0f;     // units per second. Below it the cycle moves too little to read
     static constexpr float longestGap = 0.35f;  // seconds between two packets
     static constexpr float gaitTime = 0.5f;     // seconds the change between walk and run takes
+    static constexpr float duckTime = 0.2f;     // seconds the animation needs to follow a full change of the duck amount
 
     // for a new round or another player in the slot
     void reset() noexcept
@@ -203,7 +205,8 @@ public:
     const std::optional<Result>& add(const Packet& packet) noexcept
     {
         latest.reset();
-        const bool usable = packet.maxSpeed > 1.0f && packet.commands >= 1 && packet.commands <= maxCommands && packet.tickInterval > 0.0f;
+        const bool usable = packet.maxSpeed > 1.0f && packet.commands >= 1 && packet.commands <= maxCommands && packet.tickInterval > 0.0f
+            && std::isfinite(packet.simulationTime) && std::isfinite(packet.speed) && std::isfinite(packet.duckAmount) && std::isfinite(packet.maxSpeed);
 
         // The change between walk and run goes on in the air and while they stand, so it is followed through every
         // packet. After a gap it is only known again once a whole change would be over.
@@ -219,6 +222,11 @@ public:
         } else if (packet.simulationTime - gaitSince >= gaitTime) {
             gaitKnown = true;
         }
+        // The server's animation follows the duck amount with a delay (6 per second), so after a change it is unknown for a moment
+        if (gap || std::abs(packet.duckAmount - lastDuck) >= 0.01f)
+            duckChangedAt = packet.simulationTime;
+        lastDuck = packet.duckAmount;
+        const bool duckKnown = packet.simulationTime - duckChangedAt >= duckTime;
 
         const bool moving = usable && packet.onGround && packet.speed >= 0.5f && packet.sequence > 1;
         if (!moving) {
@@ -302,7 +310,7 @@ public:
         float advance = packet.cycle - last.cycle;
         advance -= std::floor(advance);
         const float sentPart = packet.rate;
-        const bool score = !anew && gaitKnown && unsure < sureEnough && sameWay && sameDuck && advance < 0.5f && packet.speed >= slowest && last.speed >= slowest && packet.rate > 0.0f && packet.weight > 0.0f;
+        const bool score = !anew && gaitKnown && duckKnown && unsure < sureEnough && sameWay && sameDuck && advance < 0.5f && packet.speed >= slowest && last.speed >= slowest && packet.rate > 0.0f && packet.weight > 0.0f;
 
         std::array<float, guessCount> misfitNow{ };
         std::array<signed char, guessCount> sides{ };
@@ -453,6 +461,7 @@ private:
     float changeBefore = 0.0f; // of the speed per tick, in the packet before
     float stoodAt = -1e6f, stoodYaw = 0.0f; // the last packet in which they stood, and their view then
     float seenAt = 0.0f, gaitSince = 0.0f;  // the last packet of any kind, and since when the gait is followed without a gap
+    float lastDuck = 0.0f, duckChangedAt = 0.0f;
     bool seen = false, gaitKnown = false;
     int contradictions = 0;
     bool known = false;

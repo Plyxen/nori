@@ -27,7 +27,8 @@ struct Update {
     int legs = 0;              // the animation, 0 if unknown
     float legsRate = 0.0f, legsWeight = 0.0f, legsCycle = 0.0f;
     float strafeWeight = 0.0f; // of the next layer
-    float duckAmount = 0.0f, maxSpeed = 0.0f;
+    float duckAmount = 0.0f;
+    float maxSpeed = 260.0f; // with their weapon, the server takes this without one
     // filled in by add()
     int ticks = 0;            // how many commands came together
     float moved = 0.0f;       // since the packet before
