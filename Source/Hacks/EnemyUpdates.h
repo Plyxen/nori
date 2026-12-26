@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <string>
 
+#include "LegsSide.h"
+
 // What an enemy sent in their last packets, for the shot log. The resolver only keeps what it needs, this is what is
 // needed to find out afterwards why it was wrong. No game access in here.
 namespace enemy_updates
@@ -24,9 +26,17 @@ struct Update {
     // The layer with the legs as the server sent it. Its rate depends on where the feet point while they run.
     int legs = 0;              // the animation, 0 if unknown
     float legsRate = 0.0f, legsWeight = 0.0f, legsCycle = 0.0f;
+    float strafeWeight = 0.0f; // of the next layer
+    float duckAmount = 0.0f;
+    float maxSpeed = 260.0f; // with their weapon, the server takes this without one
     // filled in by add()
     int ticks = 0;            // how many commands came together
     float moved = 0.0f;       // since the packet before
+    float wayYaw = 0.0f;      // in this direction
+    // What LegsSide.h reads from the legs. Only for the log: nobody has checked yet whether it is right for real enemies.
+    bool feetKnown = false;
+    float feetOffset = 0.0f;  // feet yaw minus view yaw
+    float misfit = -1.0f;     // how badly it explains the legs, below 0 if it can't say
 };
 
 class History {
@@ -36,12 +46,24 @@ public:
         const float elapsed = count ? update.simulationTime - newest().simulationTime : 0.0f;
         if (count && elapsed == 0.0f)
             return; // nothing new came
-        if (elapsed < 0.0f || elapsed > 0.5f) // out of sight, a new round or somebody else
+        if (elapsed < 0.0f || elapsed > 0.5f) { // out of sight, a new round or somebody else
             count = 0;
+            legs.reset();
+        }
         if (count) {
             update.ticks = static_cast<int>(std::lround(elapsed / tickInterval));
             update.moved = std::hypot(update.x - newest().x, update.y - newest().y);
+            update.wayYaw = update.moved > 0.0f ? std::atan2(update.y - newest().y, update.x - newest().x) * 57.29578f : 0.0f;
         }
+
+        legs::Packet packet{ .simulationTime = update.simulationTime, .commands = (std::max)(update.ticks, 1), .tickInterval = tickInterval, .eyeYaw = update.yaw,
+            .maxSpeed = update.maxSpeed, .duckAmount = update.duckAmount, .onGround = !update.inAir, .sequence = update.legs, .rate = update.legsRate,
+            .weight = update.legsWeight, .cycle = update.legsCycle, .strafeWeight = update.strafeWeight };
+        legs::setWay(packet, update.x, update.y, count ? newest().x : update.x, count ? newest().y : update.y);
+        const auto& result = legs.add(packet);
+        update.feetKnown = result.has_value();
+        update.feetOffset = result ? result->feetOffset : 0.0f;
+        update.misfit = legs.misfit();
         updates[static_cast<std::size_t>(count++) % updates.size()] = update;
     }
 
@@ -60,18 +82,28 @@ public:
         const bool between = shotAt < known && time > at(shotAt).simulationTime + tickInterval * 0.5f;
 
         std::string result = " | their packets, newest first (ticks: view away from us/pitch/lower body from the view, * is the one shot at, ~ the next one if it was between the two):";
-        const int shown = (std::min)(known, (std::max)(6, shotAt + 3));
+        const int shown = (std::min)(known, (std::max)(8, shotAt + 5));
         for (int i = 0; i < shown; ++i) {
             const auto& update = at(i);
-            char buffer[128];
-            std::snprintf(buffer, sizeof(buffer), "%s %s%dt: %+.0f/%.0f/%+.0f", i ? "," : "", i == shotAt ? "*" : between && i == shotAt - 1 ? "~" : "", update.ticks, delta(update.yaw, yawToUs), update.pitch, delta(update.lowerBodyYaw, update.yaw));
+            char buffer[192];
+            std::snprintf(buffer, sizeof(buffer), "%s %s%dt: %+.1f/%.0f/%+.0f", i ? "," : "", i == shotAt ? "*" : between && i == shotAt - 1 ? "~" : "", update.ticks, delta(update.yaw, yawToUs), update.pitch, delta(update.lowerBodyYaw, update.yaw));
             result += buffer;
             if (update.inAir)
                 result += " air";
             if (update.ducking)
                 result += " duck";
-            if (update.legs && update.speed > 1.0f) {
-                std::snprintf(buffer, sizeof(buffer), " legs %d %.6f/%.2f/%.5f run %+.1f %.1f", update.legs, update.legsRate, update.legsWeight, update.legsCycle, delta(update.moveYaw, update.yaw), update.speed);
+            if (update.legs && (update.speed > 1.0f || update.moved > 0.0f)) {
+                std::snprintf(buffer, sizeof(buffer), " legs %d %.6f/%.3f/%.5f run %+.1f %.1f way %+.1f %.2f max %.0f", update.legs, update.legsRate, update.legsWeight, update.legsCycle, delta(update.moveYaw, update.yaw), update.speed,
+                    delta(update.wayYaw, update.yaw), update.moved, update.maxSpeed);
+                result += buffer;
+                if (update.duckAmount > 0.0f || update.strafeWeight > 0.0f) {
+                    std::snprintf(buffer, sizeof(buffer), " duck %.2f strafe %.2f", update.duckAmount, update.strafeWeight);
+                    result += buffer;
+                }
+                if (update.feetKnown)
+                    std::snprintf(buffer, sizeof(buffer), " feet %+.0f (off %.1f)", update.feetOffset, update.misfit);
+                else
+                    std::snprintf(buffer, sizeof(buffer), " feet ? (off %.1f)", update.misfit);
                 result += buffer;
             }
             if (update.moved > tooFar) {
@@ -101,6 +133,7 @@ private:
 
     std::array<Update, 24> updates{ };
     int count = 0;
+    legs::Player legs;
 };
 
 }
