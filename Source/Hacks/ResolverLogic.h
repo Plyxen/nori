@@ -34,7 +34,8 @@ struct Input {
     float eyePitch = 0.0f;
     float lowerBodyYaw = 0.0f;
     float speed = 0.0f;
-    int hiddenSide = 0;      // side on which the head is harder to see for us, 0 if there is no difference
+    int hiddenSide = 0;      // side on which a wall hides the head from us, 0 if there is no difference
+    float hiddenDistance = 0.0f; // how far beside them that is
     float time = 0.0f;       // our clock, the same one as for the shots
     float lastShotTime = 0.0f; // of the weapon in their hands, by the clock of their simulation time. 0 without a gun
     float cycleTime = 0.0f;    // of that weapon: the time between two shots
@@ -99,6 +100,7 @@ struct Signs {
     int lowerBody = 0;     // where the first guess puts the body because of the lower body
     int hidden = 0;        // the side a wall hides from us
     float viewJump = 0.0f; // how far the view turned in their last update, in degrees, to the left is positive
+    float hiddenDistance = 0.0f; // how far beside them the wall is
 
     // only a turn as large as jitter is a sign
     [[nodiscard]] int jumpSide() const noexcept { return viewJump >= 12.0f ? 1 : viewJump <= -12.0f ? -1 : 0; }
@@ -216,11 +218,12 @@ struct Player {
                 toldAt = simulationTime;
             }
             const int toldNow = simulationTime - toldAt < 5.0f && simulationTime >= toldAt ? toldSide : 0;
-            // with a view that jitters, the lower body and the walls are on another side of it in every update
+            // with a view that jitters, the lower body is on another side of it in every update. The walls only sometimes
             const bool jitters = viewSide != 0;
-            guess = guessFrom(input, jitters ? 0 : toldNow, jitters ? 0 : input.hiddenSide);
+            guess = guessFrom(input, jitters ? 0 : toldNow, jitters && input.hiddenSide != hiddenBefore ? 0 : input.hiddenSide);
+            hiddenBefore = input.hiddenSide;
             // the turn back from their shot is no sign
-            seen = { toldNow, input.hiddenSide, wasShooting ? 0.0f : angleDelta(input.eyeYaw, lastEyeYaw) };
+            seen = { toldNow, input.hiddenSide, wasShooting ? 0.0f : angleDelta(input.eyeYaw, lastEyeYaw), input.hiddenDistance };
             if (lookingAway) {
                 lookedAwayAt = simulationTime;
                 lookedAwayYaw = input.eyeYaw;
@@ -510,6 +513,7 @@ private:
     int toldSide = 0; // by the lower body
     float toldAt = -100.0f;
     Signs seen;
+    int hiddenBefore = 0; // the side of the wall in the update before
 
     struct Watched {
         int updates = 0;
@@ -649,7 +653,7 @@ private:
         if (toldSide)
             return towards(toldSide, 0.55f);
         if (hiddenSide)
-            return towards(hiddenSide, 0.45f);
+            return towards(hiddenSide, 0.5f);
         return { 0.42f, 0.16f, 0.42f };
     }
 
