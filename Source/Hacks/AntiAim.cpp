@@ -332,8 +332,10 @@ void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd, boo
     const float now = memory.globalVars->realtime;
     if (anglesFaked)
         lastFaked = now;
-    else if (std::abs(now - lastFaked) > 0.25f)
+    else if (std::abs(now - lastFaked) > 0.25f) {
         visualValid = false;
+        visualBodyYaw.reset();
+    }
 
     if (!localPlayer || !localPlayer.get().isAlive())
         return;
@@ -341,6 +343,8 @@ void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd, boo
     const auto player = localPlayer.get();
     const auto animState = player.getAnimstate();
     serverBody.advance(memory.globalVars->serverTime(), cmd->viewangles.y, player.velocity().length2D(), player.getMaxDesyncAngle(), animState ? animState->stopToFullRunningFraction : 0.0f);
+    if (sendPacket && anglesFaked)
+        visualBodyYaw = serverBody.feetYaw;
     if (sendPacket)
         looks[looksSize++ % looks.size()] = { memory.globalVars->realtime, anglesFaked, cmd->viewangles.y, ServerBody::wrap(serverBody.feetYaw - cmd->viewangles.y), player.getAbsOrigin(), player.getEyePosition() };
 }

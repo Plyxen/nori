@@ -63,6 +63,7 @@ struct Engine : GameClass<Engine, EnginePOD> {
     VIRTUAL_METHOD(void, getViewAngles, 18, (Vector& angles), (&angles))
     VIRTUAL_METHOD(void, setViewAngles, 19, (const Vector& angles), (&angles))
     VIRTUAL_METHOD(int, getMaxClients, 20, (), ())
+    VIRTUAL_METHOD(const char*, bindingForKey, 22, (int buttonCode), (buttonCode)) // nullptr if there is none
     VIRTUAL_METHOD(bool, isInGame, 26, (), ())
     VIRTUAL_METHOD(bool, isConnected, 27, (), ())
     VIRTUAL_METHOD(bool, cullBox, 34, (const Vector& mins, const Vector& maxs), (&mins, &maxs))

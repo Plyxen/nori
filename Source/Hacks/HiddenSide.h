@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <initializer_list>
 
 // On which side a wall hides an enemy's head from us. Anti-aim that looks for cover (freestanding) turns the body so
 // that the head is on that side, above all while they peek. No game access in here.

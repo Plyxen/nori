@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <Platform/Macros/IsPlatform.h>
 
 #if IS_WIN32() || IS_WIN64()
@@ -364,6 +365,7 @@ void FASTCALL_CONV ModelRenderHooks::drawModelExecute(FASTCALL_THIS(csgo::ModelR
 
     if (!features->chams.render(features->backtrack, ctx, state, info, customBoneToWorld))
         globalContext->hooks->modelRenderHooks.getOriginalDrawModelExecute()(thisptr, ctx, state, &info, customBoneToWorld);
+    features->chams.renderFakeBody(ctx, state, info, customBoneToWorld);
 
     globalContext->getOtherInterfaces().getStudioRender().forcedMaterialOverride(nullptr);
 }
@@ -402,6 +404,7 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
 
     features->visuals.removeCrosshair(drawStage);
 
+    std::optional<float> fakeBodyYaw;
     if (stage == csgo::FrameStage::RENDER_START) {
         features->misc.preserveKillfeed();
         features->misc.disablePanoramablur();
@@ -411,8 +414,17 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
             features->misc.updateEventListeners();
             features->visuals.updateEventListeners();
         }
-        if (localPlayer && features->visuals.thirdpersonActive() && features->visuals.thirdpersonAA() && features->antiAim.hasFakeAngles())
+        if (localPlayer && features->visuals.thirdpersonActive() && features->visuals.thirdpersonAA() && features->antiAim.hasFakeAngles()) {
             localPlayer.get().viewAngles() = features->antiAim.getLastFakeAngles();
+#if IS_WIN32()
+            // our own model is the real body, the one that can be hit
+            const auto realBodyYaw = features->antiAim.realBodyYaw();
+            if (const auto animState = localPlayer.get().getAnimstate(); animState && realBodyYaw && !onlyUndo) {
+                animState->goalFeetYaw = *realBodyYaw;
+                fakeBodyYaw = features->antiAim.getLastFakeAngles().y;
+            }
+#endif
+        }
     }
     if (globalContext->getEngineInterfaces().getEngine().isInGame()) {
         features->visuals.skybox(drawStage);
@@ -434,6 +446,9 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
     features->inventoryChanger.run(*globalContext->memory, stage);
 
     globalContext->hooks->clientHooks.getOriginalFrameStageNotify()(thisptr, stage);
+
+    if (stage == csgo::FrameStage::RENDER_START)
+        features->chams.updateFakeBody(fakeBodyYaw);
 }
 
 int FASTCALL_CONV EngineSoundHooks::emitSound(FASTCALL_THIS(csgo::EngineSoundPOD* thisptr), void* filter, int entityIndex, int channel, const char* soundEntry, unsigned int soundEntryHash, const char* sample, float volume, int seed, int soundLevel, int flags, int pitch, const csgo::Vector& origin, const csgo::Vector& direction, void* utlVecOrigins, bool updatePositions, float soundtime, int speakerentity, void* soundParams) noexcept

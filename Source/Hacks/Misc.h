@@ -46,6 +46,8 @@ bool needsShotEvents() noexcept;
 
 namespace shot_tracker { struct Shot; }
 
+class KeyBind;
+
 class Misc {
 public:
     // what the aimbot aimed at, for the shot log
@@ -77,6 +79,7 @@ public:
 
     void edgejump(csgo::UserCmd* cmd) noexcept;
     void slowwalk(csgo::UserCmd* cmd) noexcept;
+    [[nodiscard]] bool crouchesInGame(const KeyBind& key) const noexcept;
     // call after everything that may shoot or change the movement; viewYaw is the one the movement is relative to
     // backtrackSpot: where an old position of somebody can be hit from, aiming: the aimbot has a target already
     void autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo::Vector>& backtrackSpot, bool aiming) noexcept;
