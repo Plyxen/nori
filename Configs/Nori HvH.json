@@ -388,34 +388,23 @@
     },
     "Enemies": {
       "All": {
-        "Enabled": true,
         "Box": {
+          "Alpha": 0.75,
           "Color": "#ebebeb",
-          "Alpha": 1.0,
-          "Enabled": true,
-          "Type": 1
-        },
-        "Name": {
-          "Color": "#ebebeb",
-          "Alpha": 1.0,
           "Enabled": true
         },
-        "Weapon": {
-          "Color": "#d6d6d6",
-          "Alpha": 1.0,
-          "Enabled": true
-        },
-        "Distance": {
-          "Color": "#a3a3a3",
-          "Alpha": 1.0,
-          "Enabled": true
-        },
+        "Enabled": true,
         "Health Bar": {
           "Enabled": true
         },
-        "Skeleton": {
+        "Name": {
+          "Alpha": 1.0,
           "Color": "#ebebeb",
-          "Alpha": 0.6,
+          "Enabled": true
+        },
+        "Weapon": {
+          "Alpha": 1.0,
+          "Color": "#a3a3a3",
           "Enabled": true
         }
       }
@@ -424,8 +413,8 @@
       "All": {
         "Enabled": true,
         "Name": {
-          "Color": "#ebebeb",
-          "Alpha": 1.0,
+          "Alpha": 0.8,
+          "Color": "#808080",
           "Enabled": true
         }
       }
@@ -460,43 +449,46 @@
     "Backtrack": {
       "Materials": [
         {
+          "Color": {
+            "Alpha": 0.25,
+            "Color": "#808080"
+          },
           "Enabled": true,
           "Ignore-Z": true,
-          "Material": "Flat",
-          "Color": {
-            "Color": "#808080",
-            "Alpha": 0.4
-          }
+          "Material": "Flat"
         },
-        {},
-        {},
-        {},
-        {},
-        {},
-        {}
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
       ]
     },
     "Enemies": {
       "Materials": [
         {
+          "Color": {
+            "Alpha": 0.35,
+            "Color": "#de7f89"
+          },
           "Enabled": true,
           "Ignore-Z": true,
-          "Material": "Flat",
-          "Color": {
-            "Color": "#a3a3a3",
-            "Alpha": 0.6
-          }
+          "Material": "Flat"
         },
         {
+          "Color": {
+            "Alpha": 1.0,
+            "Color": "#de7f89"
+          },
           "Enabled": true,
-          "Material": "Flat",
-          "Health based": true
+          "Material": "Flat"
         },
-        {},
-        {},
-        {},
-        {},
-        {}
+        null,
+        null,
+        null,
+        null,
+        null
       ]
     },
     "LocalPlayer": {
@@ -519,40 +511,49 @@
     }
   },
   "Visuals": {
-    "Scope Overlay Remover": {
-      "Enabled": true
-    },
-    "No scope zoom": true,
-    "No aim punch": true,
-    "No view punch": true,
-    "No smoke": true,
-    "No fog": true,
-    "No shadows": true,
-    "No blur": true,
     "Flash reduction": 100,
-    "Thirdperson": true,
-    "Thirdperson key": "MOUSE3",
-    "Thirdperson AA": true,
-    "World": {
-      "Enabled": true,
-      "Color": [
-        0.3,
-        0.3,
-        0.3
-      ]
-    },
-    "Sky": {
-      "Enabled": true,
-      "Color": [
-        0.2,
-        0.2,
-        0.2
-      ]
-    },
     "Fog": {
       "Enabled": true
     },
-    "Fog distance": 6000,
-    "Fog density": 0.6
+    "Fog density": 0.7,
+    "Fog distance": 5000,
+    "Frozen enemy": {
+      "Enabled": true
+    },
+    "Hit cross": {
+      "Enabled": true
+    },
+    "No aim punch": true,
+    "No blur": true,
+    "No fog": true,
+    "No scope zoom": true,
+    "No shadows": true,
+    "No smoke": true,
+    "No view punch": true,
+    "Scope Overlay Remover": {
+      "Enabled": true
+    },
+    "Shot line": {
+      "Enabled": true
+    },
+    "Sky": {
+      "Color": [
+        0.1,
+        0.1,
+        0.11
+      ],
+      "Enabled": true
+    },
+    "Thirdperson": true,
+    "Thirdperson AA": true,
+    "Thirdperson key": "MOUSE3",
+    "World": {
+      "Color": [
+        0.2,
+        0.2,
+        0.21
+      ],
+      "Enabled": true
+    }
   }
 }

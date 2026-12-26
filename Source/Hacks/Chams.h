@@ -43,6 +43,7 @@ public:
     // after the game has animated us. yaw: of the view we send, nothing if there is no fake body to show.
     void updateFakeBody(std::optional<float> yaw) noexcept;
     void renderFakeBody(void* ctx, void* state, const csgo::ModelRenderInfo& info, csgo::matrix3x4* customBoneToWorld) noexcept; // call after our own model is drawn
+    void renderShotReplay(void* ctx, void* state, const csgo::ModelRenderInfo& info, csgo::matrix3x4* customBoneToWorld) noexcept; // also after a player's or corpse's model is drawn
     void updateInput() noexcept;
     [[nodiscard]] bool showThroughWalls(const csgo::Entity& player) const noexcept;
 

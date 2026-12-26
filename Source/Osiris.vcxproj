@@ -302,6 +302,7 @@
     <ClInclude Include="Hacks\WorldFilter.h" />
     <ClInclude Include="Hacks\HiddenSide.h" />
     <ClInclude Include="Hacks\TeamMarker.h" />
+    <ClInclude Include="Hacks\ShotReplay.h" />
     <ClInclude Include="Hacks\LagJump.h" />
     <ClInclude Include="Hacks\LegsSide.h" />
     <ClInclude Include="Hacks\AntiAim.h" />

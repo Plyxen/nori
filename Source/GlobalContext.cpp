@@ -140,6 +140,7 @@ void GlobalContext::renderFrame()
         features->misc.drawGrenadeWarnings(ImGui::GetBackgroundDrawList());
         features->misc.spectatorList();
         features->misc.profileList();
+        features->visuals.drawShotReplay(ImGui::GetBackgroundDrawList());
         features->visuals.hitMarker(nullptr, ImGui::GetBackgroundDrawList());
         features->visuals.drawMolotovHull(ImGui::GetBackgroundDrawList());
         features->misc.watermark(*config);

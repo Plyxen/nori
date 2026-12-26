@@ -18,6 +18,7 @@
 #include "../RiceTheme.h"
 #include "Visuals.h"
 #include "Misc.h"
+#include "ShotReplay.h"
 #include "WorldFilter.h"
 
 #include <CSGO/PODs/ConVar.h>
@@ -70,7 +71,13 @@ struct VisualsConfig {
     int hitMarker{ 0 };
     float hitMarkerTime{ 0.6f };
     ColorToggle molotovHull{ theme::rgb(222, 127, 137, 0.3f) };
+    ShotReplaySettings shotReplay;
 } visualsConfig;
+
+const ShotReplaySettings& shotReplaySettings() noexcept
+{
+    return visualsConfig.shotReplay;
+}
 
 static void from_json(const json& j, VisualsConfig& v)
 {
@@ -97,6 +104,11 @@ static void from_json(const json& j, VisualsConfig& v)
     read(j, "Hit marker", v.hitMarker);
     read(j, "Hit marker time", v.hitMarkerTime);
     read<value_t::object>(j, "Molotov Hull", v.molotovHull);
+    read<value_t::object>(j, "Frozen enemy", v.shotReplay.body);
+    read<value_t::object>(j, "Shot line", v.shotReplay.line);
+    read<value_t::object>(j, "Hit cross", v.shotReplay.cross);
+    read(j, "Frozen time", v.shotReplay.time);
+    v.shotReplay.time = std::clamp(v.shotReplay.time, 0.5f, 5.0f);
 }
 
 static void to_json(json& j, VisualsConfig& o)
@@ -125,6 +137,10 @@ static void to_json(json& j, VisualsConfig& o)
     WRITE("Hit marker", hitMarker);
     WRITE("Hit marker time", hitMarkerTime);
     WRITE("Molotov Hull", molotovHull);
+    WRITE("Frozen enemy", shotReplay.body);
+    WRITE("Shot line", shotReplay.line);
+    WRITE("Hit cross", shotReplay.cross);
+    WRITE("Frozen time", shotReplay.time);
 }
 
 Visuals::Visuals(const Memory& memory, OtherInterfaces interfaces, ClientInterfaces clientInterfaces, EngineInterfaces engineInterfaces, const ClientPatternFinder& clientPatternFinder, const EnginePatternFinder& enginePatternFinder)
@@ -612,6 +628,44 @@ void Visuals::hitMarker(const csgo::GameEvent* event, ImDrawList* drawList) noex
     }
 }
 
+void Visuals::drawShotReplay(ImDrawList* drawList) noexcept
+{
+    const auto& settings = visualsConfig.shotReplay;
+    if (!settings.line.enabled && !settings.cross.enabled)
+        return;
+
+    const auto now = memory.globalVars->realtime;
+    const auto colorOf = [now](const ColorToggle& setting, float strength) noexcept {
+        auto color = setting.asColor4();
+        color.color[3] *= strength;
+        return Helpers::calculateColor(now, color);
+    };
+
+    GameData::Lock lock;
+    for (const auto& shot : shotReplay.shots()) {
+        const float strength = ShotReplay::strength(shot, now, settings.time);
+        if (strength <= 0.0f)
+            continue;
+
+        ImVec2 start, end;
+        if (settings.line.enabled) {
+            // from just below the eyes, or our own line would only be a point
+            if (const auto line = shot_line::inFront(shot.from - csgo::Vector{ 0.0f, 0.0f, 3.0f }, shot.to, [](const csgo::Vector& point) noexcept { ImVec2 ignored; return Helpers::worldToScreen(point, ignored); });
+                line && Helpers::worldToScreen(line->first, start) && Helpers::worldToScreen(line->second, end)) {
+                drawList->AddLine(start, end, colorOf(settings.line, strength * 0.25f), 4.0f);
+                drawList->AddLine(start, end, colorOf(settings.line, strength * 0.9f), 1.0f);
+            }
+        }
+
+        if (ImVec2 mid; settings.cross.enabled && shot.result == ShotReplay::Result::Hit && Helpers::worldToScreen(shot.hitPoint, mid)) {
+            for (const auto& [color, thickness] : { std::pair{ rice::grey(18, static_cast<int>(200 * strength)), 3.5f }, std::pair{ colorOf(settings.cross, strength), 1.5f } }) {
+                for (const auto& direction : { ImVec2{ -1.0f, -1.0f }, ImVec2{ 1.0f, -1.0f }, ImVec2{ 1.0f, 1.0f }, ImVec2{ -1.0f, 1.0f } })
+                    drawList->AddLine(mid + direction * 3.0f, mid + direction * 7.0f, color, thickness);
+            }
+        }
+    }
+}
+
 void Visuals::disablePostProcessing(csgo::FrameStage stage) noexcept
 {
     postProcessingDisabler.run(stage);
@@ -867,6 +921,11 @@ void Visuals::drawViewGUI() noexcept
     rice::endGroup();
 
     rice::beginGroup("Hit feedback", 1);
+    ImGuiCustom::colorPicker("Frozen enemy", visualsConfig.shotReplay.body);
+    ImGuiCustom::colorPicker("Shot line", visualsConfig.shotReplay.line);
+    ImGuiCustom::colorPicker("Hit cross", visualsConfig.shotReplay.cross);
+    rice::row("Frozen time");
+    ImGui::SliderFloat("##Frozen time", &visualsConfig.shotReplay.time, 0.5f, 5.0f, "%.1fs");
     rice::row("Hit marker");
     ImGui::Combo("##Hit marker", &visualsConfig.hitMarker, "None\0Default (Cross)\0");
     rice::row("Hit marker time");
@@ -928,6 +987,9 @@ void Visuals::useThemeColors() noexcept
 {
     bulletTracers.color.recolor(theme::text);
     visualsConfig.molotovHull.asColor4().recolor(theme::red);
+    visualsConfig.shotReplay.body.asColor4().recolor(theme::strong);
+    visualsConfig.shotReplay.line.asColor4().recolor(theme::strong);
+    visualsConfig.shotReplay.cross.asColor4().recolor(theme::red);
 }
 
 void Visuals::useDarkWorld() noexcept

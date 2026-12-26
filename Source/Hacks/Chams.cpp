@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include "Chams.h"
+#include "ShotReplay.h"
 #include "../Config.h"
 #include "../Helpers.h"
 #include "../Hooks.h"
@@ -137,6 +138,34 @@ void Chams::renderFakeBody(void* ctx, void* state, const csgo::ModelRenderInfo& 
     this->info = &info;
     this->customBoneToWorld = customBoneToWorld;
     applyChams(layers, 0, fakeBody.data());
+}
+
+void Chams::renderShotReplay(void* ctx, void* state, const csgo::ModelRenderInfo& info, csgo::matrix3x4* customBoneToWorld) noexcept
+{
+    const auto& settings = shotReplaySettings();
+    constexpr int depthOnly = 0x40000000 | 0x08000000; // the model is only drawn for its shadow
+    if (!settings.body.enabled || (info.flags & depthOnly))
+        return;
+
+    shotReplay.drawBodies(info.model, memory.globalVars->framecount, memory.globalVars->realtime, settings.time, [&](csgo::matrix3x4* bones, float strength) {
+        std::array<ChamsLayer, 7> layers; // see-through, with a glowing edge around it
+        for (std::size_t i = 0; i < 2; ++i) {
+            layers[i].enabled = true;
+            layers[i].ignorez = true;
+            layers[i].color = settings.body.asColor4();
+        }
+        layers[0].material = ChamsMaterial::Flat;
+        layers[0].color.color[3] *= 0.3f * strength;
+        layers[1].material = ChamsMaterial::Glow;
+        for (std::size_t i = 0; i < 3; ++i) // it adds light, so it goes away by getting darker
+            layers[1].color.color[i] *= strength;
+
+        this->ctx = ctx;
+        this->state = state;
+        this->info = &info;
+        this->customBoneToWorld = customBoneToWorld;
+        applyChams(layers, 0, bones);
+    });
 }
 
 void Chams::renderPlayer(Backtrack& backtrack, const csgo::Entity& player) noexcept

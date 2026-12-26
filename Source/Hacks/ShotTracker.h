@@ -20,6 +20,7 @@ namespace shot_tracker
 
 struct Shot {
     int target = 0;
+    int replay = 0; // see ShotReplay
     float fireTime = 0.0f;
     float latency = 0.0f; // how long the answer should take
     csgo::Vector eyePosition{ };
@@ -115,12 +116,13 @@ public:
         shots.push_back(std::move(shot));
     }
 
-    void impact(const csgo::Vector& position, float time) noexcept
+    // returns the shot that made it
+    const Shot* impact(const csgo::Vector& position, float time) noexcept
     {
         // events of one bullet arrive together, a later one belongs to the next shot
         const auto shot = answered(time);
         if (shot == shots.end())
-            return;
+            return nullptr;
 
         const float miss = distanceToLine(shot->eyePosition, position, shot->aimPoint);
         const float distance = (position - shot->eyePosition).length();
@@ -135,6 +137,7 @@ public:
             if (bullet_math::rayHitsCapsule(shot->eyePosition, direction, shot->body[i]))
                 (i == 0 ? shot->throughHead : shot->throughBody) = true;
         }
+        return &*shot;
     }
 
     // returns the shot that did the damage
