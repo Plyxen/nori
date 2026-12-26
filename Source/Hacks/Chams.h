@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 
 #include "../Memory.h"
 
@@ -9,6 +10,7 @@
 #include "Chams/ChamsMaterial.h"
 #include "Chams/ChamsMaterials.h"
 #include "Chams/ChamsMaterialFactory.h"
+#include <CSGO/matrix3x4.h>
 #include <Helpers/KeyValuesFactory.h>
 #include <Interfaces/ClientInterfaces.h>
 #include <Interfaces/EngineInterfaces.h>
@@ -21,7 +23,6 @@ namespace csgo
 
 struct Entity;
 struct ModelRenderInfo;
-struct matrix3x4;
 struct StudioRender;
 struct MaterialPOD;
 
@@ -38,6 +39,10 @@ public:
     }
 
     bool render(Backtrack& backtrack, void*, void*, const csgo::ModelRenderInfo&, csgo::matrix3x4*) noexcept;
+    // The own body the way others see it without a resolver, drawn see-through beside the real one. Call for every frame,
+    // after the game has animated us. yaw: of the view we send, nothing if there is no fake body to show.
+    void updateFakeBody(std::optional<float> yaw) noexcept;
+    void renderFakeBody(void* ctx, void* state, const csgo::ModelRenderInfo& info, csgo::matrix3x4* customBoneToWorld) noexcept; // call after our own model is drawn
     void updateInput() noexcept;
     [[nodiscard]] bool showThroughWalls(const csgo::Entity& player) const noexcept;
 
@@ -88,6 +93,10 @@ private:
     void* state;
     const csgo::ModelRenderInfo* info;
     csgo::matrix3x4* customBoneToWorld;
+
+    std::array<csgo::matrix3x4, 256> fakeBody;
+    csgo::Vector fakeBodyOrigin{ };
+    bool fakeBodyKnown = false;
 
     void applyChams(const std::array<ChamsLayer, 7>& chams, int health = 0, csgo::matrix3x4* customMatrix = nullptr) noexcept;
     

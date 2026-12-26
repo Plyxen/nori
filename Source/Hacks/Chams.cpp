@@ -104,6 +104,41 @@ bool Chams::render(Backtrack& backtrack, void* ctx, void* state, const csgo::Mod
     return appliedChams;
 }
 
+void Chams::updateFakeBody(std::optional<float> yaw) noexcept
+{
+    fakeBodyKnown = false;
+    if (!yaw || !localPlayer || !localPlayer.get().isAlive())
+        return;
+
+    const auto player = localPlayer.get();
+    fakeBodyKnown = player.setupBonesTurned(fakeBody.data(), static_cast<int>(fakeBody.size()), 0x7FF00, memory.globalVars->currenttime, *yaw, *yaw, *yaw);
+    fakeBodyOrigin = player.getAbsOrigin();
+}
+
+void Chams::renderFakeBody(void* ctx, void* state, const csgo::ModelRenderInfo& info, csgo::matrix3x4* customBoneToWorld) noexcept
+{
+    if (!fakeBodyKnown || !localPlayer || info.entityIndex != localPlayer.get().getNetworkable().index())
+        return;
+
+    // the game may have moved us since the bones were set up
+    const auto origin = localPlayer.get().getAbsOrigin();
+    for (auto& bone : fakeBody)
+        bone.move(origin - fakeBodyOrigin);
+    fakeBodyOrigin = origin;
+
+    std::array<ChamsLayer, 7> layers;
+    layers[0].enabled = true;
+    layers[0].material = ChamsMaterial::Flat;
+    layers[0].color.recolor(theme::faint);
+    layers[0].color.color[3] = 0.35f;
+
+    this->ctx = ctx;
+    this->state = state;
+    this->info = &info;
+    this->customBoneToWorld = customBoneToWorld;
+    applyChams(layers, 0, fakeBody.data());
+}
+
 void Chams::renderPlayer(Backtrack& backtrack, const csgo::Entity& player) noexcept
 {
     if (!localPlayer)

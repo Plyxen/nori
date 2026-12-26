@@ -168,7 +168,7 @@ namespace menu_help
         { "Camera", "Zoom", "Zooms in with every weapon as soon as it is on. The key zooms out and in again. Without a key it stays zoomed in." },
         { "Camera", "Thirdperson", "Shows you from behind. The key switches it, without a key it is always on." },
         { "Camera", "Distance", "How far behind you the camera is in thirdperson. It moves closer if a wall is in the way." },
-        { "Camera", "Thirdperson AA", "Turns your own model in thirdperson the way your anti-aim shows it to others." },
+        { "Camera", "Thirdperson AA", "Shows your anti-aim in thirdperson. Your model is your real body, the one bullets hit. With desync, the see-through copy is the fake one." },
         { "Viewmodel", "Viewmodel FOV", "How big your hands and the weapon look. Higher moves them away, 0 changes nothing." },
         { "Viewmodel", "No hands", "Hides your hands." },
         { "Viewmodel", "No sleeves", "Hides your sleeves." },

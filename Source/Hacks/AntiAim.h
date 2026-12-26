@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <array>
 #include <cstddef>
 #include <random>
@@ -46,6 +47,8 @@ public:
     void drawGUI(bool contentOnly, Misc& misc) noexcept;
     [[nodiscard]] bool hasFakeAngles() const noexcept { return enabled && visualValid; }
     [[nodiscard]] csgo::Vector getLastFakeAngles() const noexcept;
+    // where the server has our body, if that is somewhere else than the view says
+    [[nodiscard]] std::optional<float> realBodyYaw() const noexcept { return desync && hasFakeAngles() ? visualBodyYaw : std::nullopt; }
 
     template <typename Configurator>
     void configure(Configurator& configurator)
@@ -157,6 +160,7 @@ private:
 
     float visualFakePitch{ 0.0f };
     float visualFakeYaw{ 0.0f };
+    std::optional<float> visualBodyYaw; // at the end of the same packet
     bool visualValid{ false };
     float lastFaked = 0.0f;
 };
