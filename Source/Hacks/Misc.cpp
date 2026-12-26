@@ -405,8 +405,8 @@ void Misc::autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo:
         return;
     }
 
-    // The key may be the one for the voice chat as well. Voice goes out together with the commands fake lag holds back,
-    // and then the server moves us back again and again. The game runs its own command for the key a little later than this.
+    // The key may be the one for the voice chat as well. Its messages go out together with the commands fake lag holds back,
+    // and the server throws some of those packets away and moves us back. See fake_lag::mostWhileTalking The game runs its own command for the key a little later than this.
     if (const int command = commandsHeld++; command < 4 || command % 32 == 0)
         engineInterfaces.getEngine().clientCmdUnrestricted("-voicerecord");
 
@@ -1686,6 +1686,9 @@ void Misc::fakeLag(const csgo::UserCmd* cmd, bool& sendPacket) noexcept
         break;
     }
 
+#if IS_WIN32()
+    chokeLimit = fake_lag::whileTalking(chokeLimit, memory.voiceRecording && *memory.voiceRecording);
+#endif
     sendPacket = sendPacket && netChannel->chokedPackets >= chokeLimit;
 }
 

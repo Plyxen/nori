@@ -255,7 +255,7 @@ int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientIn
     // at 128 tick the search for a place to peek from can take most of the tick already. Without an answer the side stays for a moment.
     WallBudget budget{ .left = 12, .until = WallBudget::Clock::now() + std::chrono::microseconds{ static_cast<int>(memory.globalVars->intervalPerTick * 125000.0f) } };
 
-    return head_cover::find(health, [&](float offset) noexcept {
+    const int side = head_cover::find(health, [&](float offset) noexcept {
         const auto head = eyes + toTheLeft * offset;
         if (!weaponData) { // a knife or a grenade now, so all that counts is whether they can see it
             csgo::Trace trace;
@@ -265,6 +265,7 @@ int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientIn
         const auto scan = scanDamage(engineInterfaces, interfaces, memory, player, weapon, *weaponData, from, head, HitGroup::Head, worldFilter, true, { .neededDamage = health * head_cover::harmless, .budget = &budget });
         return scan.unfinished ? health : scan.damage; // not looked at to the end is not safe
     }, head_cover::awayFrom(peekWay.x * toTheLeft.x + peekWay.y * toTheLeft.y));
+    return budget.ranOut ? 0 : side; // maybe only the side that was looked at first
 }
 
 namespace

@@ -97,7 +97,7 @@ namespace menu_help
         { "Spin", "Spin speed", "Degrees for each tick. Below 0 it turns the other way." },
         { "Fake lag", "Enabled", "Holds back your commands and sends several at once, so others see you jump from place to place." },
         { "Fake lag", "Mode", "Static: always the limit. Adaptive: up to the limit while you move, fewer when you are very fast, none while standing. Random: another number for each packet." },
-        { "Fake lag", "Limit", "The most commands that are held back at once. While you hold an auto peek key it is at most 6, as more can pull you back when you stop and turn around, and nothing on the way back. On 128 tick servers it is at most 10." },
+        { "Fake lag", "Limit", "The most commands that are held back at once. While you hold an auto peek key it is at most 6, as more can pull you back when you stop and turn around, and nothing on the way back. On 128 tick servers it is at most 10. While you talk it is at most 2, the server throws away more." },
 
         // ESP
         { "Entities", "", "Choose what the settings on the right are for. Drag one onto another to copy its settings." },

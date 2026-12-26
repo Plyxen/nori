@@ -25,6 +25,12 @@ inline constexpr int mostWhilePeeking = 6;
 
 [[nodiscard]] constexpr int limitFor(int setting, bool peeking, float tickInterval) noexcept { return std::clamp(setting, 1, peeking ? mostWhilePeeking : mostAt(tickInterval)); }
 
+// The server reads 3 voice messages per packet and throws the rest of it away, and our commands come after them. There is
+// at most one for each command, so a packet may have three commands.
+inline constexpr int mostWhileTalking = 2;
+
+[[nodiscard]] constexpr int whileTalking(int limit, bool talking) noexcept { return talking ? (std::min)(limit, mostWhileTalking) : limit; }
+
 // Everybody sees where we really look in the packet with our shot. Until the next one arrives that is our newest
 // picture, so that one shouldn't be held back.
 class AfterShot {
