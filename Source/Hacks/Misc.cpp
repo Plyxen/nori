@@ -1733,13 +1733,15 @@ void Misc::watchSettings(int entityIndex, resolver::Player& player) noexcept
         profilesChanged = true;
 }
 
-void Misc::lookForAntiAim(int entityIndex, const csgo::Entity& entity, bool holdsBack) noexcept
+void Misc::lookForAntiAim(int entityIndex, const csgo::Entity& entity, const resolver::Player& player) noexcept
 {
     static std::array<cheat_revealer::AntiAimSigns, 65> signs;
-    if (!miscConfig.cheatRevealer)
+    if (!miscConfig.cheatRevealer || entity.isDefusing()) // they look at the bomb for seconds
         return;
+    using HeldBack = resolver::Player::HeldBack;
+    const auto holdsBack = player.active && player.newest == HeldBack::Guessed ? std::nullopt : std::optional{ player.active && player.newest == HeldBack::Measured };
     const int userId = entity.getUserId(engineInterfaces.getEngine());
-    if (!signs[entityIndex].add(userId, holdsBack, entity.eyeAngles().x))
+    if (!signs[entityIndex].add(userId, holdsBack, entity.eyeAngles().x, entity.simulationTime()))
         return;
     GameData::Lock lock;
     cheat_revealer::players.usesAntiAim(entityIndex, userId);
@@ -1765,7 +1767,7 @@ void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
     const bool moved = player.simulationTime != input.simulationTime;
     player.update(input);
     if (moved)
-        lookForAntiAim(entityIndex, entity, player.active);
+        lookForAntiAim(entityIndex, entity, player);
 
     if (!player.updates) { // the slot may belong to somebody else by now, or they were an enemy
         if (const int userId = entity.getUserId(engineInterfaces.getEngine()); userId != watchedUserIds[entityIndex] || resolverUserIds[entityIndex] == userId) {
@@ -1840,7 +1842,7 @@ void Misc::runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept
             }
             player.update(input);
             if (moved)
-                lookForAntiAim(i, entity, player.active);
+                lookForAntiAim(i, entity, player);
 
             // the slot may belong to somebody else by now
             if (const int userId = player.updates ? resolverUserIds[i] : entity.getUserId(engineInterfaces.getEngine()); userId != resolverUserIds[i]) {
@@ -2920,7 +2922,9 @@ void Misc::profileList() noexcept
     }
     ImGui::SetNextWindowSizeConstraints({ 180.0f, 0.0f }, { 600.0f, 600.0f });
     beginHudWindow("Player profiles", "player profiles", ImGuiWindowFlags_AlwaysAutoResize);
-    for (const auto& row : profileRows) {
+    constexpr std::size_t mostShown = 4; // everybody would cover half of the screen
+    for (std::size_t i = 0; i < (std::min)(profileRows.size(), mostShown); ++i) {
+        const auto& row = profileRows[i];
         ImGui::TextUnformatted(row.name.c_str());
         ImGui::SameLine();
         ImGui::TextDisabled("%s", row.habit.c_str());

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -157,21 +158,28 @@ inline constexpr const char* unknownCheat = "unknown cheat";
 class AntiAimSigns {
 public:
     // Call for every update of a living player. Returns whether it is anti-aim.
-    [[nodiscard]] bool add(int userId, bool holdsBack, float pitch) noexcept
+    // holdsBack: only what was measured, not guessed from where they look. nullopt if it can't be told.
+    [[nodiscard]] bool add(int userId, std::optional<bool> holdsBack, float pitch, float simulationTime) noexcept
     {
         if (userId != player) {
             player = userId;
-            count = 0;
+            seconds = 0.0f;
+            lastTime = simulationTime;
         }
-        constexpr int enough = 200; // updates, about 9 seconds
+        constexpr float enough = 8.0f;
+        float elapsed = simulationTime - std::exchange(lastTime, simulationTime);
+        if (!(elapsed > 0.0f && elapsed < 0.3f)) // they were out of sight, that says nothing
+            elapsed = 0.0f;
         const bool straight = std::abs(std::remainder(pitch, 360.0f)) >= 80.0f;
-        count = std::clamp(count + (holdsBack && straight ? 1 : -2), 0, enough);
-        return count >= enough;
+        if (holdsBack || !straight)
+            seconds = std::clamp(seconds + (straight && *holdsBack ? elapsed : -2.0f * elapsed), 0.0f, enough);
+        return seconds >= enough;
     }
 
 private:
     int player = 0;
-    int count = 0;
+    float lastTime = 0.0f;
+    float seconds = 0.0f;
 };
 
 // What we know about the players. One message may look like a cheat's by accident, several in a row don't.

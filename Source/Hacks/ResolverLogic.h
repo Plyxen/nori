@@ -128,6 +128,7 @@ struct Player {
     int side = 0;               // the answer: 1 left of the view, -1 right, 0 no offset
     float sentEyeYaw = 0.0f;    // the view of the last update
     bool active = false;
+    enum class HeldBack { No, Guessed, Measured } newest = HeldBack::No; // were commands held back in the last update?
     Sides probability{ 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f };
     Sides guess{ 1.0f, 1.0f, 1.0f };       // from how they stand
     // From what our shots did, for every explanation: where the body is while it is not on the other side
@@ -160,6 +161,7 @@ struct Player {
         sentEyeYaw = input.eyeYaw;
         if (!continuous) { // out of sight, or a new round: what we know about them is still the best guess
             heldBack = 0;
+            newest = HeldBack::No;
             updates = 0;
             watched = { };
             shooting = false;
@@ -188,8 +190,11 @@ struct Player {
         bool behind = elapsed > input.tickInterval * (static_cast<float>(serverTicks) + 0.5f);
         // If we only get every second update, two ticks in two ticks can be one command each or two together.
         // Who stares at the floor or the sky most likely holds them back.
-        if (!behind && serverTicks > 1 && elapsed > input.tickInterval * 1.5f)
+        newest = behind ? HeldBack::Measured : HeldBack::No;
+        if (!behind && serverTicks > 1 && elapsed > input.tickInterval * 1.5f) {
             behind = std::abs(input.eyePitch) >= 60.0f;
+            newest = HeldBack::Guessed;
+        }
         heldBack = heldBack << 1 | (behind ? 1u : 0u);
         updates = (std::min)(updates + 1, 32);
 
