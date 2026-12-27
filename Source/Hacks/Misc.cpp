@@ -1404,6 +1404,12 @@ bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
         return trace.fraction >= 0.97f;
     };
     const auto worthOf = [&](const auto_nade::Aim& aim, bool fire, float step) noexcept {
+        if (miscConfig.maxAngleDelta < 180.0f) { // turning further than allowed would throw it somewhere else
+            auto turn = csgo::Vector{ aim.pitch, aim.yaw, 0.0f } - cmd->viewangles;
+            turn.normalize();
+            if (std::abs(turn.x) > miscConfig.maxAngleDelta || std::abs(turn.y) > miscConfig.maxAngleDelta)
+                return 0.0f;
+        }
         const auto start = auto_nade::startOf(eyes, aim, player.velocity(), fly);
         const float fuse = fire ? GrenadeMath::molotovFuseTime : GrenadeMath::heFuseTime;
         const auto landing = GrenadeMath::simulate(start.position, start.velocity, fuse, step, gravity, fire, fly);
@@ -1499,7 +1505,8 @@ bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
 
     if (!hand.onItsWay() || !leaving)
         return false;
-    cmd->viewangles = { search.aim().pitch, search.aim().yaw, 0.0f };
+    cmd->viewangles = csgo::Vector{ search.aim().pitch, search.aim().yaw, 0.0f } - player.getAimPunch(); // the game adds it to the throw
+    cmd->viewangles.normalize();
     return true;
 }
 
