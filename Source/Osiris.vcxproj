@@ -314,6 +314,7 @@
     <ClInclude Include="Hacks\Chams.h" />
     <ClInclude Include="Hacks\CheatRevealer.h" />
     <ClInclude Include="Hacks\Autobuy.h" />
+    <ClInclude Include="Hacks\AutoNade.h" />
     <ClInclude Include="Hacks\ChatFilter.h" />
     <ClInclude Include="Hacks\ClanTag.h" />
     <ClInclude Include="Hacks\SettingOverride.h" />

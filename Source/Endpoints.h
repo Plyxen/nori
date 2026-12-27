@@ -300,7 +300,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
         features->misc.recoilControl(cmd, *globalContext->config);
 
     const bool throwingGrenade{ features->misc.isThrowingGrenade() };
-    const bool tossAdjusted{ features->misc.superToss(cmd) };
+    const bool tossAdjusted{ features->misc.autoNade(cmd) || features->misc.superToss(cmd) };
 
     auto viewAnglesDelta{ cmd->viewangles - previousViewAngles };
     viewAnglesDelta.normalize();
