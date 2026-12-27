@@ -51,17 +51,34 @@ template <typename TraceFunction>
 // Between bounces the way is a parabola, and steps of this length follow it to a fifth of a unit
 inline constexpr float roughStep = 1.0f / 16.0f;
 
+// View angles for a throw that goes where this one would go from somebody who stands still
+[[nodiscard]] inline Aim whileMoving(const Aim& aim, const csgo::Vector& playerVelocity) noexcept
+{
+    const auto angles = GrenadeMath::superTossAngles({ aim.pitch, aim.yaw, 0.0f }, playerVelocity, aim.strength);
+    return angles.has_value() ? Aim{ angles->x, angles->y, aim.strength } : aim;
+}
+
+enum class Why { Beside, Covered, HurtsUs, InTheAir, TooFarToTurn };
+
+struct Judged {
+    float worth = 0.0f; // 0: no use
+    float miss = 1.0e6f; // how far from being of use, for the way to a better one
+    Why why = Why::Beside;
+
+    [[nodiscard]] bool betterThan(const Judged& other) const noexcept { return worth != other.worth ? worth > other.worth : miss < other.miss; }
+};
+
 // Tries a few throws per command and gets better from command to command
 class Search {
 public:
-    // Before trying: what the best one is worth now, everybody may have moved. evaluate(aim) -> 0 for no use
+    // Before trying: what the best one is worth now, everybody may have moved. evaluate(aim) -> Judged
     template <typename Evaluate>
     void update(Evaluate&& evaluate) noexcept
     {
-        if (score > 0.0f)
-            score = evaluate(best);
+        if (hasBest)
+            now = evaluate(best);
         ++commands;
-        foundFor = score > 0.0f ? foundFor + 1 : 0;
+        foundFor = now.worth > 0.0f ? foundFor + 1 : 0;
     }
 
     template <typename Evaluate>
@@ -72,30 +89,45 @@ public:
         const float a = fraction(0.7548777f * static_cast<float>(number % 4096)), b = fraction(0.5698403f * static_cast<float>(number % 4096));
 
         Aim next;
-        if (score > 0.0f && number % 4 != 0) { // near the best one, closer and closer
-            constexpr float widths[]{ 6.0f, 2.0f, 0.7f };
-            const float width = widths[number % 3];
+        if (number - started > 8 && number % 3 != 0) { // near the best one, the closer it is the smaller the steps
+            constexpr float shares[]{ 1.0f, 0.35f, 0.12f };
+            const float width = (now.worth > 0.0f ? 6.0f : std::clamp(now.miss * 0.08f, 2.0f, 15.0f)) * shares[number / 3 % 3];
             next = { best.pitch + (a * 2.0f - 1.0f) * width, best.yaw + (b * 2.0f - 1.0f) * width, best.strength };
         } else { // most of them towards the enemy, some against a wall at the side
             constexpr float strengths[]{ 1.0f, 0.5f, 1.0f, 0.0f };
             const float side = b * 2.0f - 1.0f;
-            next = { lowest + (highest - lowest) * a, yawToEnemy + side * std::abs(side) * widest, strengths[number / (score > 0.0f ? 4 : 1) % 4] };
+            next = { lowest + (highest - lowest) * a, yawToEnemy + side * std::abs(side) * widest, strengths[number / (number - started > 8 ? 3 : 1) % 4] };
         }
         next.pitch = std::clamp(next.pitch, highest, lowest);
 
-        if (const float value = evaluate(next); value > score) {
-            score = value;
+        if (const auto judged = evaluate(next); judged.betterThan(now)) {
+            now = judged;
             best = next;
+            hasBest = true;
+            if (judged.betterThan(closestYet))
+                closestYet = judged;
+        }
+        if (now.worth > 0.0f || now.miss < missBefore * 0.9f) {
+            missBefore = now.miss;
+            sinceBetter = 0;
+        } else if (++sinceBetter > 30) { // a dead end, start somewhere else
+            now = { };
+            missBefore = now.miss;
+            hasBest = false;
+            sinceBetter = 0;
+            started = number;
         }
     }
 
     void forget() noexcept { *this = { }; }
 
     [[nodiscard]] const Aim& aim() const noexcept { return best; }
-    [[nodiscard]] float worth() const noexcept { return score; }
+    [[nodiscard]] float worth() const noexcept { return now.worth; }
+    [[nodiscard]] const Judged& closest() const noexcept { return closestYet; } // of all, also when it started somewhere else since
     // Good, and time enough to look for a better one. mostWorth: more is impossible
-    [[nodiscard]] bool ready(float mostWorth) const noexcept { return score > 0.0f && (foundFor >= 12 || score >= mostWorth * 0.9f); }
+    [[nodiscard]] bool ready(float mostWorth) const noexcept { return now.worth > 0.0f && (foundFor >= 12 || now.worth >= mostWorth * 0.9f); }
     [[nodiscard]] int searchedFor() const noexcept { return commands; }
+    [[nodiscard]] int tried() const noexcept { return static_cast<int>(number); }
 
 private:
     static constexpr float highest = -88.0f, lowest = 35.0f, widest = 70.0f; // view pitch, up is below 0
@@ -103,10 +135,41 @@ private:
     [[nodiscard]] static float fraction(float x) noexcept { return x - std::floor(x); }
 
     Aim best;
-    float score = 0.0f;
+    Judged now;
+    Judged closestYet;
+    bool hasBest = false;
     unsigned number = 0;
+    unsigned started = 0;
+    int sinceBetter = 0;
+    float missBefore = 1.0e6f;
     int commands = 0;
     int foundFor = 0;
+};
+
+// One tap of the key is enough: it looks for a while, or as long as the key is held. The next tap stops it.
+class Wish {
+public:
+    // busy: the grenade is already on its way to the hand or out of it
+    [[nodiscard]] bool update(bool keyDown, bool busy, float time) noexcept
+    {
+        if (keyDown && !wasDown) {
+            wanted = !wanted;
+            since = time;
+        }
+        wasDown = keyDown;
+        if (time < since)
+            since = time; // the clock started again
+        if (wanted && !keyDown && time - since > (busy ? 8.0f : 3.0f))
+            wanted = false;
+        return wanted;
+    }
+
+    void granted() noexcept { wanted = false; }
+
+private:
+    bool wasDown = false;
+    bool wanted = false;
+    float since = 0.0f;
 };
 
 // One throw for each time the key is pressed. The weapon stays in the hand until there is a throw.

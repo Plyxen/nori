@@ -223,7 +223,7 @@ namespace menu_help
         { "Weapons", "Prepare revolver", "Keeps the R8 Revolver cocked, so it fires right away. With a key only while that is held." },
         { "Weapons", "Fast plant", "Hold fire or use with the bomb and it is planted as soon as you are in the bombsite." },
         { "Weapons", "Opposite Hand Knife", "Holds the knife in the other hand than your weapons." },
-        { "Grenades", "Auto nade", "Hold the key: Nori looks for a throw that hurts an enemy, over walls and with bounces too. As soon as there is one, it takes the grenade, throws it and takes your weapon again. Your view stays where it is. One throw for each press, and letting go of the key before the throw keeps the grenade. Stay about where you are until it is thrown." },
+        { "Grenades", "Auto nade", "Tap the key: for three seconds, or as long as you hold it, Nori looks for a throw that hurts an enemy, over walls and with bounces too. As soon as there is one, it takes the grenade, throws it and takes your weapon again. Your view stays where it is. The text below the crosshair says what it does, and a second tap stops it. Stay about where you are until it is thrown." },
         { "Grenades", "Use HE", "Auto nade throws HE grenades." },
         { "Grenades", "Use molotov", "Auto nade throws molotovs and incendiary grenades." },
         { "Grenades", "HE min damage", "The least damage an HE grenade of Auto nade has to do. With armor it does 59 at most, without 99." },
