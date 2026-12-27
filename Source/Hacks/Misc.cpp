@@ -1187,6 +1187,11 @@ void Misc::autobuy() noexcept
     const auto player = localPlayer.get();
     const float time = memory.globalVars->realtime;
 
+    static int lastTick = 0;
+    if (memory.globalVars->tickCount < lastTick) // another map
+        autobuyTimer.roundStarted();
+    lastTick = memory.globalVars->tickCount;
+
     static float logAt = -1.0f; // what it did shows a moment later
     static int moneyBefore = 0;
     static std::string lastCommands;
@@ -1204,7 +1209,7 @@ void Misc::autobuy() noexcept
     owned.defuseKit = player.hasDefuser();
     for (const auto weaponHandle : player.weapons()) {
         if (weaponHandle == -1)
-            break;
+            continue; // the list has gaps after a grenade was thrown or the bomb planted
         const auto weapon = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntityFromHandle(weaponHandle));
         if (!weapon.getPOD())
             continue;
