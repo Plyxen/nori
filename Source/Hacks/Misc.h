@@ -116,6 +116,8 @@ public:
     void nadePredict() noexcept;
     [[nodiscard]] bool isThrowingGrenade() noexcept;
     bool superToss(csgo::UserCmd* cmd) noexcept;
+    // true if the view angles are the ones a grenade needs that leaves the hand now
+    bool autoNade(csgo::UserCmd* cmd) noexcept;
     void updateGrenadeWarnings() noexcept;
     void drawGrenadeWarnings(ImDrawList* drawList) noexcept;
     void fixTabletSignal() noexcept;

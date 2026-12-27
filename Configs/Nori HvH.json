@@ -378,7 +378,9 @@
     "Hide spam chat": true,
     "Autobuy": {
       "Enabled": true
-    }
+    },
+    "Auto nade": true,
+    "Auto nade key": "V"
   },
   "ESP": {
     "Allies": {

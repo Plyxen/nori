@@ -30,6 +30,7 @@
 #include "HeadCover.h"
 #include "SettingOverride.h"
 #include "Autobuy.h"
+#include "AutoNade.h"
 #include "ChatFilter.h"
 #include "CheatRevealer.h"
 #include "ClanTag.h"
@@ -178,6 +179,11 @@ struct MiscConfig {
     bool killMessage{ false };
     bool nadePredict{ false };
     bool superToss{ false };
+    bool autoNade{ false };
+    KeyBind autoNadeKey;
+    bool autoNadeHe{ true };
+    bool autoNadeFire{ true };
+    int autoNadeMinDamage{ 30 };
     bool grenadeWarning{ false };
     bool fixTabletSignal{ false };
     bool fastPlant{ false };
@@ -917,6 +923,9 @@ void Misc::watermark(const Config& config) noexcept
     if (miscConfig.slowwalk)
         rows.push_back({ "Slow Walk", miscConfig.slowwalkKey.isSet() ? miscConfig.slowwalkKey.toString() : "ON" });
 
+    if (miscConfig.autoNade && miscConfig.autoNadeKey.isSet())
+        rows.push_back({ "Auto Nade", miscConfig.autoNadeKey.toString() });
+
     if (miscConfig.autoPeek && miscConfig.autoPeekKey.isSet())
         rows.push_back({ "Auto Peek", miscConfig.autoPeekKey.toString() });
 
@@ -1136,7 +1145,7 @@ void Misc::quickReload(csgo::UserCmd* cmd) noexcept
         if (reloadedWeapon) {
             for (auto weaponHandle : localPlayer.get().weapons()) {
                 if (weaponHandle == -1)
-                    break;
+                    continue;
 
                 if (clientInterfaces.getEntityList().getEntityFromHandle(weaponHandle) == reloadedWeapon) {
                     cmd->weaponselect = csgo::Entity::from(retSpoofGadgets->client, reloadedWeapon).getNetworkable().index();
@@ -1152,7 +1161,7 @@ void Misc::quickReload(csgo::UserCmd* cmd) noexcept
 
             for (auto weaponHandle : localPlayer.get().weapons()) {
                 if (weaponHandle == -1)
-                    break;
+                    continue;
 
                 if (const auto weapon = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntityFromHandle(weaponHandle)); weapon.getPOD() && weapon.getPOD() != reloadedWeapon) {
                     cmd->weaponselect = weapon.getNetworkable().index();
@@ -1313,6 +1322,191 @@ bool Misc::superToss(csgo::UserCmd* cmd) noexcept
         return false;
 
     cmd->viewangles = *angles;
+    return true;
+}
+
+bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
+{
+    using Do = auto_nade::Hand::Do;
+    struct Kind { auto_nade::Search search; int weapon = -1; }; // weapon: handle
+    static std::array<Kind, 2> kinds; // HE, fire
+    static auto_nade::Hand hand;
+    static int chosen = 0, oldWeapon = -1, enemies = 0;
+    static float strengthHeld = 1.0f;
+    static bool threw = false;
+
+    const bool keyHeld = miscConfig.autoNade && miscConfig.autoNadeKey.isSet() && miscConfig.autoNadeKey.isDown();
+    if (!localPlayer || !localPlayer.get().isAlive() || (!keyHeld && hand.idle())) {
+        if (const int commands = (std::max)(kinds[0].search.searchedFor(), kinds[1].search.searchedFor()); !threw && commands > 0 && miscConfig.eventLog)
+            writeToLog("Auto nade: no throw in " + std::to_string(commands) + " commands, " + std::to_string(enemies) + " enemies in reach");
+        kinds = { };
+        hand.forget();
+        threw = false;
+        return false;
+    }
+
+    const auto player = localPlayer.get();
+    const auto weaponFrom = [&](int handle) noexcept { return csgo::Entity::from(retSpoofGadgets->client, handle != -1 ? clientInterfaces.getEntityList().getEntityFromHandle(handle) : nullptr); };
+    const auto active = csgo::Entity::from(retSpoofGadgets->client, player.getActiveWeapon());
+    int activeHandle = -1;
+    kinds[0].weapon = kinds[1].weapon = -1;
+    for (const auto handle : player.weapons()) {
+        if (handle == -1)
+            continue;
+        const auto weapon = weaponFrom(handle);
+        if (!weapon.getPOD())
+            continue;
+        if (weapon.getPOD() == active.getPOD())
+            activeHandle = handle;
+        const auto id = weapon.itemDefinitionIndex();
+        if (id == WeaponId::HeGrenade && miscConfig.autoNadeHe)
+            kinds[0].weapon = handle;
+        else if ((id == WeaponId::Molotov || id == WeaponId::IncGrenade) && miscConfig.autoNadeFire)
+            kinds[1].weapon = handle;
+    }
+
+    struct Person { csgo::Vector feet; csgo::Vector middle; float toView; float yaw; bool enemy; bool armor; };
+    static std::vector<Person> people;
+    people.clear();
+    const auto eyes = player.getEyePosition();
+    const float viewYaw = cmd->viewangles.y;
+    constexpr float reach = 1900.0f;
+    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); ++i) {
+        const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
+        if (entity.getPOD() == nullptr || entity.getNetworkable().isDormant() || !entity.isAlive())
+            continue;
+        const bool us = entity.getPOD() == player.getPOD();
+        const auto velocity = entity.velocity();
+        const auto feet = us ? entity.getAbsOrigin() : entity.getAbsOrigin() + csgo::Vector{ velocity.x, velocity.y, 0.0f } * 0.3f; // nobody runs straight on for long
+        const auto way = feet - eyes;
+        const bool enemy = !us && entity.isOtherEnemy(memory, player);
+        if (way.length() > reach || (enemy && entity.gunGameImmunity()))
+            continue;
+        auto toEnemy = csgo::Vector{ 0.0f, way.toAngle().y - viewYaw, 0.0f };
+        toEnemy.normalize();
+        people.push_back({ feet, feet + csgo::Vector{ 0.0f, 0.0f, 40.0f }, std::abs(toEnemy.y), way.toAngle().y, enemy, entity.armor() > 0 });
+    }
+    std::sort(people.begin(), people.end(), [](const Person& a, const Person& b) { return a.enemy != b.enemy ? a.enemy : a.toView < b.toView; });
+    enemies = static_cast<int>(std::count_if(people.begin(), people.end(), [](const Person& person) { return person.enemy; }));
+
+    static const auto gravityVar = csgo::ConVar::from(retSpoofGadgets->client, interfaces.getCvar().findVar(csgo::sv_gravity));
+    const float gravity = gravityVar.getPOD() ? gravityVar.getFloat() : 800.0f;
+    const auto engineTrace = engineInterfaces.engineTrace();
+    const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
+    const auto fly = [&](const csgo::Vector& from, const csgo::Vector& to) noexcept {
+        csgo::Trace trace;
+        engineTrace.traceRay({ from, to, 2.0f }, 0x208400B, worldFilter, trace); // the mask the game's own preview uses
+        return GrenadeMath::Hit{ trace.fraction, trace.planeNormal };
+    };
+    const auto free = [&](const csgo::Vector& from, const csgo::Vector& to) noexcept {
+        csgo::Trace trace;
+        engineTrace.traceRay({ from, to }, 0x4600400B, worldFilter, trace);
+        return trace.fraction >= 0.97f;
+    };
+    const auto worthOf = [&](const auto_nade::Aim& aim, bool fire, float step) noexcept {
+        if (miscConfig.maxAngleDelta < 180.0f) { // turning further than allowed would throw it somewhere else
+            auto turn = csgo::Vector{ aim.pitch, aim.yaw, 0.0f } - cmd->viewangles;
+            turn.normalize();
+            if (std::abs(turn.x) > miscConfig.maxAngleDelta || std::abs(turn.y) > miscConfig.maxAngleDelta)
+                return 0.0f;
+        }
+        const auto start = auto_nade::startOf(eyes, aim, player.velocity(), fly);
+        const float fuse = fire ? GrenadeMath::molotovFuseTime : GrenadeMath::heFuseTime;
+        const auto landing = GrenadeMath::simulate(start.position, start.velocity, fuse, step, gravity, fire, fly);
+        if (fire && landing.time >= fuse - 0.01f)
+            return 0.0f; // it goes off in the air
+        float worth = 0.0f;
+        for (const auto& person : people) {
+            const float hurt = fire ? auto_nade::fireHit(landing.position, person.feet) * 100.0f : auto_nade::heDamage((landing.position - person.middle).length(), person.armor);
+            if (hurt <= 0.0f)
+                continue;
+            if (!person.enemy) {
+                if (hurt > 10.0f && (fire || free(landing.position, person.middle)))
+                    return 0.0f; // us or a teammate
+            } else if (hurt > worth && free(landing.position + csgo::Vector{ 0.0f, 0.0f, 4.0f }, person.middle)) {
+                worth = hurt;
+            }
+        }
+        return worth >= (fire ? 45.0f : static_cast<float>(miscConfig.autoNadeMinDamage)) ? worth : 0.0f;
+    };
+
+    // Search. Once a grenade is chosen only that one, and with the strength the hand already has.
+    const float mostWorth[]{ 57.0f, 100.0f };
+    const float tick = memory.globalVars->intervalPerTick;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds{ static_cast<int>(tick * 100'000.0f) };
+    if (!hand.done()) {
+        for (int k = 0; k < 2; ++k) {
+            if (kinds[k].weapon != -1 && (hand.idle() || k == chosen))
+                kinds[k].search.update([&](const auto_nade::Aim& aim) noexcept { return worthOf(aim, k == 1, hand.onItsWay() ? tick : auto_nade::roughStep); });
+        }
+        for (int i = 0; enemies > 0 && i < 64 && std::chrono::steady_clock::now() < until; ++i) {
+            const int k = hand.idle() ? i % 2 : chosen;
+            if (kinds[k].weapon == -1)
+                continue;
+            auto& search = kinds[k].search;
+            search.tryOne(people[i / 2 % (std::min)(enemies, 3)].yaw, [&](const auto_nade::Aim& aim) noexcept {
+                if (hand.aiming() && (hand.onItsWay() || search.worth() > 0.0f) && aim.strength != search.aim().strength)
+                    return 0.0f;
+                return worthOf(aim, k == 1, auto_nade::roughStep);
+            });
+        }
+        if (hand.idle())
+            chosen = kinds[0].weapon != -1 && kinds[0].search.ready(mostWorth[0]) ? 0 : 1;
+    }
+
+    auto& search = kinds[chosen].search;
+    const bool inHand = kinds[chosen].weapon != -1 && kinds[chosen].weapon == activeHandle;
+    const bool leaving = inHand && isThrowingGrenade();
+    bool ready = kinds[chosen].weapon != -1 && search.ready(mostWorth[chosen]);
+    if (hand.aiming())
+        ready = ready && inHand && std::abs(active.throwStrength() - search.aim().strength) < 0.03f;
+
+    const bool wasIdle = hand.idle(), wasOnItsWay = hand.onItsWay();
+    const auto what = hand.update(keyHeld, ready, inHand, inHand && active.pinPulled(), leaving);
+    if (wasIdle && !hand.idle())
+        oldWeapon = inHand ? -1 : activeHandle;
+
+    const auto take = [&](int handle) noexcept {
+        if (const auto weapon = weaponFrom(handle); weapon.getPOD() != nullptr && handle != activeHandle) {
+            cmd->weaponselect = weapon.getNetworkable().index();
+            cmd->weaponsubtype = weapon.getWeaponSubType();
+        }
+    };
+    constexpr int bothButtons = csgo::UserCmd::IN_ATTACK | csgo::UserCmd::IN_ATTACK2;
+    switch (what) {
+    case Do::TakeGrenade:
+        take(kinds[chosen].weapon);
+        cmd->buttons &= ~bothButtons;
+        break;
+    case Do::PullPin:
+        if (search.worth() > 0.0f)
+            strengthHeld = search.aim().strength;
+        cmd->buttons &= ~bothButtons;
+        cmd->buttons |= strengthHeld > 0.75f ? csgo::UserCmd::IN_ATTACK : strengthHeld < 0.25f ? csgo::UserCmd::IN_ATTACK2 : bothButtons;
+        break;
+    case Do::Throw:
+        cmd->buttons &= ~bothButtons;
+        break;
+    case Do::TakeWeapon:
+        take(oldWeapon);
+        break;
+    default:
+        break;
+    }
+
+    if (hand.onItsWay() && !wasOnItsWay) {
+        threw = true;
+        if (miscConfig.eventLog) {
+            char text[160];
+            std::snprintf(text, sizeof(text), "Auto nade: %s, about %.0f %s, strength %.1f, pitch %.0f, thrown %d commands after the key", chosen ? "molotov" : "HE", search.worth(), chosen ? "% at their feet" : "damage", search.aim().strength, search.aim().pitch, search.searchedFor());
+            writeToLog(text);
+        }
+    }
+
+    if (!hand.onItsWay() || !leaving)
+        return false;
+    cmd->viewangles = csgo::Vector{ search.aim().pitch, search.aim().yaw, 0.0f } - player.getAimPunch(); // the game adds it to the throw
+    cmd->viewangles.normalize();
     return true;
 }
 
@@ -3903,6 +4097,15 @@ void Misc::drawMainGUI() noexcept
     rice::toggle("Zeus", &miscConfig.autobuy.zeus);
     rice::endGroup();
     rice::beginGroup("Grenades", 0);
+    rice::toggle("Auto nade", &miscConfig.autoNade);
+    ImGui::hotkeyBeside("Auto nade key", miscConfig.autoNadeKey);
+    if (miscConfig.autoNade) {
+        rice::toggle("Use HE", &miscConfig.autoNadeHe);
+        rice::toggle("Use molotov", &miscConfig.autoNadeFire);
+        rice::row("HE min damage");
+        ImGui::SliderInt("##Auto nade min damage", &miscConfig.autoNadeMinDamage, 10, 90);
+        miscConfig.autoNadeMinDamage = std::clamp(miscConfig.autoNadeMinDamage, 10, 90);
+    }
     rice::toggle("Grenade Prediction", &miscConfig.nadePredict);
     rice::toggle("Super toss", &miscConfig.superToss);
     rice::toggle("Grenade warning", &miscConfig.grenadeWarning);
@@ -4325,6 +4528,11 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Quick healthshot key", m.quickHealthshotKey);
     read(j, "Grenade predict", m.nadePredict);
     read(j, "Super toss", m.superToss);
+    read(j, "Auto nade", m.autoNade);
+    read(j, "Auto nade key", m.autoNadeKey);
+    read(j, "Auto nade HE", m.autoNadeHe);
+    read(j, "Auto nade molotov", m.autoNadeFire);
+    read(j, "Auto nade min damage", m.autoNadeMinDamage);
     read(j, "Grenade warning", m.grenadeWarning);
     read(j, "Fix tablet signal", m.fixTabletSignal);
     read(j, "Max angle delta", m.maxAngleDelta);
@@ -4498,6 +4706,11 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Quick healthshot key", quickHealthshotKey);
     WRITE("Grenade predict", nadePredict);
     WRITE("Super toss", superToss);
+    WRITE("Auto nade", autoNade);
+    WRITE("Auto nade key", autoNadeKey);
+    WRITE("Auto nade HE", autoNadeHe);
+    WRITE("Auto nade molotov", autoNadeFire);
+    WRITE("Auto nade min damage", autoNadeMinDamage);
     WRITE("Grenade warning", grenadeWarning);
     WRITE("Fix tablet signal", fixTabletSignal);
     WRITE("Max angle delta", maxAngleDelta);
