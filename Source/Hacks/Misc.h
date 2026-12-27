@@ -135,6 +135,8 @@ public:
     // null if there is nothing to resolve
     const resolver::Player* resolvedPlayer(int entityIndex) const noexcept;
     void resetResolver() noexcept;
+    void autobuy() noexcept;
+    void autobuyRoundStarted() noexcept;
     void forgetSlots() noexcept;
     void drawAccuracyGUI(Config& config, int weaponIndex) noexcept;
     void drawFakeLagGUI() noexcept;

@@ -29,6 +29,7 @@
 
 #include "HeadCover.h"
 #include "SettingOverride.h"
+#include "Autobuy.h"
 #include "ChatFilter.h"
 #include "CheatRevealer.h"
 #include "ClanTag.h"
@@ -233,6 +234,7 @@ struct MiscConfig {
     std::string customKillSound;
     std::string customHitSound;
     PurchaseList purchaseList;
+    autobuy::Settings autobuy;
 
     struct Reportbot {
         bool enabled = false;
@@ -1160,6 +1162,67 @@ void Misc::quickReload(csgo::UserCmd* cmd) noexcept
             }
         }
     }
+}
+
+static autobuy::Timer autobuyTimer;
+
+void Misc::autobuyRoundStarted() noexcept
+{
+    autobuyTimer.roundStarted();
+}
+
+void Misc::autobuy() noexcept
+{
+    if (!localPlayer)
+        return;
+    const auto player = localPlayer.get();
+    const float time = memory.globalVars->realtime;
+
+    static float logAt = -1.0f; // what it did shows a moment later
+    static int moneyBefore = 0;
+    static std::string lastCommands;
+    if (logAt >= 0.0f && (time >= logAt || logAt - time > 5.0f)) {
+        logAt = -1.0f;
+        if (miscConfig.eventLog)
+            writeToLog("Autobuy with $" + std::to_string(moneyBefore) + ": " + lastCommands + " | $" + std::to_string(player.account()) + " left");
+    }
+
+    if (!autobuyTimer.update(player.isAlive(), player.inBuyZone(), time) || !miscConfig.autobuy.enabled)
+        return;
+
+    ::autobuy::Owned owned;
+    owned.armor = player.armor() >= 100 && player.hasHelmet();
+    owned.defuseKit = player.hasDefuser();
+    for (const auto weaponHandle : player.weapons()) {
+        if (weaponHandle == -1)
+            break;
+        const auto weapon = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntityFromHandle(weaponHandle));
+        if (!weapon.getPOD())
+            continue;
+        switch (weapon.itemDefinitionIndex()) {
+        case WeaponId::Glock:
+        case WeaponId::Hkp2000:
+        case WeaponId::Usp_s: break;
+        case WeaponId::Taser: owned.zeus = true; break;
+        case WeaponId::Molotov:
+        case WeaponId::IncGrenade: owned.fire = true; break;
+        case WeaponId::HeGrenade: owned.heGrenade = true; break;
+        case WeaponId::SmokeGrenade: owned.smoke = true; break;
+        case WeaponId::Flashbang: owned.flashbang = true; break;
+        default:
+            if (weapon.isPistol())
+                owned.pistol = true;
+            else if (weapon.isGun())
+                owned.primary = true;
+        }
+    }
+
+    lastCommands = ::autobuy::commands(miscConfig.autobuy, owned, player.getTeamNumber() == csgo::Team::CT);
+    if (lastCommands.empty())
+        return;
+    moneyBefore = player.account();
+    logAt = time + 1.0f;
+    engineInterfaces.getEngine().clientCmdUnrestricted(lastCommands.c_str());
 }
 
 bool Misc::changeName(bool reconnect, const char* newName, float delay) noexcept
@@ -3820,6 +3883,20 @@ void Misc::drawMainGUI() noexcept
     rice::toggle("Opposite Hand Knife", &miscConfig.oppositeHandKnife);
     rice::endGroup();
 
+    rice::beginGroup("Autobuy", 0);
+    rice::toggle("Enabled", &miscConfig.autobuy.enabled);
+    rice::row("Main weapon");
+    ImGui::Combo("##Autobuy main weapon", &miscConfig.autobuy.primary, "None\0SSG 08\0AWP\0Auto sniper\0Rifle\0");
+    rice::row("Pistol");
+    ImGui::Combo("##Autobuy pistol", &miscConfig.autobuy.pistol, "None\0Deagle\0Dual Berettas\0Five-SeveN / Tec-9\0P250\0");
+    rice::toggle("Armor", &miscConfig.autobuy.armor);
+    rice::toggle("Molotov", &miscConfig.autobuy.fire);
+    rice::toggle("HE grenade", &miscConfig.autobuy.heGrenade);
+    rice::toggle("Smoke", &miscConfig.autobuy.smoke);
+    rice::toggle("Flashbang", &miscConfig.autobuy.flashbang);
+    rice::toggle("Defuse kit", &miscConfig.autobuy.defuseKit);
+    rice::toggle("Zeus", &miscConfig.autobuy.zeus);
+    rice::endGroup();
     rice::beginGroup("Grenades", 0);
     rice::toggle("Grenade Prediction", &miscConfig.nadePredict);
     rice::toggle("Super toss", &miscConfig.superToss);
@@ -4083,6 +4160,41 @@ static void from_json(const json& j, ImVec2& v)
     read(j, "Y", v.y);
 }
 
+namespace autobuy
+{
+
+using ::to_json; // for bool and int
+
+static void from_json(const json& j, Settings& s)
+{
+    read(j, "Enabled", s.enabled);
+    read(j, "Main weapon", s.primary);
+    read(j, "Pistol", s.pistol);
+    read(j, "Armor", s.armor);
+    read(j, "Molotov", s.fire);
+    read(j, "HE grenade", s.heGrenade);
+    read(j, "Smoke", s.smoke);
+    read(j, "Flashbang", s.flashbang);
+    read(j, "Defuse kit", s.defuseKit);
+    read(j, "Zeus", s.zeus);
+}
+
+static void to_json(json& j, const Settings& o, const Settings& dummy = {})
+{
+    WRITE("Enabled", enabled);
+    WRITE("Main weapon", primary);
+    WRITE("Pistol", pistol);
+    WRITE("Armor", armor);
+    WRITE("Molotov", fire);
+    WRITE("HE grenade", heGrenade);
+    WRITE("Smoke", smoke);
+    WRITE("Flashbang", flashbang);
+    WRITE("Defuse kit", defuseKit);
+    WRITE("Zeus", zeus);
+}
+
+}
+
 static void from_json(const json& j, PurchaseList& pl)
 {
     read(j, "Enabled", pl.enabled);
@@ -4216,6 +4328,7 @@ static void from_json(const json& j, MiscConfig& m)
     read(j, "Kill sound", m.killSound);
     read<value_t::string>(j, "Custom Kill Sound", m.customKillSound);
     read<value_t::object>(j, "Purchase List", m.purchaseList);
+    read<value_t::object>(j, "Autobuy", m.autobuy);
     read<value_t::object>(j, "Reportbot", m.reportbot);
     read(j, "Opposite Hand Knife", m.oppositeHandKnife);
     read<value_t::object>(j, "Preserve Killfeed", m.preserveKillfeed);
@@ -4388,6 +4501,7 @@ static void to_json(json& j, const MiscConfig& o)
     WRITE("Kill sound", killSound);
     WRITE("Custom Kill Sound", customKillSound);
     WRITE("Purchase List", purchaseList);
+    WRITE("Autobuy", autobuy);
     WRITE("Reportbot", reportbot);
     WRITE("Opposite Hand Knife", oppositeHandKnife);
     WRITE("Preserve Killfeed", preserveKillfeed);
