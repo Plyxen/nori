@@ -57,6 +57,7 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
                 updates.clear();
             lagJumps = { };
             clocks = { };
+            paces = { };
             return;
         }
 
@@ -67,6 +68,7 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
                 notDrawnYet[i].clear();
                 lagJumps[i].reset();
                 clocks[i].outOfSight();
+                paces[i].reset();
                 continue;
             }
 
@@ -75,7 +77,10 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
             if (clock.isNew(entity.simulationTime())) {
                 const auto origin = entity.origin();
                 const bool stored = !clock.behind();
-                if (stored ? lagJumps[i].add(entity.simulationTime(), origin.x, origin.y, origin.z) : lagJumps[i].outOfReach(origin.x, origin.y, origin.z)) {
+                paces[i].add(entity.simulationTime(), origin.x, origin.y, origin.z);
+                const auto way = window(engineInterfaces.getEngine(), memory, entity.simulationTime());
+                const float moving = (std::max)(paces[i].unitsPerSecond(), entity.velocity().length()) * (way.latencyToServer + way.latencyToUs + 2.0f * memory.globalVars->intervalPerTick);
+                if (stored ? lagJumps[i].add(entity.simulationTime(), origin.x, origin.y, origin.z) : lagJumps[i].outOfReach(origin.x, origin.y, origin.z, moving)) {
                     records[i].clear();
                     updates.clear();
                 }

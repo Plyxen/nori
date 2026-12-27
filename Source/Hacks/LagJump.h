@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 
 // Somebody who holds commands back while moving fast arrives far away with the next packet. The server only goes back to
@@ -39,10 +40,11 @@ public:
         return holdBack > 0.0f && arrival > time + holdBack && arrival < time + holdBack + longestHoldBack;
     }
 
-    // Is this further from the newest packet than the server goes back? With some reserve, as they move on until our shot arrives.
-    [[nodiscard]] bool outOfReach(float x, float y, float z) const noexcept
+    // Is this further from the newest packet than the server goes back? It measures from where they are when our shot
+    // arrives, so moving: how far they get until then
+    [[nodiscard]] bool outOfReach(float x, float y, float z, float moving) const noexcept
     {
-        constexpr float limit = tooFar - 12.0f;
+        const float limit = (std::max)(tooFar - (std::max)(moving, 12.0f), 0.0f);
         return time >= 0.0f && (x - lastX) * (x - lastX) + (y - lastY) * (y - lastY) + (z - lastZ) * (z - lastZ) > limit * limit;
     }
 
@@ -57,4 +59,30 @@ private:
     float time = -1.0f;
     float lastX = 0.0f, lastY = 0.0f, lastZ = 0.0f;
     float holdBack = 0.0f; // how long they collected commands for the last jump, 0 if the last packet was none
+};
+
+// How fast somebody is from packet to packet. The velocity the game has for others is too low at first when they come into sight.
+class Pace {
+public:
+    // Call for every new packet
+    void add(float simulationTime, float x, float y, float z) noexcept
+    {
+        const float elapsed = simulationTime - time;
+        if (time < 0.0f || std::abs(elapsed) > 0.5f)
+            speed = 0.0f;
+        else if (elapsed > 0.0f) // else the clock went back, that says nothing
+            speed = (std::min)(std::hypot(std::hypot(x - lastX, y - lastY), z - lastZ) / elapsed, 1000.0f);
+        time = simulationTime;
+        lastX = x;
+        lastY = y;
+        lastZ = z;
+    }
+
+    [[nodiscard]] float unitsPerSecond() const noexcept { return speed; }
+    void reset() noexcept { *this = { }; }
+
+private:
+    float time = -1.0f;
+    float lastX = 0.0f, lastY = 0.0f, lastZ = 0.0f;
+    float speed = 0.0f;
 };
