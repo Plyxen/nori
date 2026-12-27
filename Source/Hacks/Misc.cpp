@@ -1362,8 +1362,8 @@ bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
     const float time = memory.globalVars->realtime;
     const auto show = [time](const char* text) noexcept { autoNadeState = { text, time + 1.5f }; };
     const bool keyDown = miscConfig.autoNade && miscConfig.autoNadeKey.isSet() && miscConfig.autoNadeKey.isDown();
-    const bool wanted = wish.update(keyDown, !hand.idle(), time);
-    if (!localPlayer || !localPlayer.get().isAlive() || !miscConfig.autoNade || (!wanted && hand.idle())) {
+    const bool wanted = wish.update(keyDown, !hand.idle(), time) && miscConfig.autoNade; // turned off with the pin pulled: the hand puts it back
+    if (!localPlayer || !localPlayer.get().isAlive() || (!wanted && hand.idle())) {
         if (const int commands = (std::max)(kinds[0].search.searchedFor(), kinds[1].search.searchedFor()); !threw && commands > 0) {
             show(enemies > 0 ? "auto nade: no throw" : "auto nade: nobody in reach");
             if (miscConfig.eventLog) {
@@ -1411,12 +1411,13 @@ bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
         return false;
     }
 
-    struct Person { csgo::Vector feet; csgo::Vector middle; float toView; float yaw; bool enemy; bool armor; };
+    struct Person { csgo::Vector feet; csgo::Vector middle; float distance; float yaw; bool enemy; bool armor; };
     static std::vector<Person> people;
     people.clear();
     const auto eyes = player.getEyePosition();
-    const float viewYaw = cmd->viewangles.y;
-    constexpr float reach = 1900.0f;
+    const float reach = 1400.0f + player.velocity().length() * 1.5f; // the longest throw, with a little reserve
+    static const auto friendlyFireVar = csgo::ConVar::from(retSpoofGadgets->client, interfaces.getCvar().findVar("mp_friendlyfire"));
+    const bool friendlyFire = !friendlyFireVar.getPOD() || friendlyFireVar.getFloat() != 0.0f;
     for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); ++i) {
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
         if (entity.getPOD() == nullptr || entity.getNetworkable().isDormant() || !entity.isAlive())
@@ -1426,13 +1427,11 @@ bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
         const auto feet = us ? entity.getAbsOrigin() : entity.getAbsOrigin() + csgo::Vector{ velocity.x, velocity.y, 0.0f } * 0.3f; // nobody runs straight on for long
         const auto way = feet - eyes;
         const bool enemy = !us && entity.isOtherEnemy(memory, player);
-        if (way.length() > reach || (enemy && entity.gunGameImmunity()))
+        if (way.length() > reach || (enemy && entity.gunGameImmunity()) || (!us && !enemy && !friendlyFire))
             continue;
-        auto toEnemy = csgo::Vector{ 0.0f, way.toAngle().y - viewYaw, 0.0f };
-        toEnemy.normalize();
-        people.push_back({ feet, feet + csgo::Vector{ 0.0f, 0.0f, 40.0f }, std::abs(toEnemy.y), way.toAngle().y, enemy, entity.armor() > 0 });
+        people.push_back({ feet, feet + csgo::Vector{ 0.0f, 0.0f, 40.0f }, way.length(), way.toAngle().y, enemy, entity.armor() > 0 });
     }
-    std::sort(people.begin(), people.end(), [](const Person& a, const Person& b) { return a.enemy != b.enemy ? a.enemy : a.toView < b.toView; });
+    std::sort(people.begin(), people.end(), [](const Person& a, const Person& b) { return a.enemy != b.enemy ? a.enemy : a.distance < b.distance; });
     enemies = static_cast<int>(std::count_if(people.begin(), people.end(), [](const Person& person) { return person.enemy; }));
 
     static const auto gravityVar = csgo::ConVar::from(retSpoofGadgets->client, interfaces.getCvar().findVar(csgo::sv_gravity));
@@ -1488,7 +1487,8 @@ bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
                 if (judged.worth <= 0.0f)
                     missed(distance, Why::Beside);
             } else if (hurt > judged.worth) {
-                if (free(landing.position + csgo::Vector{ 0.0f, 0.0f, 4.0f }, person.middle))
+                const auto from = landing.position + csgo::Vector{ 0.0f, 0.0f, 4.0f };
+                if (free(from, person.middle) || free(from, person.middle + csgo::Vector{ 0.0f, 0.0f, 16.0f }))
                     judged = { hurt, 0.0f, Why::Beside };
                 else if (judged.worth <= 0.0f)
                     missed(distance + 150.0f, Why::Covered);
@@ -1514,7 +1514,8 @@ bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
             search.tryOne(people[i / 2 % (std::min)(enemies, 3)].yaw, [&](const auto_nade::Aim& aim) noexcept -> Judged {
                 if (hand.aiming() && (hand.onItsWay() || search.worth() > 0.0f) && aim.strength != search.aim().strength)
                     return { };
-                return worthOf(aim, k == 1, auto_nade::roughStep);
+                const auto judged = worthOf(aim, k == 1, auto_nade::roughStep);
+                return hand.onItsWay() && judged.worth <= 0.0f ? Judged{ } : judged; // once it is let go only a good throw may replace the aim
             });
         }
         if (hand.idle())
@@ -1534,7 +1535,7 @@ bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
         oldWeapon = inHand ? -1 : activeHandle;
     if (hand.done())
         wish.granted();
-    else
+    else if (wanted || !hand.idle())
         show(hand.idle() ? "auto nade: searching" : "auto nade: throwing");
 
     const auto take = [&](int handle) noexcept {

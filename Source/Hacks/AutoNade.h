@@ -78,7 +78,7 @@ public:
         if (hasBest)
             now = evaluate(best);
         ++commands;
-        foundFor = now.worth > 0.0f ? foundFor + 1 : 0;
+        foundFor = now.worth > 0.0f ? foundFor + 1 : std::max(foundFor - 3, 0); // one bad moment is no reason to start again
     }
 
     template <typename Evaluate>
@@ -114,6 +114,7 @@ public:
             now = { };
             missBefore = now.miss;
             hasBest = false;
+            foundFor = 0;
             sinceBetter = 0;
             started = number;
         }
@@ -125,7 +126,7 @@ public:
     [[nodiscard]] float worth() const noexcept { return now.worth; }
     [[nodiscard]] const Judged& closest() const noexcept { return closestYet; } // of all, also when it started somewhere else since
     // Good, and time enough to look for a better one. mostWorth: more is impossible
-    [[nodiscard]] bool ready(float mostWorth) const noexcept { return now.worth > 0.0f && (foundFor >= 12 || now.worth >= mostWorth * 0.9f); }
+    [[nodiscard]] bool ready(float mostWorth) const noexcept { return now.worth > 0.0f && (foundFor >= 6 || now.worth >= mostWorth * 0.9f); }
     [[nodiscard]] int searchedFor() const noexcept { return commands; }
     [[nodiscard]] int tried() const noexcept { return static_cast<int>(number); }
 
