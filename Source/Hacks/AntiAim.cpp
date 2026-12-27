@@ -162,8 +162,6 @@ static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd, bool
         return true;
 
     switch (weapon.getWeaponType()) {
-    case WeaponType::Grenade:
-        return false; // it stays in the hand while a button is down, isThrowingGrenade knows when it leaves
     case WeaponType::Pistol:
     case WeaponType::SubMachinegun:
     case WeaponType::Rifle:

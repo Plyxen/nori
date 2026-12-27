@@ -118,6 +118,7 @@ public:
     bool superToss(csgo::UserCmd* cmd) noexcept;
     // true if the view angles are the ones a grenade needs that leaves the hand now
     bool autoNade(csgo::UserCmd* cmd) noexcept;
+    void drawAutoNade(ImDrawList* drawList) const noexcept; // what it does, below the crosshair
     void updateGrenadeWarnings() noexcept;
     void drawGrenadeWarnings(ImDrawList* drawList) noexcept;
     void fixTabletSignal() noexcept;
