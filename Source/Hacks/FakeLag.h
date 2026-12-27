@@ -26,8 +26,9 @@ inline constexpr int mostWhilePeeking = 6;
 [[nodiscard]] constexpr int limitFor(int setting, bool peeking, float tickInterval) noexcept { return std::clamp(setting, 1, peeking ? mostWhilePeeking : mostAt(tickInterval)); }
 
 // The server reads 3 voice messages per packet and throws the rest of it away, and our commands come after them. There is
-// at most one for each command, so a packet may have three commands.
-inline constexpr int mostWhileTalking = 2;
+// at most one for each command, one more when the key is let go and one from cheat_signature every few seconds. So two
+// commands in a packet are safe.
+inline constexpr int mostWhileTalking = 1;
 
 [[nodiscard]] constexpr int whileTalking(int limit, bool talking) noexcept { return talking ? (std::min)(limit, mostWhileTalking) : limit; }
 

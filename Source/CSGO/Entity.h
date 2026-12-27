@@ -290,6 +290,7 @@ struct Entity : GameClass<Entity, EntityPOD> {
     NETVAR2(gunGameImmunity, "CCSPlayer", "m_bGunGameImmunity", bool)
     NETVAR2(account, "CCSPlayer", "m_iAccount", int)
     NETVAR2(inBombZone, "CCSPlayer", "m_bInBombZone", bool)
+    NETVAR2(inBuyZone, "CCSPlayer", "m_bInBuyZone", bool)
     NETVAR2(hasDefuser, "CCSPlayer", "m_bHasDefuser", bool)
     NETVAR2(hasHelmet, "CCSPlayer", "m_bHasHelmet", bool)
     NETVAR2(lby, "CCSPlayer", "m_flLowerBodyYawTarget", float)

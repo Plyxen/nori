@@ -60,6 +60,7 @@ void fireGameEvent(csgo::GameEventPOD* eventPointer)
         globalContext->features->misc.preserveKillfeed(true);
         globalContext->features->misc.resetResolver();
         globalContext->features->misc.logRound();
+        globalContext->features->misc.autobuyRoundStarted();
         [[fallthrough]];
     case fnv::hash(csgo::round_freeze_end):
         globalContext->features->misc.purchaseList(&event);
@@ -261,6 +262,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
     features->misc.autoPistol(cmd);
     features->misc.autoReload(cmd);
     features->misc.updateClanTag();
+    features->misc.autobuy();
     features->misc.fakeBan();
     features->misc.stealNames();
     features->misc.revealRanks(cmd);
