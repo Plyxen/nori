@@ -1145,7 +1145,7 @@ void Misc::quickReload(csgo::UserCmd* cmd) noexcept
         if (reloadedWeapon) {
             for (auto weaponHandle : localPlayer.get().weapons()) {
                 if (weaponHandle == -1)
-                    break;
+                    continue;
 
                 if (clientInterfaces.getEntityList().getEntityFromHandle(weaponHandle) == reloadedWeapon) {
                     cmd->weaponselect = csgo::Entity::from(retSpoofGadgets->client, reloadedWeapon).getNetworkable().index();
@@ -1161,7 +1161,7 @@ void Misc::quickReload(csgo::UserCmd* cmd) noexcept
 
             for (auto weaponHandle : localPlayer.get().weapons()) {
                 if (weaponHandle == -1)
-                    break;
+                    continue;
 
                 if (const auto weapon = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntityFromHandle(weaponHandle)); weapon.getPOD() && weapon.getPOD() != reloadedWeapon) {
                     cmd->weaponselect = weapon.getNetworkable().index();
@@ -1352,7 +1352,7 @@ bool Misc::autoNade(csgo::UserCmd* cmd) noexcept
     kinds[0].weapon = kinds[1].weapon = -1;
     for (const auto handle : player.weapons()) {
         if (handle == -1)
-            break;
+            continue;
         const auto weapon = weaponFrom(handle);
         if (!weapon.getPOD())
             continue;

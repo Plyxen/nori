@@ -343,7 +343,7 @@ static void applyKnife(const EngineInterfaces& engineInterfaces, const ClientInt
 
     for (auto& weapons = local.weapons(); auto weaponHandle : weapons) {
         if (weaponHandle == -1)
-            break;
+            continue;
 
         const auto weapon = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntityFromHandle(weaponHandle));
         if (weapon.getPOD() == nullptr)
