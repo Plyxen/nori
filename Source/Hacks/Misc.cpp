@@ -2683,7 +2683,7 @@ void Misc::logDamageTaken(const csgo::GameEvent& event, const AntiAim& antiAim) 
     appendShotLog("Hit by " + nameOf(attacker) + buffer + situation(attacker, time, antiAim));
 }
 
-void Misc::watchPeek(float work, float search, bool outOfTime, bool stopped) noexcept
+void Misc::watchPeek(float work, float search, bool outOfTime, bool stopped, bool cornerLeftOut) noexcept
 {
     static lag_watch::Peek peek;
     const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();
@@ -2695,7 +2695,7 @@ void Misc::watchPeek(float work, float search, bool outOfTime, bool stopped) noe
     const auto origin = localPlayer.get().getAbsOrigin();
     const auto velocity = localPlayer.get().velocity();
     const char* const key = !autoPeekState.active ? nullptr : backtrackPeekHeld() ? "backtrack peek" : "auto peek";
-    if (const auto line = peek.update(key, { memory.globalVars->realtime, memory.globalVars->intervalPerTick, work, search, origin.x, origin.y, velocity.x, velocity.y, netChannel->chokedPackets, outOfTime, stopped }))
+    if (const auto line = peek.update(key, { memory.globalVars->realtime, memory.globalVars->intervalPerTick, work, search, origin.x, origin.y, velocity.x, velocity.y, netChannel->chokedPackets, outOfTime, stopped, cornerLeftOut }))
         appendShotLog(*line);
 }
 

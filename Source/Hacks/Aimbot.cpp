@@ -453,6 +453,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     oldPositionSpot.reset();
     searchMs = 0.0f;
     leftForLater = false;
+    leftOutAtCorner = false;
     const float now = memory.globalVars->serverTime();
     if (!localPlayer || !localPlayer.get().isAlive() || localPlayer.get().nextAttack() > now || localPlayer.get().isDefusing() || localPlayer.get().waitForNoAttack())
         return false;
@@ -1060,10 +1061,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             misc.heldBack({ index, held_shots::Reason::NoLine });
     };
 
-    // who comes first gets the walls of this tick, so the others get their turn on the next one
-    static int firstPlayer = 0;
+    // who comes first gets the walls of this tick
+    static scan_order::Order order;
     const int maxPlayers = (std::min)(engineInterfaces.getEngine().getMaxClients(), static_cast<int>(blockedPoints.size()) - 1);
-    int ranOutAt = 0;
 
     // Somebody at the edge of a corner has to be found on this tick, not when it is their turn: they look for us as well.
     std::array<scan_order::Candidate, std::tuple_size_v<decltype(blockedPoints)>> candidates;
@@ -1082,12 +1082,11 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         const bool lately = std::any_of(lastHittable[i].begin(), lastHittable[i].end(), [now](float time) { return time > 0.0f && now >= time && now - time < 0.3f; });
         candidates[candidateCount++] = { i, there.fraction < 1.0f ? (back.endpos - there.endpos).length() : 0.0f, lately };
     }
-    const int urgent = scan_order::arrange({ candidates.data(), static_cast<std::size_t>(candidateCount) }, firstPlayer, maxPlayers, scanNumber % 4 == 0);
+    order.begin({ candidates.data(), static_cast<std::size_t>(candidateCount) });
 
     for (int n = 0; n < candidateCount; ++n) {
         const int i = candidates[n].index;
-        if ((wallBudget.ranOut || fullScanBudget.ranOut || spotWallBudget.ranOut) && !ranOutAt && n >= urgent)
-            ranOutAt = i;
+        order.next(candidates[n], !wallBudget.ranOut && wallBudget.left > 0 && !fullScanBudget.ranOut && !spotWallBudget.ranOut);
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
 
         const auto model = entity.getRenderable().getModel();
@@ -1120,7 +1119,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             look.needed = leastDamage(static_cast<float>(entity.health()));
             look.hittable = hittableNow;
             look.finished = !wallBudget.ranOut && !fullScanBudget.ranOut;
-            if (n == 0 && !hittableNow) { // only for the first one, as these walls come on top
+            if (n == 0 && !hittableNow && scanNumber % 8 == 1) { // these walls come on top, so only now and then for the first one
                 const auto damageAt = [&](Hitbox hitbox) noexcept {
                     const auto capsule = pose.find(hitbox);
                     return capsule ? scanDamage(engineInterfaces, interfaces, memory, entity, activeWeapon, *weaponData, eyePosition, capsule->center(), capsule->hitgroup, worldFilter, cfg.friendlyFire, { }).damage : 0.0f;
@@ -1177,16 +1176,13 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 if (oldPositionSpot != before)
                     peekedPlayer = { i, now };
                 searchMs += std::chrono::duration<float, std::milli>(WallBudget::Clock::now() - start).count();
-            } else if (!ranOutAt && n >= urgent) {
-                ranOutAt = i;
+            } else {
+                order.cutShort(candidates[n]);
             }
         }
     }
-    leftForLater = ranOutAt || wallBudget.ranOut || fullScanBudget.ranOut;
-    if (ranOutAt)
-        firstPlayer = ranOutAt - 1;
-    else if ((wallBudget.ranOut || fullScanBudget.ranOut) && maxPlayers > 0) // with the last one
-        firstPlayer = (firstPlayer + maxPlayers - 1) % maxPlayers;
+    leftForLater = order.somebodyLeftOut() || wallBudget.ranOut || fullScanBudget.ranOut;
+    leftOutAtCorner = order.somebodyAtCornerLeftOut();
 
     static csgo::Vector lastAngles{ };
     static int lastCommand{ };

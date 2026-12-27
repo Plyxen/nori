@@ -329,7 +329,7 @@ bool FASTCALL_CONV ClientModeHooks::createMove(FASTCALL_THIS(csgo::ClientMode* t
         features->misc.fixMovement(cmd, movementYaw, true);
 
     features->antiAim.commandCreated(*globalContext->memory, cmd, sendPacketNow);
-    features->misc.watchPeek(std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - workStart).count(), features->aimbot.spotSearchTime(), features->aimbot.ranOutOfTime(), aimbotHasTarget);
+    features->misc.watchPeek(std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - workStart).count(), features->aimbot.spotSearchTime(), features->aimbot.ranOutOfTime(), aimbotHasTarget, features->aimbot.leftOutSomebodyAtCorner());
 
     return false;
 }

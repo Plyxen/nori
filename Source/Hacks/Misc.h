@@ -156,7 +156,7 @@ public:
     // these are only for the shot log
     void logDamageTaken(const csgo::GameEvent& event, const AntiAim& antiAim) noexcept;
     // What Nori needs for the commands while an auto peek key is held, work and search in ms. Call for every command, at the end.
-    void watchPeek(float work, float search, bool outOfTime, bool stopped) noexcept;
+    void watchPeek(float work, float search, bool outOfTime, bool stopped, bool cornerLeftOut) noexcept;
     void logIncomingShots(const AntiAim& antiAim) noexcept; // the ones that missed us, call for every command
     void logRound() noexcept;
     void recordEnemyUpdates(csgo::FrameStage stage) noexcept;

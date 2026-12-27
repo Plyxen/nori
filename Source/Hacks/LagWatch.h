@@ -20,6 +20,7 @@ struct Command {
     int heldBack = 0;        // commands in this packet so far
     bool outOfTime = false;  // the aimbot had to leave something for the next command
     bool stopped = false;    // the aimbot stopped us to shoot
+    bool cornerLeftOut = false; // no time for somebody about to come out
 };
 
 class Peek {
@@ -49,6 +50,7 @@ public:
             mostHeldBack = (std::max)(mostHeldBack, command.heldBack);
             outOfTime += command.outOfTime;
             stopped += command.stopped;
+            cornerLeftOut += command.cornerLeftOut;
             ++count;
         }
         last = command;
@@ -58,15 +60,15 @@ public:
 private:
     [[nodiscard]] std::string text() const noexcept
     {
-        char buffer[320];
-        std::snprintf(buffer, sizeof(buffer), "Held %s for %d commands: Nori took %.1f ms per command, %.1f at most (%.1f to find the place), left something for later in %d | %d commands came late, longest gap %.0f ms | moved by the server %d times, %.0fu at most | up to %d held back | stopped to shoot in %d",
-            name, count, work / count, mostWork, mostSearch, outOfTime, late, longestGap, jumps, longestJump, mostHeldBack, stopped);
+        char buffer[400];
+        std::snprintf(buffer, sizeof(buffer), "Held %s for %d commands: Nori took %.1f ms per command, %.1f at most (%.1f to find the place), left something for later in %d, somebody at a corner in %d | %d commands came late, longest gap %.0f ms | moved by the server %d times, %.0fu at most | up to %d held back | stopped to shoot in %d",
+            name, count, work / count, mostWork, mostSearch, outOfTime, cornerLeftOut, late, longestGap, jumps, longestJump, mostHeldBack, stopped);
         return buffer;
     }
 
     const char* name = nullptr; // always one of the same two texts
     Command last;
-    int count = 0, late = 0, jumps = 0, outOfTime = 0, stopped = 0, mostHeldBack = 0;
+    int count = 0, late = 0, jumps = 0, outOfTime = 0, stopped = 0, cornerLeftOut = 0, mostHeldBack = 0;
     float work = 0.0f, mostWork = 0.0f, mostSearch = 0.0f, longestGap = 0.0f, longestJump = 0.0f;
 };
 
