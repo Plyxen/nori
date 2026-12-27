@@ -50,14 +50,18 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
 
     if (stage == csgo::FrameStage::RENDER_START) {
         drawnAt = memory.globalVars->currenttime;
-        if (!enabled || !localPlayer || !localPlayer.get().isAlive()) {
+        const bool watching = enabled && localPlayer; // the clocks also while we are dead: theirs go on
+        const bool alive = watching && localPlayer.get().isAlive();
+        if (!alive) {
             for (auto& record : records)
                 record.clear();
             for (auto& updates : notDrawnYet)
                 updates.clear();
             lagJumps = { };
-            clocks = { };
             paces = { };
+        }
+        if (!watching) {
+            clocks = { };
             return;
         }
 
@@ -74,7 +78,10 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
 
             auto& updates = notDrawnYet[i];
             auto& clock = clocks[i];
-            if (clock.isNew(entity.simulationTime())) {
+            const bool isNew = clock.isNew(entity.simulationTime());
+            if (!alive)
+                continue;
+            if (isNew) {
                 const auto origin = entity.origin();
                 const bool stored = !clock.behind();
                 paces[i].add(entity.simulationTime(), origin.x, origin.y, origin.z);

@@ -28,6 +28,7 @@ struct Shot {
     float aimError = 0.0f; // how far beside the aim point the crosshair was, in units
     float resolverOffset = 0.0f;
     bool record = false; // at an old position of the player
+    bool clockTurnedBack = false; // they had turned their clock back, see ServerClock
     std::optional<int> recordSide; // the side the body was assumed on back then, if we still know it
     std::optional<resolver::Signs> signs; // what could be seen of them when we fired, not for an old position
     int resolverSide = 0;                 // where the resolver had the body then
@@ -58,7 +59,9 @@ struct Shot {
     [[nodiscard]] resolver::Sides resolverFits(int hitgroup) const noexcept
     {
         resolver::Sides result{ 0.5f, 0.5f, 0.5f };
-        if (record && !recordSide)
+        // We can't be sure where the server had somebody with their clock turned back, so neither a hit nor a miss says
+        // anything about the side
+        if (clockTurnedBack || (record && !recordSide))
             return result;
         if (!sidePoses[0].empty()) {
             for (std::size_t i = 0; i < result.size(); ++i)
@@ -80,7 +83,8 @@ enum class MissReason {
     AimNotOnTarget,
     Blocked,
     Spread,
-    Resolver // the bullet went through the aim point, but the player wasn't there
+    Resolver,       // the bullet went through the aim point, but the player wasn't there
+    ClockTurnedBack // the same, but their clock was turned back, so that says nothing about the resolver
 };
 
 [[nodiscard]] inline float distanceToLine(const csgo::Vector& start, const csgo::Vector& through, const csgo::Vector& point) noexcept
@@ -104,7 +108,9 @@ enum class MissReason {
         return MissReason::AimNotOnTarget;
     if (shot.impactDistance + bodyWidth < shot.aimDistance() && shot.missDistance <= bodyWidth)
         return MissReason::Blocked;
-    return onTarget ? MissReason::Resolver : MissReason::Spread;
+    if (!onTarget)
+        return MissReason::Spread;
+    return shot.clockTurnedBack ? MissReason::ClockTurnedBack : MissReason::Resolver;
 }
 
 class ShotTracker {

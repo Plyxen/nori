@@ -7,6 +7,8 @@
 #include <numeric>
 #include <optional>
 
+#include "ServerClock.h"
+
 // Decides on which side of the view an enemy's body really is. No game access in here.
 //
 // An enemy can only turn the body away from the yaw everyone sees by holding commands back, so players whose
@@ -156,21 +158,29 @@ struct Player {
     Look look;                                // of the last full stretch
     int looks = 0;                            // how many stretches there were
 
-    // Call once for every update of the server, also if nothing came from them in it
-    void update(const Input& input) noexcept
+    // Call once for every update of the server, also if nothing came from them in it. True if we got something new from
+    // them that the server can go back to.
+    bool update(const Input& input) noexcept
     {
         // how far the server's clock moved since we looked the last time
         int serverTicks = 1;
         if (input.serverTick) {
             serverTicks = input.serverTick - serverTick;
             if (serverTicks == 0)
-                return; // the same update again
+                return false; // the same update again
             serverTick = input.serverTick;
         }
 
+        if (!clock.isNew(input.simulationTime))
+            return false;
+        // With their clock turned back the server doesn't store what they send, so no shot can meet it. These updates also
+        // have the same times as the ones before, and would be taken for them.
+        if (clock.behind()) {
+            now = input.time;
+            return false;
+        }
+
         const float elapsed = input.simulationTime - simulationTime;
-        if (elapsed == 0.0f)
-            return;
         const bool continuous = elapsed > 0.0f && elapsed < 0.5f && serverTicks > 0;
         const float lastEyeYaw = sentEyeYaw;
         simulationTime = input.simulationTime;
@@ -187,7 +197,7 @@ struct Player {
             seen = { };
             updateCount = viewSide = sinceJump = lastJump = 0;
             shown = newestUpdate();
-            return;
+            return true;
         }
 
         // The update that brought a shot of theirs, and the first one after it. The time belongs to the weapon in their
@@ -212,8 +222,12 @@ struct Player {
             behind = std::abs(input.eyePitch) >= 60.0f;
             newest = HeldBack::Guessed;
         }
-        heldBack = heldBack << 1 | (behind ? 1u : 0u);
-        updates = (std::min)(updates + 1, 32);
+        if (clock.caughtUp()) { // the time since the update before the clock was turned back has nothing to do with it
+            newest = HeldBack::Guessed;
+        } else {
+            heldBack = heldBack << 1 | (behind ? 1u : 0u);
+            updates = (std::min)(updates + 1, 32);
+        }
 
         int held = 0;
         for (auto bits = heldBack; bits; bits &= bits - 1)
@@ -227,7 +241,7 @@ struct Player {
             seen = { };
             updateCount = viewSide = sinceJump = lastJump = 0;
             shown = newestUpdate();
-            return;
+            return true;
         }
 
         // To shoot they have to look at their target for a moment, see bodyYaw(). The sides keep their meaning:
@@ -255,11 +269,12 @@ struct Player {
         }
         if (shooting || wasShooting)
             watched = { }; // says nothing about their settings
-        else
+        else if (!clock.caughtUp())
             watch(input, elapsed, lastEyeYaw);
         follow(shooting || wasShooting ? 0.0f : angleDelta(input.eyeYaw, lastEyeYaw));
         shown = recent[shownUpdate()];
         choose();
+        return true;
     }
 
     // Call for every frame before the body is drawn. Everybody is drawn, and hit, as they were a moment ago. With a view
@@ -531,6 +546,7 @@ private:
     int results = 0;
     int resultsBefore = 0;
 
+    ServerClock clock;
     int serverTick = 0;
     int usualSide = 0;
     float lookedAwayAt = -1.0f;
