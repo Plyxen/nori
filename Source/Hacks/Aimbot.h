@@ -43,6 +43,21 @@ public:
     // For the log: the time run() took to find that place, and whether something had to wait for the next command
     [[nodiscard]] float spotSearchTime() const noexcept { return searchMs; }
     [[nodiscard]] bool ranOutOfTime() const noexcept { return leftForLater; }
+    [[nodiscard]] bool leftOutSomebodyAtCorner() const noexcept { return leftOutAtCorner; }
+
+    // What we could do to an enemy when they were last looked at, for the log of a death. The damage is the one without
+    // the "Min damage" setting, below 0 if it wasn't worked out.
+    struct LastLook {
+        float time = 0.0f; // realtime, 0: never
+        float wall = 0.0f; // see scan_order::Candidate
+        float needed = 0.0f;
+        bool hittable = false;
+        bool finished = false; // all walls that were due
+        float damageTime = 0.0f;
+        float headDamage = 0.0f;
+        float bodyDamage = 0.0f;
+    };
+    [[nodiscard]] static LastLook lastLookAt(int player) noexcept;
 
 private:
     bool aboutToShow = false;
@@ -59,6 +74,7 @@ private:
     } peekedPlayer; // the one we last had a place for
     float searchMs = 0.0f;
     bool leftForLater = false;
+    bool leftOutAtCorner = false;
 
     // a shot at the body held back for one at the head
     float waitingSince = 0.0f;

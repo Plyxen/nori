@@ -2683,7 +2683,7 @@ void Misc::logDamageTaken(const csgo::GameEvent& event, const AntiAim& antiAim) 
     appendShotLog("Hit by " + nameOf(attacker) + buffer + situation(attacker, time, antiAim));
 }
 
-void Misc::watchPeek(float work, float search, bool outOfTime, bool stopped) noexcept
+void Misc::watchPeek(float work, float search, bool outOfTime, bool stopped, bool cornerLeftOut) noexcept
 {
     static lag_watch::Peek peek;
     const auto netChannel = engineInterfaces.getEngine().getNetworkChannel();
@@ -2695,7 +2695,7 @@ void Misc::watchPeek(float work, float search, bool outOfTime, bool stopped) noe
     const auto origin = localPlayer.get().getAbsOrigin();
     const auto velocity = localPlayer.get().velocity();
     const char* const key = !autoPeekState.active ? nullptr : backtrackPeekHeld() ? "backtrack peek" : "auto peek";
-    if (const auto line = peek.update(key, { memory.globalVars->realtime, memory.globalVars->intervalPerTick, work, search, origin.x, origin.y, velocity.x, velocity.y, netChannel->chokedPackets, outOfTime, stopped }))
+    if (const auto line = peek.update(key, { memory.globalVars->realtime, memory.globalVars->intervalPerTick, work, search, origin.x, origin.y, velocity.x, velocity.y, netChannel->chokedPackets, outOfTime, stopped, cornerLeftOut }))
         appendShotLog(*line);
 }
 
@@ -3012,6 +3012,20 @@ void Misc::shotDebugOnDeath(const csgo::GameEvent& event) noexcept
         }
         if (event.getInt("penetrated"))
             how += ", through a wall";
+        if (attacker > 0 && attacker != me) { // could we have been faster?
+            const auto look = Aimbot::lastLookAt(attacker);
+            const float ago = memory.globalVars->realtime - look.time;
+            char buffer[256];
+            if (look.time <= 0.0f || ago < 0.0f || ago > 5.0f)
+                std::snprintf(buffer, sizeof(buffer), " | the aimbot didn't look at them");
+            else
+                std::snprintf(buffer, sizeof(buffer), " | the aimbot looked at them %.0f ms ago%s: %s (needs %.0f), wall %.0fu", ago * 1000.0f, look.finished ? "" : ", but not at every wall", look.hittable ? "could be hit" : "nothing to hit", look.needed, look.wall);
+            how += buffer;
+            if (look.time > 0.0f && look.damageTime > 0.0f && memory.globalVars->realtime - look.damageTime >= 0.0f && memory.globalVars->realtime - look.damageTime < 1.0f) {
+                std::snprintf(buffer, sizeof(buffer), ", any damage %.0f ms ago: head %.0f, body %.0f", (memory.globalVars->realtime - look.damageTime) * 1000.0f, look.headDamage, look.bodyDamage);
+                how += buffer;
+            }
+        }
         appendShotLog(attacker > 0 && attacker != me ? "Killed by " + nameOf(attacker) + " with " + event.getString("weapon") + how : "Died without an enemy"); // the hit is in the line before
     }
 
