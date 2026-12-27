@@ -2139,9 +2139,7 @@ void Misc::watchTeammate(int entityIndex, const csgo::Entity& entity) noexcept
     input.speed = entity.velocity().length2D();
     input.time = memory.globalVars->realtime;
     input.maxDesync = entity.getMaxDesyncAngle();
-    const bool moved = player.simulationTime != input.simulationTime;
-    player.update(input);
-    if (moved)
+    if (player.update(input))
         lookForAntiAim(entityIndex, entity, player);
 
     if (!player.updates) { // the slot may belong to somebody else by now, or they were an enemy
@@ -2215,8 +2213,7 @@ void Misc::runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept
                 input.hiddenSide = cover.side;
                 input.hiddenDistance = cover.distance;
             }
-            player.update(input);
-            if (moved)
+            if (player.update(input))
                 lookForAntiAim(i, entity, player);
 
             // the slot may belong to somebody else by now
@@ -2829,7 +2826,8 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed, Backtrack& back
         std::snprintf(buffer, sizeof(buffer), " | age %.0f ms, latency %.0f + %.0f, window left %.0f, on screen %.0f", window.age * 1000.0f, window.latencyToServer * 1000.0f, window.latencyToUs * 1000.0f, window.left * 1000.0f, window.leftOnScreen * 1000.0f);
         shot.details += buffer;
     }
-    if (backtrack.clockTurnedBack(shot.target))
+    shot.clockTurnedBack = backtrack.clockTurnedBack(shot.target);
+    if (shot.clockTurnedBack)
         shot.details += aim->record ? " | they turned their clock back, shot at an older position" : " | they turned their clock back";
     if (theirShot >= 0.0f && theirShot < 1.0f) {
         std::snprintf(buffer, sizeof(buffer), " | they shot %.0f ms ago", theirShot * 1000.0f);
@@ -2900,6 +2898,9 @@ void Misc::logMiss(const shot_tracker::Shot& shot) noexcept
         break;
     case shot_tracker::MissReason::Spread:
         std::snprintf(buffer, sizeof(buffer), "Missed %s -> spread (%.1fu beside the target)", name.c_str(), shot.missDistance);
+        break;
+    case shot_tracker::MissReason::ClockTurnedBack:
+        std::snprintf(buffer, sizeof(buffer), "Missed %s -> their clock was turned back (%.1fu beside the aim point)", name.c_str(), shot.missDistance);
         break;
     case shot_tracker::MissReason::Resolver:
         if (resolvedPlayer(shot.target))
