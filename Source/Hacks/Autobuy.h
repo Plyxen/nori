@@ -19,7 +19,7 @@ struct Settings {
     bool smoke = true;
     bool flashbang = true;
     bool defuseKit = true;
-    bool zeus = false;
+    bool zeus = true;
 };
 
 // Still there from the last round. Another main weapon would only throw it away.
