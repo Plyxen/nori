@@ -1086,7 +1086,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
     for (int n = 0; n < candidateCount; ++n) {
         const int i = candidates[n].index;
-        order.next(candidates[n], !wallBudget.ranOut && wallBudget.left > 0 && !fullScanBudget.ranOut && !spotWallBudget.ranOut);
+        order.walls(wallBudget.ranOut || fullScanBudget.ranOut); // of the one before, there are many ways out of this loop
+        order.next(candidates[n], !wallBudget.ranOut && wallBudget.left > 0 && !fullScanBudget.ranOut, !spotWallBudget.ranOut);
         const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
 
         const auto model = entity.getRenderable().getModel();
@@ -1181,6 +1182,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             }
         }
     }
+    order.walls(wallBudget.ranOut || fullScanBudget.ranOut);
     leftForLater = order.somebodyLeftOut() || wallBudget.ranOut || fullScanBudget.ranOut;
     leftOutAtCorner = order.somebodyAtCornerLeftOut();
 
