@@ -563,6 +563,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     };
     const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
     Target best;
+    Target bestToWaitFor; // can only be hit once their clock has caught up, see ServerClock
 
     // the three ways the body can be turned, see resolver::Sides
     std::array<Pose, 3> sidePoses;
@@ -1000,7 +1001,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
                 const auto bestLine = [&]() noexcept {
                     // where they are now will be an old position as well
-                    auto best = lineTo(poseNow);
+                    auto best = backtrack.clockTurnedBack(index) ? Line::None : lineTo(poseNow);
                     for (std::size_t i = 0; i < oldPoses.size() && best != Line::Good; ++i) {
                         if (oldPoses[i] && backtrack.valid(engineInterfaces.getEngine(), memory, oldPoses[i]->simulationTime - arrival))
                             best = (std::max)(best, lineTo(*oldPoses[i]));
@@ -1112,7 +1113,16 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             return hittable;
         };
         scanned = { };
+        // With their clock turned back only an old position counts. The one on the screen is just to be ready for the moment
+        // the server has them there again, and only if there is nobody else.
+        const bool clockTurnedBack = backtrack.clockTurnedBack(i);
+        if (clockTurnedBack)
+            std::swap(best, bestToWaitFor);
         const bool hittableNow = scanNow();
+        if (clockTurnedBack) {
+            std::swap(best, bestToWaitFor);
+            nowScannedFully = true; // it doesn't compete with the old ones
+        }
         if (misc.eventLogEnabled()) {
             auto& look = lastLooks[i];
             look.time = memory.globalVars->realtime;
@@ -1130,16 +1140,18 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 look.bodyDamage = (std::max)(damageAt(Hitbox::UpperChest), damageAt(Hitbox::Pelvis));
             }
         }
-        if (hittableNow)
+        if (hittableNow && !clockTurnedBack)
             continue;
 
-        if (lookAhead && !aboutToShow)
+        if (lookAhead && !aboutToShow && !hittableNow)
             aboutToShow = hittableAhead(entity, pose);
 
-        // Not to be hit now, so try where the player was: the oldest moment the server still accepts, then the middle
+        // Not to be hit now, so try where the player was: the oldest moment the server still accepts, then the middle.
+        // With their clock turned back the last place the server has comes first, as that is where a shot at them would go.
         const auto records = backtrack.getRecords(i);
         if (!records || records->empty()) {
-            logNotHittable(entity, i);
+            if (!hittableNow)
+                logNotHittable(entity, i);
             continue;
         }
         const auto engine = engineInterfaces.getEngine();
@@ -1148,14 +1160,15 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         auto oldest = records->size() - 1;
         while (oldest > 0 && !backtrack.valid(engine, memory, (*records)[oldest].simulationTime))
             --oldest;
-        for (const auto recordIndex : { oldest, (oldest + 1) / 2 }) {
+        const auto first = clockTurnedBack ? 0 : oldest, second = clockTurnedBack ? oldest : (oldest + 1) / 2;
+        for (const auto recordIndex : { first, second }) {
             const auto& record = (*records)[recordIndex];
-            if (++poseNumber == 2 && recordIndex == oldest)
+            if (++poseNumber == 2 && recordIndex == first)
                 break; // the same one again
             if (!backtrack.valid(engine, memory, record.simulationTime))
                 continue;
             const auto oldPose = makePose(record.matrix, *hitboxSet, record.simulationTime);
-            if (samePose(pose, oldPose))
+            if (!clockTurnedBack && samePose(pose, oldPose))
                 continue;
             nowWanted = false;
             found = scanPose(entity, i, oldPose, poseNumber);
@@ -1166,7 +1179,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             if (found)
                 break;
         }
-        if (!found)
+        if (!found && !hittableNow)
             logNotHittable(entity, i);
         if (!found && peekFrom) {
             // always the one we are peeking, the others as long as there is time
@@ -1188,6 +1201,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
 
     static csgo::Vector lastAngles{ };
     static int lastCommand{ };
+
+    const bool waitForClock = !best.entity && bestToWaitFor.entity;
+    if (waitForClock)
+        best = bestToWaitFor;
 
     if (!best.entity) {
         if (aboutToShow && willScope)
@@ -1292,6 +1309,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 held.reason = held_shots::Reason::Head;
             else if (turningBack())
                 held.reason = held_shots::Reason::TurningBack;
+            else if (waitForClock)
+                held.reason = held_shots::Reason::ClockBack;
             else if (waitForNext || jumpingAway)
                 held.reason = held_shots::Reason::NextUpdate;
             else

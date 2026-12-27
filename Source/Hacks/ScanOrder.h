@@ -58,10 +58,12 @@ public:
         looksAt = 0;
     }
 
-    // They were looked at, but there was no time for the rest, so they keep their place
+    // They were looked at, but there was no time for the rest, so they keep their place. Not the first one, see walls()
     void cutShort(const Candidate& candidate) noexcept
     {
-        keepPlace(candidate.index);
+        leftOut = true;
+        if (number > 1)
+            keepPlace(candidate.index);
     }
 
     [[nodiscard]] bool somebodyLeftOut() const noexcept { return leftOut; }

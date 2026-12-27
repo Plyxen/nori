@@ -23,6 +23,7 @@ enum class Reason : std::size_t {
     Head,        // waits for the head to show up
     TurningBack, // they shot a moment ago, and the server has them turned
     NextUpdate,  // the packet they stand on is too old for the server
+    ClockBack,   // the server doesn't have them where we see them, see ServerClock
     AimMoving,   // the aim isn't there yet
     Flashed,
     Count
@@ -59,7 +60,7 @@ struct Held {
     [[nodiscard]] std::string text() const
     {
         static constexpr std::array<const char*, static_cast<std::size_t>(Reason::Count)> names{ "too little damage", "no chosen body part free", "smoke", "hit chance too low", "too inaccurate",
-            "not scoped in", "waited for the head", "they were still turned from their shot", "waited for their next packet", "aim still moving", "flashed" };
+            "not scoped in", "waited for the head", "they were still turned from their shot", "waited for their next packet", "they turned their clock back", "aim still moving", "flashed" };
 
         std::array<std::size_t, static_cast<std::size_t>(Reason::Count)> order;
         std::iota(order.begin(), order.end(), std::size_t{ 0 });

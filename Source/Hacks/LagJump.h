@@ -39,6 +39,16 @@ public:
         return holdBack > 0.0f && arrival > time + holdBack && arrival < time + holdBack + longestHoldBack;
     }
 
+    // Is this further from the newest packet than the server goes back? With some reserve, as they move on until our shot arrives.
+    [[nodiscard]] bool outOfReach(float x, float y, float z) const noexcept
+    {
+        constexpr float limit = tooFar - 12.0f;
+        return time >= 0.0f && (x - lastX) * (x - lastX) + (y - lastY) * (y - lastY) + (z - lastZ) * (z - lastZ) > limit * limit;
+    }
+
+    // The last jump came from a clock that was turned back, so it doesn't say when the next one comes
+    void onlyOnce() noexcept { holdBack = 0.0f; }
+
     void reset() noexcept { *this = { }; }
 
 private:
