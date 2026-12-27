@@ -2829,6 +2829,8 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed, Backtrack& back
         std::snprintf(buffer, sizeof(buffer), " | age %.0f ms, latency %.0f + %.0f, window left %.0f, on screen %.0f", window.age * 1000.0f, window.latencyToServer * 1000.0f, window.latencyToUs * 1000.0f, window.left * 1000.0f, window.leftOnScreen * 1000.0f);
         shot.details += buffer;
     }
+    if (backtrack.clockTurnedBack(shot.target))
+        shot.details += aim->record ? " | they turned their clock back, shot at an older position" : " | they turned their clock back";
     if (theirShot >= 0.0f && theirShot < 1.0f) {
         std::snprintf(buffer, sizeof(buffer), " | they shot %.0f ms ago", theirShot * 1000.0f);
         shot.details += buffer;

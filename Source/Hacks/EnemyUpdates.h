@@ -30,7 +30,8 @@ struct Update {
     float duckAmount = 0.0f;
     float maxSpeed = 260.0f; // with their weapon, the server takes this without one
     // filled in by add()
-    int ticks = 0;            // how many commands came together
+    int ticks = 0;            // how many commands came together, below 0 if they turned their clock back
+    bool stored = true;       // by the server, see ServerClock
     float moved = 0.0f;       // since the packet before
     float wayYaw = 0.0f;      // in this direction
     // What LegsSide.h reads from the legs. Only for the log: nobody has checked yet whether it is right for real enemies.
@@ -46,10 +47,15 @@ public:
         const float elapsed = count ? update.simulationTime - newest().simulationTime : 0.0f;
         if (count && elapsed == 0.0f)
             return; // nothing new came
-        if (elapsed < 0.0f || elapsed > 0.5f) { // out of sight, a new round or somebody else
+        if (std::abs(elapsed) > 0.5f) { // out of sight, a new round or somebody else
             count = 0;
             legs.reset();
+        } else if (elapsed < 0.0f) {
+            legs.reset();
         }
+        update.stored = !count || update.simulationTime > newestStored;
+        if (update.stored)
+            newestStored = update.simulationTime;
         if (count) {
             update.ticks = static_cast<int>(std::lround(elapsed / tickInterval));
             update.moved = std::hypot(update.x - newest().x, update.y - newest().y);
@@ -75,7 +81,7 @@ public:
             return "";
 
         int shotAt = 0; // the newest one that isn't later, as the server chooses it
-        while (shotAt < known && at(shotAt).simulationTime > time + 0.001f)
+        while (shotAt < known && (!at(shotAt).stored || at(shotAt).simulationTime > time + 0.001f))
             ++shotAt;
 
         // Later than that packet, the server blends their place and view with the next one. We may not have that one yet.
@@ -88,6 +94,8 @@ public:
             char buffer[192];
             std::snprintf(buffer, sizeof(buffer), "%s %s%dt: %+.1f/%.0f/%+.0f", i ? "," : "", i == shotAt ? "*" : between && i == shotAt - 1 ? "~" : "", update.ticks, delta(update.yaw, yawToUs), update.pitch, delta(update.lowerBodyYaw, update.yaw));
             result += buffer;
+            if (!update.stored)
+                result += " not stored";
             if (update.inAir)
                 result += " air";
             if (update.ducking)
@@ -133,6 +141,7 @@ private:
 
     std::array<Update, 24> updates{ };
     int count = 0;
+    float newestStored = 0.0f;
     legs::Player legs;
 };
 

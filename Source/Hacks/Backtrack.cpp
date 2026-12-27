@@ -56,6 +56,8 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
             for (auto& updates : notDrawnYet)
                 updates.clear();
             lagJumps = { };
+            clocks = { };
+            paces = { };
             return;
         }
 
@@ -65,16 +67,27 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
                 records[i].clear();
                 notDrawnYet[i].clear();
                 lagJumps[i].reset();
+                clocks[i].outOfSight();
+                paces[i].reset();
                 continue;
             }
 
             auto& updates = notDrawnYet[i];
-            if (updates.empty() ? records[i].empty() || records[i].front().simulationTime != entity.simulationTime() : updates.back().simulationTime != entity.simulationTime()) {
-                if (lagJumps[i].add(entity.simulationTime(), entity.origin().x, entity.origin().y, entity.origin().z)) {
+            auto& clock = clocks[i];
+            if (clock.isNew(entity.simulationTime())) {
+                const auto origin = entity.origin();
+                const bool stored = !clock.behind();
+                paces[i].add(entity.simulationTime(), origin.x, origin.y, origin.z);
+                const auto way = window(engineInterfaces.getEngine(), memory, entity.simulationTime());
+                const float moving = (std::max)(paces[i].unitsPerSecond(), entity.velocity().length()) * (way.latencyToServer + way.latencyToUs + 2.0f * memory.globalVars->intervalPerTick);
+                if (stored ? lagJumps[i].add(entity.simulationTime(), origin.x, origin.y, origin.z) : lagJumps[i].outOfReach(origin.x, origin.y, origin.z, moving)) {
                     records[i].clear();
                     updates.clear();
                 }
-                updates.push_back({ entity.origin(), entity.simulationTime() });
+                if (clock.caughtUp())
+                    lagJumps[i].onlyOnce();
+                if (stored)
+                    updates.push_back({ origin, entity.simulationTime() });
             }
 
             // The body moves on until it is drawn as it was in the update. Before that the head can be somewhere else.
