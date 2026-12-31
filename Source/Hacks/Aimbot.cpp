@@ -1469,3 +1469,33 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     lastCommand = cmd->commandNumber;
     return true;
 }
+
+bool Aimbot::ownPoses(const EngineInterfaces& engineInterfaces, const Memory& memory, float pitch, float yaw, float turned, body_cover::Poses& poses) noexcept
+{
+    const auto player = localPlayer.get();
+    const auto model = player.getRenderable().getModel();
+    const auto studioModel = model ? engineInterfaces.getModelInfo().getStudioModel(model) : nullptr;
+    const auto hitboxSet = studioModel ? studioModel->getHitboxSet(player.hitboxSet()) : nullptr;
+    if (!hitboxSet)
+        return false;
+
+    csgo::matrix3x4 bones[MAXSTUDIOBONES];
+    const auto feet = player.getAbsOrigin();
+    for (std::size_t i = 0; i < poses.size(); ++i) {
+        const float body = yaw + (static_cast<float>(i) - 1.0f) * turned;
+        if (!player.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, body, yaw, yaw, pitch))
+            return false;
+        const auto pose = makePose(bones, *hitboxSet, -1.0f);
+        auto& own = poses[i];
+        static_assert(std::tuple_size_v<decltype(own.parts)> == std::tuple_size_v<decltype(pose.capsules)>);
+        own.count = pose.count;
+        for (int part = 0; part < pose.count; ++part) {
+            own.parts[part] = pose.capsules[part];
+            own.parts[part].start = body_cover::turned(own.parts[part].start - feet, -yaw);
+            own.parts[part].end = body_cover::turned(own.parts[part].end - feet, -yaw);
+        }
+        if (!own.head() || own.head()->center().length() > 120.0f) // not a pose of ours
+            return false;
+    }
+    return true;
+}

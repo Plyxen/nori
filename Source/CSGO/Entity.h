@@ -192,7 +192,7 @@ struct Entity : GameClass<Entity, EntityPOD> {
 
     bool setupBones(matrix3x4* out, int maxBones, int boneMask, float currentTime) const noexcept;
     // the bones if the body was turned to this yaw while the view stays where it is
-    bool setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float currentTime, float feetYaw, float viewYaw, float eyeYaw) const noexcept;
+    bool setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float currentTime, float feetYaw, float viewYaw, float eyeYaw, std::optional<float> eyePitch = std::nullopt) const noexcept; // without a pitch it stays as it is
     Vector getBonePosition(int bone) const noexcept;
 
     bool isVisible(const EngineTrace& engineTrace, const Vector& position = { }) const noexcept;

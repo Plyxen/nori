@@ -455,6 +455,8 @@ void FASTCALL_CONV ClientHooks::frameStageNotify(FASTCALL_THIS(csgo::ClientPOD* 
 
     if (stage == csgo::FrameStage::RENDER_START)
         features->chams.updateFakeBody(fakeBodyYaw);
+    if (stage == csgo::FrameStage::RENDER_START && !onlyUndo && globalContext->getEngineInterfaces().getEngine().isInGame())
+        features->antiAim.updatePoses(globalContext->getEngineInterfaces(), *globalContext->memory, features->misc.eventLogEnabled());
 }
 
 int FASTCALL_CONV EngineSoundHooks::emitSound(FASTCALL_THIS(csgo::EngineSoundPOD* thisptr), void* filter, int entityIndex, int channel, const char* soundEntry, unsigned int soundEntryHash, const char* sample, float volume, int seed, int soundLevel, int flags, int pitch, const csgo::Vector& origin, const csgo::Vector& direction, void* utlVecOrigins, bool updatePositions, float soundtime, int speakerentity, void* soundParams) noexcept

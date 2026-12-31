@@ -301,6 +301,7 @@
     <ClInclude Include="Hacks\Aimbot.h" />
     <ClInclude Include="Hacks\WorldFilter.h" />
     <ClInclude Include="Hacks\FakeLag.h" />
+    <ClInclude Include="Hacks\BodyCover.h" />
     <ClInclude Include="Hacks\HeadCover.h" />
     <ClInclude Include="Hacks\HonestChance.h" />
     <ClInclude Include="Hacks\LagWatch.h" />

@@ -321,6 +321,7 @@
     "Desync side": 4,
     "Yaw jitter": 40.0,
     "Freestanding": true,
+    "Body in front of head": true,
     "Break lower body yaw": true,
     "Switch side when shot at": true
   },
