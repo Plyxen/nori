@@ -5,6 +5,7 @@
 #include <CSGO/Vector.h>
 #include <Config.h>
 #include "../Memory.h"
+#include "BodyCover.h"
 #include "HonestChance.h"
 
 namespace csgo
@@ -25,6 +26,9 @@ public:
     static csgo::Vector calculateRelativeAngle(const csgo::Vector& source, const csgo::Vector& destination, const csgo::Vector& viewAngles) noexcept;
     // returns whether there is a target, even if it is not the time to shoot at it yet
     bool run(Misc& misc, const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Config& config, const Memory& memory, csgo::UserCmd*) noexcept;
+
+    // Our own body as it is for others if they see us look there, with the body turned this far from the view at most. Only while the game draws a frame. False if the game can't tell.
+    [[nodiscard]] static bool ownPoses(const EngineInterfaces& engineInterfaces, const Memory& memory, float pitch, float yaw, float turned, body_cover::Poses& poses) noexcept;
 
     // The side of us (1 left, -1 right when we look at the enemy) where a wall stops their bullets to our head, or 0
     [[nodiscard]] static int coveredSide(const EngineInterfaces& engineInterfaces, const ClientInterfaces& clientInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::EntityPOD* enemy, const csgo::Vector& peekWay) noexcept;

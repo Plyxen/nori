@@ -89,6 +89,83 @@ std::optional<float> AntiAim::yawToKnife(const ClientInterfaces& clientInterface
     return yaw;
 }
 
+void AntiAim::updatePoses(const EngineInterfaces& engineInterfaces, const Memory& memory, bool measure, bool fakeShown) noexcept
+{
+    const float now = memory.globalVars->realtime;
+    if (!enabled || spinbot || pitch != PITCH_DOWN || !(bodyInFront || measure) || !localPlayer || !localPlayer.get().isAlive()) {
+        posesAt = -1.0f;
+        return;
+    }
+    if (constexpr float every = 0.03f; posesAt >= 0.0f && now >= posesAt && now - posesAt < every)
+        return;
+    const float turned = desync ? localPlayer.get().getMaxDesyncAngle() * std::clamp(desyncAmount, 0.0f, 100.0f) / 100.0f : 0.0f;
+    posesAt = Aimbot::ownPoses(engineInterfaces, memory, 89.0f, visualValid ? visualFakeYaw : 0.0f, turned, poses) ? now : -1.0f;
+    posesOfFake = fakeShown;
+}
+
+std::string AntiAim::newPoseText()
+{
+    if (posesAt < 0.0f || !localPlayer || !localPlayer.get().isAlive() || !localPlayer.get().isOnGround())
+        return { };
+    const auto player = localPlayer.get();
+    const float speed = player.velocity().length2D(), duck = player.duckAmount();
+    const int state = duck > 0.95f ? 2 : duck > 0.0f ? -1 : speed < 5.0f ? 0 : speed > 150.0f ? 1 : -1;
+    if (state < 0 || std::exchange(posesWritten[static_cast<std::size_t>(state + (posesOfFake ? 3 : 0))], true))
+        return { };
+
+    static constexpr const char* names[]{ "standing", "running", "ducking" };
+    std::string text = std::string{ "Our own pose while " } + names[state] + (posesOfFake ? ", fake angles shown" : ", own view") + (body_cover::plausible(poses) ? "" : ", NOT PLAUSIBLE, not used") + ", looking down along x (hitgroup, start, end, radius of each part)";
+    for (std::size_t place = 0; place < poses.size(); ++place) {
+        text += place == 0 ? " | body right:" : place == 1 ? " | middle:" : " | left:";
+        for (const auto& part : poses[place].all()) {
+            char buffer[96];
+            std::snprintf(buffer, sizeof(buffer), " %d(%.1f %.1f %.1f, %.1f %.1f %.1f, %.1f)", part.hitgroup, part.start.x, part.start.y, part.start.z, part.end.x, part.end.y, part.end.z, part.radius);
+            text += buffer;
+        }
+    }
+    return text;
+}
+
+AntiAim::Shooter AntiAim::shooterFrom(csgo::EntityPOD* enemy) noexcept
+{
+    const auto entity = csgo::Entity::from(retSpoofGadgets->client, enemy);
+    const auto feet = localPlayer.get().getAbsOrigin();
+    return { entity.getEyePosition() - feet, (feet - entity.getAbsOrigin()).toAngle().y };
+}
+
+// usualYaw, otherYaw: where others see us look without this, the view may jump between the two
+void AntiAim::hideBehindBody(csgo::EntityPOD* enemy, float usualYaw, float otherYaw) noexcept
+{
+    const auto player = localPlayer.get();
+    const auto entity = csgo::Entity::from(retSpoofGadgets->client, enemy);
+    // While we run, the legs in our own view run another way than on the server, and the upper body leans with them
+    constexpr float slow = 40.0f;
+    if (!desync || posesAt < 0.0f || std::abs(realTime - posesAt) > 0.2f || player.velocity().length2D() > slow || !body_cover::plausible(poses)) {
+        behindBody.reset();
+        return;
+    }
+    const auto weapon = csgo::Entity::from(retSpoofGadgets->client, entity.getActiveWeapon());
+    if (const auto data = weapon.getPOD() != nullptr && weapon.isGun() ? weapon.getWeaponData() : nullptr;
+        data && body_cover::bodyShotKills(static_cast<float>(data->damage), data->armorRatio, player.health(), player.armor())) {
+        behindBody.reset();
+        return;
+    }
+
+    const auto shooter = shooterFrom(enemy);
+    const auto eyes = body_cover::eyesAround(shooter.eyes, entity.velocity() - player.velocity());
+    float usual = 0.0f;
+    int count = 0;
+    for (const float view : { usualYaw, otherYaw }) {
+        for (const auto& pose : poses) {
+            usual += body_cover::headShown(pose, view, shooter.eyes);
+            ++count;
+        }
+    }
+    behindBody = body_cover::find(poses, shooter.away, eyes, behindBody, usual / static_cast<float>(count));
+    if (behindBody)
+        behindBodyYaw = shooter.away + behindBody->view;
+}
+
 // Somebody who missed tries the other side next, and somebody who hit stays on this one. Either way it is better
 // to be on the other side for the next bullet. But not every time: a resolver that learns finds that out within a few shots.
 void AntiAim::watchShots(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept
@@ -155,6 +232,16 @@ ServerBody::Place AntiAim::chooseBody(const EngineInterfaces& engineInterfaces, 
         return serverBody.middle(fakeYaw); // turned to a side, the head would come halfway back from the wall
 
     const float amount = limit * std::clamp(desyncAmount, 0.0f, 100.0f) / 100.0f;
+    if (behindBody) { // any place in which the head is covered, another one in every packet
+        if (newPacket || !behindBody->covered[static_cast<std::size_t>(coveredPlace + 1)]) {
+            int left = std::uniform_int_distribution<int>{ 0, (std::max)(behindBody->places() - 1, 0) }(random);
+            for (std::size_t i = 0; i < behindBody->covered.size(); ++i) {
+                if (behindBody->covered[i] && left-- == 0)
+                    coveredPlace = static_cast<int>(i) - 1;
+            }
+        }
+        return coveredPlace ? ServerBody::Place{ static_cast<float>(coveredPlace), amount } : serverBody.middle(fakeYaw);
+    }
     if (desyncSide != SIDE_RANDOM)
         return { static_cast<float>(chooseSide(engineInterfaces, target, fakeYaw)), amount };
 
@@ -213,6 +300,8 @@ static bool needsRealAngles(const Memory& memory, const csgo::UserCmd* cmd, bool
 bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const OtherInterfaces& interfaces, const Memory& memory, csgo::UserCmd* cmd, bool aimAdjusted, bool cockingRevolver, const std::optional<csgo::Vector>& peekWay, bool& sendPacket) noexcept
 {
     anglesFaked = false;
+    lastShooter.reset();
+    realTime = memory.globalVars->realtime;
     if (!localPlayer || !localPlayer.get().isAlive())
         return false;
 
@@ -251,7 +340,7 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     const float viewYaw = cmd->viewangles.y;
 
     const bool toTheWall = freestanding || peekWay; // in a peek also without the option
-    const bool targetWanted = atTargets || yawMode == YAW_AT_TARGET || toTheWall || (desync && desyncSide == SIDE_AUTO);
+    const bool targetWanted = atTargets || yawMode == YAW_AT_TARGET || toTheWall || posesAt >= 0.0f || (desync && desyncSide == SIDE_AUTO);
     const auto target = targetWanted ? findTarget(clientInterfaces, engineInterfaces, memory, cmd->viewangles) : nullptr;
 
     // where the front would be without anti-aim
@@ -282,11 +371,15 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         break;
     }
 
+    if (target)
+        lastShooter = shooterFrom(target);
+
     if (!toTheWall || !target || manualYaw != MANUAL_NONE)
         cover.forget();
     else if ((startOfPacket || !sendPacket) && cover.checkDue(lastTarget, time)) // the last command of a packet is too late to turn the body
         cover.checked(lastTarget, Aimbot::coveredSide(engineInterfaces, clientInterfaces, interfaces, memory, target, peekWay.value_or(csgo::Vector{ })), time);
 
+    bool byBody = false;
     if (manualYaw != MANUAL_NONE) {
         fakeYaw = viewYaw + (manualYaw == MANUAL_LEFT ? 90.0f : manualYaw == MANUAL_RIGHT ? -90.0f : 180.0f);
     } else if (const auto toKnife = avoidBackstab ? yawToKnife(clientInterfaces, engineInterfaces, memory) : std::nullopt) {
@@ -295,7 +388,15 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     } else if (cover.get() != 0) {
         const float toEnemy = (csgo::Entity::from(retSpoofGadgets->client, target).getAbsOrigin() - player.getAbsOrigin()).toAngle().y;
         fakeYaw = toEnemy + static_cast<float>(cover.get()) * 90.0f;
+    } else if (bodyInFront && (target || !startOfPacket) && pitchMode == PITCH_DOWN && !spinbot) {
+        if (startOfPacket) // the view has to be the same in the whole packet, or the body goes somewhere else
+            hideBehindBody(target, fakeYaw, yawMode == YAW_STATIC ? fakeYaw : 2.0f * (baseYaw + 180.0f) - fakeYaw);
+        byBody = behindBody.has_value();
+        if (byBody)
+            fakeYaw = behindBodyYaw;
     }
+    if (!byBody)
+        behindBody.reset();
 
     float commandYaw = fakeYaw;
     float bodyYaw = fakeYaw;
@@ -315,11 +416,11 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
         // While the server's timer isn't where we think it is, only commands that are safe at any time are sent.
         const float tolerance = 40.0f + std::abs(yawJitter);
         const float awayFromBody = breakLowerBodyYaw ? 2.0f * limit : 0.0f;
-        const bool outOfStep = serverBody.outOfStep(time, fakeYaw - side * awayFromBody, tolerance) && serverBody.outOfStep(time, fakeYaw + (desyncSide == SIDE_JITTER || desyncSide == SIDE_RANDOM ? side : -side) * awayFromBody, tolerance);
+        const bool outOfStep = serverBody.outOfStep(time, fakeYaw - side * awayFromBody, tolerance) && serverBody.outOfStep(time, fakeYaw + (desyncSide == SIDE_JITTER || desyncSide == SIDE_RANDOM || behindBody ? side : -side) * awayFromBody, tolerance);
         const bool lowerBodyFar = std::abs(ServerBody::wrap(serverBody.seenLowerBodyYaw - fakeYaw)) > tolerance;
         const bool moveLowerBody = lowerBodyUpdate && breakLowerBodyYaw && fake_lag::timeForLowerBody(heldBack, lowerBodyJustMoved) && (!outOfStep || (!lowerBodyFar && serverBody.stuck(time)));
 
-        const bool bodyTooFar = (desyncSide == SIDE_RANDOM || cover.get() != 0) && !moveLowerBody && serverBody.tooFarFrom(body, fakeYaw, limit);
+        const bool bodyTooFar = (desyncSide == SIDE_RANDOM || cover.get() != 0 || behindBody) && !moveLowerBody && serverBody.tooFarFrom(body, fakeYaw, limit);
 
         // With a view that jumps this far the body can be too far away. Then every packet gets the second command, or a
         // longer one would tell that the body is in the middle.
@@ -377,9 +478,16 @@ void AntiAim::commandCreated(const Memory& memory, const csgo::UserCmd* cmd, boo
     serverBody.advance(memory.globalVars->serverTime(), cmd->viewangles.y, player.velocity().length2D(), player.getMaxDesyncAngle(), animState ? animState->stopToFullRunningFraction : 0.0f);
     if (sendPacket && anglesFaked)
         visualBodyYaw = serverBody.feetYaw;
-    if (sendPacket)
-        looks[looksSize++ % looks.size()] = { memory.globalVars->realtime, anglesFaked, cmd->viewangles.y, ServerBody::wrap(serverBody.feetYaw - cmd->viewangles.y), player.getAbsOrigin(), player.getEyePosition(),
-            player.velocity().length2D(), player.getMaxDesyncAngle(), player.duckAmount(), !player.isOnGround(), anglesFaked && cover.get() != 0 };
+    if (sendPacket) {
+        const float turned = ServerBody::wrap(serverBody.feetYaw - cmd->viewangles.y);
+        float shown = -1.0f;
+        if (anglesFaked && lastShooter && posesAt >= 0.0f) {
+            const float farthest = player.getMaxDesyncAngle();
+            shown = body_cover::headShown(poses[turned > farthest * 0.5f ? 2 : turned < farthest * -0.5f ? 0 : 1], cmd->viewangles.y, lastShooter->eyes);
+        }
+        looks[looksSize++ % looks.size()] = { memory.globalVars->realtime, anglesFaked, cmd->viewangles.y, turned, player.getAbsOrigin(), player.getEyePosition(),
+            player.velocity().length2D(), player.getMaxDesyncAngle(), player.duckAmount(), !player.isOnGround(), anglesFaked && cover.get() != 0, anglesFaked && behindBody.has_value(), shown };
+    }
 }
 
 std::vector<AntiAim::Look> AntiAim::looksBetween(float from, float to) const
@@ -492,6 +600,7 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
     rice::toggle("At targets", &atTargets);
     rice::toggle("Freestanding", &freestanding);
     rice::toggle("Avoid backstab", &avoidBackstab);
+    rice::toggle("Body in front of head", &bodyInFront);
     ImGui::TextDisabled("Angles are real on the ticks you shoot.");
     rice::endGroup();
 

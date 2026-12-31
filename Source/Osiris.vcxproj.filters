@@ -406,6 +406,9 @@
     <ClInclude Include="Hacks\FakeLag.h">
       <Filter>Hacks</Filter>
     </ClInclude>
+    <ClInclude Include="Hacks\BodyCover.h">
+      <Filter>Hacks</Filter>
+    </ClInclude>
     <ClInclude Include="Hacks\HeadCover.h">
       <Filter>Hacks</Filter>
     </ClInclude>

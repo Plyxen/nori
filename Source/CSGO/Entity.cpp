@@ -27,16 +27,17 @@ bool Entity::setupBones(matrix3x4* out, int maxBones, int boneMask, float curren
     return getRenderable().setupBones(out, maxBones, boneMask, currentTime);
 }
 
-bool Entity::setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float currentTime, float feetYaw, float viewYaw, float eyeYaw) const noexcept
+bool Entity::setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float currentTime, float feetYaw, float viewYaw, float eyeYaw, std::optional<float> eyePitch) const noexcept
 {
 #if IS_WIN32()
-    constexpr int leanDirection = 2, bodyYaw = 11;
+    constexpr int leanDirection = 2, bodyYaw = 11, bodyPitch = 12;
 
     auto& angles = const_cast<Vector&>(getAbsAngle());
     auto& eyes = const_cast<Vector&>(eyeAngles()); // the head is turned by these as well
     auto& poses = poseParameters();
-    const float previousYaw = angles.y, previousEyeYaw = eyes.y;
-    const auto previousPoses = std::pair{ poses[leanDirection], poses[bodyYaw] };
+    const float previousYaw = angles.y;
+    const auto previousEyes = eyes;
+    const auto previousPoses = std::tuple{ poses[leanDirection], poses[bodyYaw], poses[bodyPitch] };
     const auto forgetBones = [this] {
         mostRecentBoneCounter() = 0;
         lastBoneSetupTime() = -(std::numeric_limits<float>::max)();
@@ -50,13 +51,17 @@ bool Entity::setupBonesTurned(matrix3x4* out, int maxBones, int boneMask, float 
     const float lean = poses[leanDirection] + std::remainder(feetYaw - previousYaw, 360.0f) / 360.0f;
     poses[leanDirection] = lean - std::floor(lean);
     poses[bodyYaw] = 0.5f + turnBack / 120.0f;
+    if (eyePitch) {
+        eyes.x = *eyePitch;
+        poses[bodyPitch] = 0.5f + std::clamp(*eyePitch, -90.0f, 90.0f) / 180.0f;
+    }
 
     forgetBones();
     const bool success = setupBones(out, maxBones, boneMask, currentTime);
 
     angles.y = previousYaw;
-    eyes.y = previousEyeYaw;
-    std::tie(poses[leanDirection], poses[bodyYaw]) = previousPoses;
+    eyes = previousEyes;
+    std::tie(poses[leanDirection], poses[bodyYaw], poses[bodyPitch]) = previousPoses;
     forgetBones();
     return success;
 #else

@@ -4,10 +4,12 @@
 #include <array>
 #include <cstddef>
 #include <random>
+#include <string>
 #include <vector>
 
 #include <CSGO/Vector.h>
 #include "../InputUtil.h"
+#include "BodyCover.h"
 #include "HeadCover.h"
 #include "ServerBody.h"
 
@@ -29,6 +31,13 @@ public:
     // call for every command, after its angles are final
     void commandCreated(const Memory& memory, const csgo::UserCmd* cmd, bool sendPacket) noexcept;
 
+    // call after the game has animated the players for a frame, see body_cover. measure: also without the option, for the log.
+    // fakeShown: we see our own model with the anti-aim angles
+    void updatePoses(const EngineInterfaces& engineInterfaces, const Memory& memory, bool measure, bool fakeShown) noexcept;
+
+    // For the log, once each for standing, running and ducking, with our own view and with the fake angles shown: shows whether the body can hide the head. "" if there is nothing new
+    [[nodiscard]] std::string newPoseText();
+
     // How we looked to others at the end of a packet, for the shot log
     struct Look {
         float time = -1.0f; // real time
@@ -42,6 +51,8 @@ public:
         float duck = 0.0f;  // 0 standing, 1 ducking
         bool inAir = false;
         bool behindWall = false; // the head was turned to a wall, see head_cover
+        bool behindBody = false; // our own body was in front of the head, see body_cover
+        float headShown = -1.0f; // how much of the head could be hit from the enemy we turned to, below 0: not known
     };
     [[nodiscard]] std::vector<Look> looksBetween(float from, float to) const; // the newest one first
     [[nodiscard]] const char* keysInUse() const noexcept; // "" if there are none
@@ -71,6 +82,7 @@ public:
         configurator("Yaw jitter", yawJitter).def(0.0f);
         configurator("Freestanding", freestanding).def(false);
         configurator("Avoid backstab", avoidBackstab).def(true);
+        configurator("Body in front of head", bodyInFront).def(false);
         configurator("Desync", desync).def(false);
         configurator("Desync side", desyncSide).def(SIDE_LEFT);
         configurator("Desync amount", desyncAmount).def(100.0f);
@@ -133,6 +145,7 @@ private:
     float yawJitter = 0.0f;
     bool freestanding = false;
     bool avoidBackstab = true;
+    bool bodyInFront = false;
     bool desync = false;
     int desyncSide = SIDE_LEFT;
     float desyncAmount = 100.0f;
@@ -156,6 +169,22 @@ private:
     bool sideSwitched = false;
     int autoSide = 1;
     head_cover::Side cover;
+
+    // The enemy we turn to, seen from our feet
+    struct Shooter {
+        csgo::Vector eyes{ };
+        float away = 0.0f; // the yaw from them to us
+    };
+    [[nodiscard]] static Shooter shooterFrom(csgo::EntityPOD* enemy) noexcept;
+    void hideBehindBody(csgo::EntityPOD* enemy, float usualYaw, float otherYaw) noexcept;
+    body_cover::Poses poses{ };
+    float posesAt = -1.0f;      // real time, below 0: there are none
+    bool posesOfFake = false;   // see fakeShown
+    float behindBodyYaw = 0.0f; // the same for the whole packet, also if the enemy closest to the crosshair changes
+    std::optional<body_cover::Choice> behindBody;
+    std::optional<Shooter> lastShooter; // in the command being created
+    float realTime = 0.0f;
+    std::array<bool, 6> posesWritten{ };
     bool commandWasSent = true;
     bool lowerBodyJustMoved = false;
     bool anotherCommand = false; // is needed before the packet can go, see ServerBody::tooFarFrom()
@@ -166,6 +195,7 @@ private:
     bool newPacket = false; // this command is the first of one
     std::minstd_rand random{ std::random_device{ }() };
     ServerBody::Place randomBody;
+    int coveredPlace = 0; // of the body while it hides the head: -1 right, 0 middle, 1 left
     bool aaWindowOpen = false;
 
     bool anglesFaked = false; // in the command being created

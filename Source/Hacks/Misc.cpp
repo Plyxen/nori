@@ -2605,7 +2605,7 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
     if (!antiAim.isEnabled()) {
         result += " | anti-aim: off";
     } else {
-        result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left, s speed, m most the body can turn, d duck in %, a in air, w head turned to a wall):";
+        result += " | anti-aim, packets they may have shot at (view away from them, body from the view, + is left, s speed, m most the body can turn, d duck in %, a in air, w head turned to a wall, b body in front of the head, h how much of the head the enemy we turned to could hit in %):";
         const auto looks = antiAim.looksBetween(shotTime - latency - oldestSeen, shotTime - latency);
         constexpr std::size_t most = 13;
         for (std::size_t i = 0; i < looks.size() && i < most; ++i) {
@@ -2631,6 +2631,12 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
                 result += " a";
             if (look.behindWall)
                 result += " w";
+            if (look.behindBody)
+                result += " b";
+            if (look.headShown >= 0.0f) {
+                std::snprintf(buffer, sizeof(buffer), " h%.0f", look.headShown * 100.0f);
+                result += buffer;
+            }
         }
     }
     if (const std::string_view keys = antiAim.keysInUse(); !keys.empty())
@@ -2638,7 +2644,7 @@ std::string Misc::situation(int enemy, float shotTime, const AntiAim& antiAim) c
 
     result += " | they:";
     if (known) {
-        std::snprintf(buffer, sizeof(buffer), " distance %.0f, speed %.0f%s", (entity.getAbsOrigin() - player.getAbsOrigin()).length(), entity.velocity().length2D(), entity.isScoped() ? ", scoped" : "");
+        std::snprintf(buffer, sizeof(buffer), " distance %.0f, eyes %+.0f from the height of ours, speed %.0f%s", (entity.getAbsOrigin() - player.getAbsOrigin()).length(), entity.getEyePosition().z - player.getEyePosition().z, entity.velocity().length2D(), entity.isScoped() ? ", scoped" : "");
         result += buffer;
     } else {
         result += " not seen by us";
@@ -2705,9 +2711,13 @@ void Misc::watchPeek(float work, float search, bool outOfTime, bool stopped, boo
         appendShotLog(*line);
 }
 
-void Misc::logIncomingShots(const AntiAim& antiAim) noexcept
+void Misc::logIncomingShots(AntiAim& antiAim) noexcept
 {
     logCheats();
+    if (miscConfig.eventLog) {
+        if (const auto pose = antiAim.newPoseText(); !pose.empty())
+            appendShotLog(pose);
+    }
     while (const auto shot = incomingShots.nextMiss(memory.globalVars->realtime)) {
         if (!miscConfig.eventLog)
             continue;
