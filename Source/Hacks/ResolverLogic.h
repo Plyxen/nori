@@ -89,6 +89,10 @@ enum Explanation : std::size_t {
     return secondsSinceTheyShot >= 0.0f && secondsSinceTheyShot < 0.6f ? 1.0f : 0.25f;
 }
 
+// The same for the update in which they looked up to shoot, when it is an old position already. In the matches of 2026-12-26
+// and 27 the head was hit in 4 of 8 shots at such an update.
+inline constexpr float lookedUpTrust = 0.6f;
+
 // What everybody can see of somebody's anti-aim. It tells apart two configs without a single shot.
 struct Look {
     float pitch = 0.0f;
@@ -269,7 +273,7 @@ struct Player {
             watched = { };
             shooting = false;
             lastShotTime = input.lastShotTime;
-            shotUpdate = turnedBackAt = -1.0f;
+            shotUpdate = turnedBackAt = lookedUp = -1.0f;
             seen = { };
             legsNow = { };
             updateCount = viewSide = sinceJump = lastJump = 0;
@@ -327,6 +331,8 @@ struct Player {
         const bool lookingAway = std::abs(input.eyePitch) >= 60.0f;
         const bool wasShooting = shooting;
         shooting = !lookingAway && simulationTime - lookedAwayAt < 0.3f && simulationTime >= lookedAwayAt;
+        if (shooting)
+            lookedUp = simulationTime;
         if (!shooting) {
             // The lower body only tells while they stand, but nobody changes the side just because they start to walk
             if (const int told = sideFromLowerBody(input)) {
@@ -579,6 +585,12 @@ struct Player {
         return update;
     }
 
+    // The simulation time of the last update in which they looked up for a moment, as they have to for a shot
+    [[nodiscard]] std::optional<float> lookedUpAt() const noexcept
+    {
+        return active && lookedUp >= 0.0f && simulationTime - lookedUp < 1.0f ? std::optional{ lookedUp } : std::nullopt;
+    }
+
     // The side we drew the body on in this update, nothing if we don't know it any more
     [[nodiscard]] std::optional<int> drawnSide(float poseTime) const noexcept
     {
@@ -642,6 +654,7 @@ private:
     int usualSide = 0;
     float lookedAwayAt = -1.0f;
     float lookedAwayYaw = 0.0f;
+    float lookedUp = -1.0f; // simulation time of the last update in which shooting was true
     bool shooting = false; // in the last update
     float lastShotTime = 0.0f;
     float shotUpdate = -1.0f;   // simulation time of the update that brought their last shot

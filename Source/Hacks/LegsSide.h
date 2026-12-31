@@ -221,7 +221,7 @@ public:
 
         // The change between walk and run goes on in the air and while they stand, so it is followed through every
         // packet. After a gap it is only known again once a whole change would be over.
-        const float sinceSeen = packet.simulationTime - seenAt;
+        const float seenBefore = seenAt, sinceSeen = packet.simulationTime - seenAt;
         const bool gap = !usable || !seen || sinceSeen <= 0.0f || sinceSeen > longestGap;
         seen = usable;
         seenAt = packet.simulationTime;
@@ -230,9 +230,12 @@ public:
             gaitSince = packet.simulationTime;
             gaitKnown = false;
             known = false;
+        } else if (!gaitKnown && gait.towardsWalk != gaitWay) {
+            gaitSince = seenBefore; // they changed between walk and run in the packet before, so the whole change is still to come
         } else if (packet.simulationTime - gaitSince >= gaitTime) {
             gaitKnown = true;
         }
+        gaitWay = gait.towardsWalk;
         // The server's animation follows the duck amount with a delay (6 per second), so after a change it is unknown for a moment
         if (gap || std::abs(packet.duckAmount - lastDuck) >= 0.01f)
             duckChangedAt = packet.simulationTime;
@@ -521,6 +524,7 @@ private:
     float animationX = 0.0f, animationY = 0.0f; // the velocity the server's animation works with
     int hardLeft = 0;                           // packets that don't count after a hard change of speed
     bool seen = false, gaitKnown = false;
+    bool gaitWay = true; // gait.towardsWalk before the last packet
     int contradictions = 0;
     bool known = false;
     bool stoodStill = false;
