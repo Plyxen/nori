@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.12.0.0")]
-[assembly: AssemblyFileVersion("1.12.0.0")]
+[assembly: AssemblyVersion("1.13.0.0")]
+[assembly: AssemblyFileVersion("1.13.0.0")]
 
 static class Program
 {
@@ -30,10 +30,15 @@ static class Program
     // What can be injected: Nori, which the loader keeps up to date, and two DLLs of the user's own, by their path or
     // by a link. A file on the PC is never changed or deleted, what comes from a link goes into a folder of its own.
     internal const int Slots = 3;
-    static readonly string SlotsFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "slots.txt"); // the chosen one, the two paths, the two links
+    static readonly string SlotsFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "slots.txt"); // the chosen one, the two paths, the two links, when the two go in
     internal static readonly string[] Dlls = { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Nori.dll"), "", "" }; // "": empty
     internal static readonly string[] Links = { "", "", "" }; // where the DLL of the slot comes from, "": it is a file of the user
     internal static volatile int Chosen;
+
+    // when the DLL of a slot goes in. Nori always does by hand
+    internal enum When { Start, Menu, Hand }
+    internal static readonly When[] Whens = { When.Hand, When.Start, When.Start };
+    static readonly string[] WhenNames = { "game start", "main menu", "by hand" };
 
     internal static void LoadSlots()
     {
@@ -47,6 +52,8 @@ static class Program
                 var link = i + 2 < lines.Length ? ParseLink(lines[i + 2], out why) : null;
                 Links[i] = link != null ? link.AbsoluteUri : "";
                 Dlls[i] = link != null ? LinkFile(i, link) : i < lines.Length ? lines[i].Trim() : "";
+                int when = i + 4 < lines.Length ? Array.IndexOf(WhenNames, lines[i + 4].Trim()) : -1; // not there before v1.13
+                Whens[i] = when < 0 ? When.Start : (When)when;
             }
             int chosen;
             if (lines.Length > 0 && int.TryParse(lines[0], out chosen) && chosen >= 0 && chosen < Slots && Dlls[chosen] != "") Chosen = chosen;
@@ -54,7 +61,7 @@ static class Program
         catch { } // then only Nori is there
     }
 
-    static void SaveSlots() { try { File.WriteAllLines(SlotsFile, new[] { Chosen.ToString(), Dlls[1], Dlls[2], Links[1], Links[2] }); } catch { } }
+    static void SaveSlots() { try { File.WriteAllLines(SlotsFile, new[] { Chosen.ToString(), Dlls[1], Dlls[2], Links[1], Links[2], WhenNames[(int)Whens[1]], WhenNames[(int)Whens[2]] }); } catch { } }
 
     // null with the reason if the loader can't use this link
     internal static Uri ParseLink(string text, out string why)
@@ -647,7 +654,7 @@ static class Program
         internal string Fetching = ""; // the DLL that is coming from a link right now
         internal readonly bool[] Fresh = new bool[Slots]; // the link had another file than before, and it wasn't injected yet
         int changes; // of what is in the slots
-        internal volatile int Armed; // the slot that goes in when the game starts, 0: none
+        internal volatile int Armed; // the slot that goes in on its own at the game start or the main menu, 0: none
         int armedRound; // locked by armedLock. Each cancel or start is a new one
         readonly object armedLock = new object();
         internal float Progress = -1.0f; // of the download, below 0 if there is none
@@ -942,6 +949,7 @@ static class Program
                         if (Injecting || started < injectedAt) return; // looked before Nori was in there
                         Found = games;
                         foreach (var pid in Sent.Keys.Where(pid => !games.Exists(g => g.Pid == pid)).ToList()) Sent.Remove(pid);
+                        MenuReached();
                         // stay on the chosen one while it runs, otherwise the first one that is ready, or at least without Nori
                         if (!games.Exists(g => g.Pid == SelectedPid))
                         {
@@ -986,10 +994,35 @@ static class Program
             });
         }
 
-        // Waits for the next start of the game and puts the chosen DLL in right then
+        // For a slot that goes in at the main menu, after each look at the games
+        internal void MenuReached()
+        {
+            if (Armed == 0 || Whens[Armed] != When.Menu) return;
+            var game = Found.Find(g => g.State == GameState.Ready && !Sent.ContainsKey(g.Pid));
+            if (game != null)
+            {
+                Armed = 0;
+                SelectedPid = game.Pid;
+                StartInject();
+            }
+            else if (Found.Exists(g => g.State == GameState.Blocked || g.State == GameState.NoAccess))
+            {
+                Say(NameOf(Armed) + " stays out", Yellow); // the reason is in the log already
+                Armed = 0;
+            }
+        }
+
+        // Waits for the next start of the game, or for its main menu, and puts the chosen DLL in right then
         void Arm()
         {
             if (Chosen == 0 || !CanCheck()) return;
+            if (Whens[Chosen] == When.Menu)
+            {
+                Armed = Chosen;
+                Say(NameOf(Chosen) + " goes in when the main menu is there. keep this window open");
+                Invalidate();
+                return;
+            }
             int slot = Armed = Chosen, round;
             lock (armedLock) round = ++armedRound;
             var dll = Dlls[slot];
@@ -1045,7 +1078,7 @@ static class Program
             if (Armed == 0) return;
             lock (armedLock) armedRound++;
             Armed = 0;
-            Say("cancelled, nothing goes in when cs:go starts");
+            Say("cancelled, nothing goes in on its own");
             Invalidate();
         }
 
@@ -1148,6 +1181,17 @@ static class Program
             });
         }
 
+        // the next choice for when the DLL of the slot goes in
+        void ChangeWhen(int slot)
+        {
+            if (slot == 0 || Dlls[slot] == "") return;
+            Disarm();
+            Whens[slot] = (When)(((int)Whens[slot] + 1) % WhenNames.Length);
+            SaveSlots();
+            Say(NameOf(slot) + (Whens[slot] == When.Start ? " goes in while cs:go starts" : Whens[slot] == When.Menu ? " goes in once the main menu is there" : " goes in when you press inject at the main menu"));
+            Invalidate();
+        }
+
         // only forgets the path, the file stays where it is
         void Empty(int slot)
         {
@@ -1157,6 +1201,7 @@ static class Program
             Fresh[slot] = false;
             Say(NameOf(slot) + " is out of the slot, the file is still there");
             Dlls[slot] = Links[slot] = tried[slot] = "";
+            Whens[slot] = When.Start;
             Chosen = 0;
             SaveSlots();
             LookForDlls();
@@ -1185,11 +1230,15 @@ static class Program
             if (!HaveDll && Links[Chosen] != "") return new Status { Word = "error", Title = chosen + " isn't here", Text = "it could not be downloaded from your link.", Button = "try again", Color = Red, Click = StartUpdate };
             if (!HaveDll && Chosen != 0) return new Status { Word = "error", Title = chosen + " is gone", Text = "the file was moved or deleted. pick it again.", Button = "pick a dll", Color = Red, Click = delegate { Change(Chosen); } };
             if (!HaveDll) return new Status { Word = "error", Title = "Nori isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
+            bool atStart = Whens[Chosen] == When.Start, atMenu = Whens[Chosen] == When.Menu;
+            if (Armed != 0 && atMenu) return new Status { Word = "armed", Title = Found.Count > 0 ? "waiting for the main menu" : "start cs:go now", Text = chosen + " goes in at the main menu. keep this open.", Button = "cancel", Color = Green, Click = Disarm };
             if (Armed != 0) return new Status { Word = "armed", Title = Found.Count > 0 ? "restart cs:go now" : "start cs:go now", Text = Found.Count > 0 ? "close the game and start it again. " + chosen + " goes in by itself." : chosen + " goes in while the game starts. keep this open.", Button = "cancel", Color = Green, Click = Disarm };
-            if (game == null && Chosen != 0) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "press the button first, then start cs:go.", Button = "inject " + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
+            if (game == null && (atStart || atMenu)) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "press the button first, then start cs:go.", Button = "inject " + chosen.ToLower() + (atStart ? " at game start" : " at main menu"), Color = FgStrong, Click = Arm };
             if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
-            if (Chosen != 0 && !Sent.ContainsKey(game.Pid) && (game.State == GameState.Ready || game.State == GameState.Starting))
-                return new Status { Word = game.State == GameState.Ready ? "ready" : "waiting", Title = "restart cs:go for this one", Text = "most cheats have to go in early. press the button, then restart cs:go.", Button = "inject " + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
+            if (atStart && !Sent.ContainsKey(game.Pid) && (game.State == GameState.Ready || game.State == GameState.Starting))
+                return new Status { Word = game.State == GameState.Ready ? "ready" : "waiting", Title = "restart cs:go for this one", Text = "it goes in at the start. press the button, then restart cs:go.", Button = "inject " + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
+            if (atMenu && !Sent.ContainsKey(game.Pid) && game.State == GameState.Starting)
+                return new Status { Word = "waiting", Title = "cs:go is starting", Text = "press the button, then it goes in at the main menu.", Button = "inject " + chosen.ToLower() + " at main menu", Color = FgStrong, Click = Arm };
             switch (game.State)
             {
                 case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = Sent.ContainsKey(game.Pid) ? Short(Sent[game.Pid], 20) + " is in already. go on only if you unloaded it." : "press inject to load " + chosen + " into the game.", Button = "inject " + chosen.ToLower(), Color = FgStrong, Click = StartInject };
@@ -1213,10 +1262,13 @@ static class Program
         static Rectangle SlotAt(int index) { return new Rectangle(SlotsBox.X + 12 + index * 223, SlotsBox.Y + 16, 214, 62); }
         static Rectangle ChangeAt(int index) { var card = SlotAt(index); return new Rectangle(card.Right - 70, card.Y + 30, 64, 26); }
 
+        static readonly Rectangle WhenBox = new Rectangle(InfoBox.X + 10, InfoBox.Y + 93, InfoBox.Width - 20, 28); // the last row
+        bool OnWhen() { return Chosen != 0 && WhenBox.Contains(mouse); }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             mouse = At(e);
-            bool hand = (Button.Contains(mouse) && Now().Click != null) || (CheckButton.Contains(mouse) && CanCheck());
+            bool hand = (Button.Contains(mouse) && Now().Click != null) || (CheckButton.Contains(mouse) && CanCheck()) || OnWhen();
             for (int i = 0; i < Slots; i++) hand = hand || (SlotAt(i).Contains(mouse) && i != Chosen) || (i != 0 && ChangeAt(i).Contains(mouse));
             for (int i = FirstShown(); i <= LastShown(); i++) hand = hand || (CardAt(i).Contains(mouse) && Found[i].Pid != SelectedPid);
             Cursor = hand ? Cursors.Hand : Cursors.Default;
@@ -1243,7 +1295,8 @@ static class Program
             if (CloseBox.Contains(mouse)) { Close(); return; }
             if (MinBox.Contains(mouse)) { WindowState = FormWindowState.Minimized; return; }
             if (onButton && Button.Contains(mouse)) { Press(); return; }
-            if (onCheck && CheckButton.Contains(mouse)) { if (CanInjectNow()) StartInject(); else StartUpdate(); return; }
+            if (onCheck && CheckButton.Contains(mouse)) { StartUpdate(); return; }
+            if (OnWhen()) { ChangeWhen(Chosen); return; }
             for (int i = 0; i < Slots; i++)
             {
                 if (i != 0 && ChangeAt(i).Contains(mouse)) { Change(i); return; }
@@ -1251,13 +1304,6 @@ static class Program
             }
             for (int i = FirstShown(), last = LastShown(); i <= last; i++)
                 if (CardAt(i).Contains(mouse)) { SelectedPid = Found[i].Pid; return; }
-        }
-
-        // an own DLL can still go into the game that is running, with the small button
-        bool CanInjectNow()
-        {
-            var game = Selected();
-            return Chosen != 0 && HaveDll && CanCheck() && game != null && game.State == GameState.Ready && !Sent.ContainsKey(game.Pid);
         }
 
         bool CanCheck() { return !Updating && !Injecting && Armed == 0; }
@@ -1285,6 +1331,7 @@ static class Program
             else if (key == Keys.Up) Choose(-1);
             else if (key == Keys.Right) Step(1);
             else if (key == Keys.Left) Step(-1);
+            else if (key == Keys.Tab) ChangeWhen(Chosen);
             else if (key == Keys.Delete) Empty(Chosen);
             else return base.ProcessCmdKey(ref message, key);
             return true;
@@ -1401,7 +1448,7 @@ static class Program
                 Panel(g, card, chosen ? color : card.Contains(mouse) ? CardOver : Card, chosen ? color : Edge);
                 Fill(g, new Rectangle(card.X + 14, card.Y + 13, 4, card.Height - 26), chosen ? Ink : empty ? Edge : color);
                 Put(g, empty ? "empty slot" : Short(NameOf(i).ToLower(), 16), card.X + 30, card.Y + 10, chosen ? Ink : empty ? FgDim : FgStrong, bold);
-                var text = empty ? "pick a dll or link" : loaded ? "in the game" : Here[i] ? i == 0 ? "updates itself" : Fresh[i] ? "new from link" : Links[i] != "" ? "from your link" : "your own dll" : Links[i] != "" ? Updating ? "on its way" : "not here yet" : i != 0 ? "file is gone" : Updating ? "on its way" : "not here yet";
+                var text = empty ? "pick a dll or link" : loaded ? "in the game" : Here[i] ? i == 0 ? "updates itself" : Fresh[i] ? "new from link" : Whens[i] == When.Hand ? "by hand" : "at " + WhenNames[(int)Whens[i]] : Links[i] != "" ? Updating ? "on its way" : "not here yet" : i != 0 ? "file is gone" : Updating ? "on its way" : "not here yet";
                 Put(g, text, card.X + 30, card.Y + 31, chosen ? Grey(50) : loaded ? FgStrong : empty ? FgFaint : FgDim);
                 var mark = empty ? "[+]" : chosen ? "[x]" : "[ ]";
                 Put(g, mark, card.Right - 14 - Wide(g, mark, bold), card.Y + 10, chosen ? Ink : FgFaint, bold);
@@ -1448,7 +1495,8 @@ static class Program
                 Row(g, 0, "file", NameOf(Chosen), Fg);
                 Row(g, 1, "status", Here[Chosen] ? Fresh[Chosen] ? "new file" : "found" : Links[Chosen] == "" ? "gone" : Updating ? "on its way" : "not here", Here[Chosen] ? Fresh[Chosen] ? Yellow : Green : Links[Chosen] != "" && Updating ? Yellow : Red);
                 Row(g, 2, "updates", Links[Chosen] != "" ? "from link" : "by you", Fg);
-                Row(g, 3, "loader", "v" + OwnVersion.ToString(2), Fg);
+                if (OnWhen()) Panel(g, WhenBox, CardOver, Edge);
+                Row(g, 3, "goes in", "[" + WhenNames[(int)Whens[Chosen]] + "]", FgStrong);
                 return;
             }
             Box(g, InfoBox, "Nori");
@@ -1510,7 +1558,7 @@ static class Program
             }
             Put(g, now.Button, Button.X + (Button.Width - Wide(g, now.Button, bold)) / 2, Button.Y + 9, now.Click != null ? Ink : FgFaint, bold);
 
-            var check = CanInjectNow() ? "inject now" : "check for updates";
+            const string check = "check for updates";
             Panel(g, CheckButton, CanCheck() && CheckButton.Contains(mouse) ? CardOver : Card, Edge);
             Put(g, check, CheckButton.X + (CheckButton.Width - Wide(g, check, bold)) / 2, CheckButton.Y + 9, CanCheck() ? FgStrong : FgFaint, bold);
         }
@@ -1555,7 +1603,7 @@ static class Program
             if (now.Click != null) hints.AddRange(new[] { now.Button.StartsWith("inject") ? "inject" : now.Button, "enter" });
             if (CanCheck()) hints.AddRange(new[] { "update", "f5" });
             if (Dlls[1] != "" || Dlls[2] != "") hints.AddRange(new[] { "pick", "\u2190\u2192" });
-            if (Chosen != 0) hints.AddRange(new[] { "clear slot", "del" });
+            if (Chosen != 0) hints.AddRange(new[] { "clear", "del", "when", "tab" });
             if (Found.Count > 1) hints.AddRange(new[] { "game", "\u2191\u2193" });
             for (int i = 0; i < hints.Count; i++)
             {
