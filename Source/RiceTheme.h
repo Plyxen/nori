@@ -4,7 +4,6 @@
 #include <vector>
 
 #include "imgui/imgui.h"
-#include "Brand.h"
 
 // The look of discord-rice / steam-rice: greyscale, tiled panes split by 1px lines, monospace,
 // a solid light bar for the selection. Drawing only, no feature logic in here.
@@ -17,7 +16,7 @@ namespace rice
     constexpr ImU32 fg = grey(214);       // text
     constexpr ImU32 fgDim = grey(163);
     constexpr ImU32 fgFaint = grey(128);
-    inline const ImU32 bar = brand::bar; // selected row
+    constexpr ImU32 bar = grey(214);      // selected row
     constexpr ImU32 line = grey(255, 31); // between panes
     constexpr ImU32 border = grey(255, 51);
     constexpr ImU32 hover = grey(255, 15);
