@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.11.0.0")]
-[assembly: AssemblyFileVersion("1.11.0.0")]
+[assembly: AssemblyVersion("1.12.0.0")]
+[assembly: AssemblyFileVersion("1.12.0.0")]
 
 static class Program
 {
@@ -1185,12 +1185,14 @@ static class Program
             if (!HaveDll && Links[Chosen] != "") return new Status { Word = "error", Title = chosen + " isn't here", Text = "it could not be downloaded from your link.", Button = "try again", Color = Red, Click = StartUpdate };
             if (!HaveDll && Chosen != 0) return new Status { Word = "error", Title = chosen + " is gone", Text = "the file was moved or deleted. pick it again.", Button = "pick a dll", Color = Red, Click = delegate { Change(Chosen); } };
             if (!HaveDll) return new Status { Word = "error", Title = "Nori isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
-            if (Armed != 0) return new Status { Word = "armed", Title = "start cs:go now", Text = chosen + " goes in while the game starts. keep this open.", Button = "cancel", Color = Green, Click = Disarm };
+            if (Armed != 0) return new Status { Word = "armed", Title = Found.Count > 0 ? "restart cs:go now" : "start cs:go now", Text = Found.Count > 0 ? "close the game and start it again. " + chosen + " goes in by itself." : chosen + " goes in while the game starts. keep this open.", Button = "cancel", Color = Green, Click = Disarm };
             if (game == null && Chosen != 0) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "press the button first, then start cs:go.", Button = "inject " + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
             if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
+            if (Chosen != 0 && !Sent.ContainsKey(game.Pid) && (game.State == GameState.Ready || game.State == GameState.Starting))
+                return new Status { Word = game.State == GameState.Ready ? "ready" : "waiting", Title = "restart cs:go for this one", Text = "most cheats have to go in early. press the button, then restart cs:go.", Button = "inject " + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
             switch (game.State)
             {
-                case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = Sent.ContainsKey(game.Pid) ? Short(Sent[game.Pid], 20) + " is in already. go on only if you unloaded it." : Chosen != 0 ? "if it shows an error: close cs:go, then inject at game start." : "press inject to load " + chosen + " into the game.", Button = "inject " + chosen.ToLower(), Color = FgStrong, Click = StartInject };
+                case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = Sent.ContainsKey(game.Pid) ? Short(Sent[game.Pid], 20) + " is in already. go on only if you unloaded it." : "press inject to load " + chosen + " into the game.", Button = "inject " + chosen.ToLower(), Color = FgStrong, Click = StartInject };
                 case GameState.Blocked: return new Status { Word = "blocked", Title = "cs:go won't let " + chosen + " in", Text = "its launch options need " + LaunchOption + ".", Button = "copy the option", Color = Yellow, Click = CopyLaunchOption };
                 case GameState.Loaded: return new Status { Word = "loaded", Title = Short(game.Build, 20) + " is loaded", Text = game.Build != NameOf(Chosen) ? "unhook it or restart the game first, then inject " + chosen + "." : Chosen == 0 ? "you can close this window. insert opens the menu in the game." : "you can close this window.", Button = "injected", Color = FgStrong };
                 case GameState.NoAccess: return new Status { Word = "error", Title = "no access to cs:go", Text = "the game runs as administrator, so start the loader like that too.", Button = "inject", Color = Red };
@@ -1241,7 +1243,7 @@ static class Program
             if (CloseBox.Contains(mouse)) { Close(); return; }
             if (MinBox.Contains(mouse)) { WindowState = FormWindowState.Minimized; return; }
             if (onButton && Button.Contains(mouse)) { Press(); return; }
-            if (onCheck && CheckButton.Contains(mouse)) { StartUpdate(); return; }
+            if (onCheck && CheckButton.Contains(mouse)) { if (CanInjectNow()) StartInject(); else StartUpdate(); return; }
             for (int i = 0; i < Slots; i++)
             {
                 if (i != 0 && ChangeAt(i).Contains(mouse)) { Change(i); return; }
@@ -1249,6 +1251,13 @@ static class Program
             }
             for (int i = FirstShown(), last = LastShown(); i <= last; i++)
                 if (CardAt(i).Contains(mouse)) { SelectedPid = Found[i].Pid; return; }
+        }
+
+        // an own DLL can still go into the game that is running, with the small button
+        bool CanInjectNow()
+        {
+            var game = Selected();
+            return Chosen != 0 && HaveDll && CanCheck() && game != null && game.State == GameState.Ready && !Sent.ContainsKey(game.Pid);
         }
 
         bool CanCheck() { return !Updating && !Injecting && Armed == 0; }
@@ -1501,7 +1510,7 @@ static class Program
             }
             Put(g, now.Button, Button.X + (Button.Width - Wide(g, now.Button, bold)) / 2, Button.Y + 9, now.Click != null ? Ink : FgFaint, bold);
 
-            const string check = "check for updates";
+            var check = CanInjectNow() ? "inject now" : "check for updates";
             Panel(g, CheckButton, CanCheck() && CheckButton.Contains(mouse) ? CardOver : Card, Edge);
             Put(g, check, CheckButton.X + (CheckButton.Width - Wide(g, check, bold)) / 2, CheckButton.Y + 9, CanCheck() ? FgStrong : FgFaint, bold);
         }
