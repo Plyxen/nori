@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.14.0.0")]
-[assembly: AssemblyFileVersion("1.14.0.0")]
+[assembly: AssemblyVersion("1.15.0.0")]
+[assembly: AssemblyFileVersion("1.15.0.0")]
 
 static class Program
 {
@@ -1020,6 +1020,7 @@ static class Program
             {
                 Armed = Chosen;
                 Say(NameOf(Chosen) + " goes in when the main menu is there. keep this window open");
+                if (GamePids().Count == 0 && !StartGame()) Say("could not start cs:go through steam, start it yourself now", Yellow);
                 Invalidate();
                 return;
             }
@@ -1027,11 +1028,19 @@ static class Program
             lock (armedLock) round = ++armedRound;
             var dll = Dlls[slot];
             var build = NameOf(slot);
-            var running = GamePids(); // too late for these
-            Say(build + " goes in when cs:go starts. start the game now and keep this window open");
+            var running = GamePids(); // too late for these: the game is closed and started again
+            Say(build + " goes in when cs:go starts. the loader starts cs:go itself, keep this window open");
             Invalidate();
             InBackground(delegate
             {
+                // start the game by itself: close a running one first, then launch it through steam
+                foreach (var old in running)
+                {
+                    try { using (var proc = Process.GetProcessById(old)) { if (!proc.CloseMainWindow()) proc.Kill(); } }
+                    catch { }
+                }
+                for (int i = 0; i < 80 && running.Exists(pid => GamePids().Contains(pid)); i++) Thread.Sleep(100);
+                if (!StartGame()) Say("could not start cs:go through steam, start it yourself now", Yellow);
                 for (; !closing; Thread.Sleep(50))
                 {
                     lock (armedLock) if (armedRound != round) return;
@@ -1232,11 +1241,11 @@ static class Program
             if (!HaveDll) return new Status { Word = "error", Title = "Nori isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
             bool atStart = Whens[Chosen] == When.Start || Whens[Chosen] == When.Map, atMenu = Whens[Chosen] == When.Menu, atMap = Whens[Chosen] == When.Map;
             if (Armed != 0 && atMenu) return new Status { Word = "armed", Title = Found.Count > 0 ? "waiting for the main menu" : "start cs:go now", Text = chosen + " goes in at the main menu. keep this open.", Button = "cancel", Color = Green, Click = Disarm };
-            if (Armed != 0) return new Status { Word = "armed", Title = Found.Count > 0 ? "restart cs:go now" : "start cs:go now", Text = Found.Count > 0 ? "close the game and start it again. " + chosen + " goes in by itself." : chosen + " goes in while the game starts. keep this open.", Button = "cancel", Color = Green, Click = Disarm };
-            if (game == null && (atStart || atMenu)) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "press the button first, then start cs:go.", Button = (atMap ? "manual map " : "inject ") + chosen.ToLower() + (atStart ? " at game start" : " at main menu"), Color = FgStrong, Click = Arm };
+            if (Armed != 0) return new Status { Word = "armed", Title = Found.Count > 0 ? "restart cs:go now" : "start cs:go now", Text = Found.Count > 0 ? "the loader closes cs:go and starts it again. " + chosen + " goes in by itself." : chosen + " goes in while the game starts. the loader starts it, keep this open.", Button = "cancel", Color = Green, Click = Disarm };
+            if (game == null && (atStart || atMenu)) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "press the button, the loader starts cs:go itself.", Button = (atMap ? "manual map " : "inject ") + chosen.ToLower() + (atStart ? " at game start" : " at main menu"), Color = FgStrong, Click = Arm };
             if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
             if (atStart && !Sent.ContainsKey(game.Pid) && (game.State == GameState.Ready || game.State == GameState.Starting))
-                return new Status { Word = game.State == GameState.Ready ? "ready" : "waiting", Title = "restart cs:go for this one", Text = "it goes in at the start. press the button, then restart cs:go.", Button = (atMap ? "manual map " : "inject ") + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
+                return new Status { Word = game.State == GameState.Ready ? "ready" : "waiting", Title = "restart cs:go for this one", Text = "it goes in at the start. the loader closes cs:go and starts it again.", Button = (atMap ? "manual map " : "inject ") + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
             if (atMenu && !Sent.ContainsKey(game.Pid) && game.State == GameState.Starting)
                 return new Status { Word = "waiting", Title = "cs:go is starting", Text = "press the button, then it goes in at the main menu.", Button = "inject " + chosen.ToLower() + " at main menu", Color = FgStrong, Click = Arm };
             switch (game.State)
@@ -1720,6 +1729,17 @@ static class Program
 
     [DllImport("user32.dll")]
     static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    // Starts cs:go through Steam, so the launch options (-insecure) count
+    static bool StartGame()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("steam://rungameid/730") { UseShellExecute = true });
+            return true;
+        }
+        catch { return false; }
+    }
 
     // Nori finishes loading when the game's window gets its next message. In the background that can take until
     // somebody clicks into the game, so it gets a few empty ones.
