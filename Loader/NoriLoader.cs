@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.5.1.0")]
-[assembly: AssemblyFileVersion("1.5.1.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 static class Program
 {
@@ -75,6 +75,7 @@ static class Program
         public int Pid;
         public string Folder = "";
         public GameState State;
+        public string Build = ""; // which one of ours is in there, only if it is loaded
     }
 
     // Nori looks for the game's code and window as soon as it is loaded, so the game has to be done starting.
@@ -83,19 +84,25 @@ static class Program
     static readonly TimeSpan WithoutBrowser = TimeSpan.FromSeconds(20);
     static readonly Dictionary<int, DateTime> almostReadySince = new Dictionary<int, DateTime>(); // only for the thread that looks for games
 
-    static bool IsNori(string module) { return Regex.IsMatch(module, @"(nori|gamesense|neverlose).*\.dll$", RegexOptions.IgnoreCase); }
+    // Which one of our builds is this file? "" if none
+    internal static string BuildOf(string module)
+    {
+        foreach (var product in Products)
+            if (Regex.IsMatch(module, product + @".*\.dll$", RegexOptions.IgnoreCase)) return product;
+        return "";
+    }
 
     // Loading it twice would keep the DLL in the game after unhooking
-    static bool HasNori(int pid)
+    static string LoadedBuild(int pid)
     {
         try
         {
             using (var process = Process.GetProcessById(pid))
                 foreach (ProcessModule m in process.Modules)
-                    if (IsNori(m.ModuleName)) return true;
+                    if (BuildOf(m.ModuleName) != "") return BuildOf(m.ModuleName);
         }
         catch { } // closed or not readable, injecting says why
-        return false;
+        return "";
     }
 
     // Without this the game checks every DLL before it loads it and refuses Nori. -allow_third_party_software sounds right,
@@ -148,7 +155,9 @@ static class Program
                 client = client || name == "client.dll";
                 engine = engine || name == "engine.dll";
                 browser = browser || name == "serverbrowser.dll";
-                if (IsNori(name)) game.State = GameState.Loaded;
+                if (BuildOf(name) == "") continue;
+                game.State = GameState.Loaded;
+                game.Build = BuildOf(name);
             }
             if (game.State == GameState.Loaded) return game;
 
@@ -186,7 +195,7 @@ static class Program
     {
         var games = FindGames();
         if (games.Count == 0) Console.WriteLine("csgo.exe is not running.");
-        foreach (var game in games) Console.WriteLine("csgo.exe pid " + game.Pid + " in \"" + game.Folder + "\": " + game.State + (game.State == GameState.Blocked ? ", started without " + LaunchOption : ""));
+        foreach (var game in games) Console.WriteLine("csgo.exe pid " + game.Pid + " in \"" + game.Folder + "\": " + game.State + (game.State == GameState.Loaded ? " (" + game.Build + ")" : "") + (game.State == GameState.Blocked ? ", started without " + LaunchOption : ""));
     }
 
     static string Token()
@@ -408,7 +417,8 @@ static class Program
         // Windows keeps the old file under such a name if a game still uses it while it is replaced
         try
         {
-            foreach (var old in Directory.GetFiles(Dir, "*.dll~RF*.TMP")) TryDelete(old);
+            foreach (var product in Products)
+                foreach (var old in Directory.GetFiles(Dir, product + ".dll~RF*.TMP")) TryDelete(old);
         }
         catch { }
 
@@ -483,6 +493,7 @@ static class Program
         internal int SelectedPid;
         internal string Installed = "", Newest = "";
         internal bool Updating, Injecting, HaveDll;
+        internal string InjectingBuild = "";
         internal float Progress = -1.0f; // of the download, below 0 if there is none
 
         readonly float scale;
@@ -740,7 +751,7 @@ static class Program
                         if (game.State == GameState.Ready) Say(before == GameState.Loaded ? "it was unhooked from " + game.Pid : game.Pid + " is ready");
                         if (game.State == GameState.Blocked) Say(game.Pid + " was started without " + LaunchOption + ", so it won't load anything", Yellow);
                         if (game.State == GameState.NoAccess) Say("can't look into " + game.Pid + ". if the game runs as administrator, start the loader as administrator too", Yellow);
-                        if (game.State == GameState.Loaded && !known) Say("already in " + game.Pid);
+                        if (game.State == GameState.Loaded && !known) Say(game.Build + " is already in " + game.Pid);
                     }
                     foreach (var pid in seen.Keys)
                         if (!games.Exists(g => g.Pid == pid)) Say("csgo.exe " + pid + " was closed");
@@ -770,13 +781,15 @@ static class Program
             Injecting = true;
             Invalidate();
             int pid = game.Pid;
-            Say("injecting " + Program.SelectedProduct() + (Installed != "" ? " " + Installed : "") + " into " + pid);
+            var build = InjectingBuild = Program.SelectedProduct(); // another one can be picked while this one loads
+            Say("injecting " + build + (Installed != "" ? " " + Installed : "") + " into " + pid);
             InBackground(delegate
             {
                 string error;
                 bool ok = false;
-                if (HasNori(pid)) error = "a build is already in there, unhook it first";
-                else ok = Inject(pid, Program.ProductPath(Program.SelectedProduct()), out error);
+                var loaded = LoadedBuild(pid);
+                if (loaded != "") error = loaded + " is already in there, unhook it first";
+                else ok = Inject(pid, Program.ProductPath(build), out error);
                 if (ok) WakeUp(pid);
                 if (ok) Say("done. insert opens the menu", Green);
                 else Say("injecting failed: " + error, Red);
@@ -785,7 +798,7 @@ static class Program
                     Injecting = false;
                     injectedAt = DateTime.UtcNow;
                     var now = Found.Find(g => g.Pid == pid);
-                    if (ok && now != null) now.State = GameState.Loaded; // the next look only comes in a second
+                    if (ok && now != null) { now.State = GameState.Loaded; now.Build = build; } // the next look only comes in a second
                 });
             });
         }
@@ -818,14 +831,14 @@ static class Program
                     : new Status { Word = "busy", Title = "looking for updates", Text = "this only takes a moment.", Button = "please wait", Color = FgStrong };
             var game = Selected();
             var chosen = Program.SelectedProduct();
-            if (Injecting) return new Status { Word = "busy", Title = "injecting " + chosen, Text = "the game can stand still for a second.", Button = "please wait", Color = FgStrong };
+            if (Injecting) return new Status { Word = "busy", Title = "injecting " + InjectingBuild, Text = "the game can stand still for a second.", Button = "please wait", Color = FgStrong };
             if (!HaveDll) return new Status { Word = "error", Title = Program.SelectedProduct() + " isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
             if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
             switch (game.State)
             {
                 case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = "press inject to load " + chosen + " into the game.", Button = "inject", Color = FgStrong, Click = StartInject };
                 case GameState.Blocked: return new Status { Word = "blocked", Title = "cs:go won't let " + chosen + " in", Text = "its launch options need " + LaunchOption + ".", Button = "copy the option", Color = Yellow, Click = CopyLaunchOption };
-                case GameState.Loaded: return new Status { Word = "loaded", Title = chosen + " is loaded", Text = "you can close this window. insert opens the menu in the game.", Button = "injected", Color = FgStrong };
+                case GameState.Loaded: return new Status { Word = "loaded", Title = game.Build + " is loaded", Text = game.Build == chosen ? "you can close this window. insert opens the menu in the game." : "unhook it in the menu of the game first, then inject " + chosen + ".", Button = "injected", Color = FgStrong };
                 case GameState.NoAccess: return new Status { Word = "error", Title = "no access to cs:go", Text = "the game runs as administrator, so start the loader like that too.", Button = "inject", Color = Red };
                 default: return new Status { Word = "waiting", Title = "cs:go is starting", Text = "you can inject once the main menu is there.", Button = "inject", Color = FgStrong };
             }
@@ -997,12 +1010,12 @@ static class Program
             g.SmoothingMode = SmoothingMode.None;
         }
 
-        string StateText(GameState state, out Color color)
+        static string StateText(Game game, out Color color)
         {
-            switch (state)
+            switch (game.State)
             {
                 case GameState.Ready: color = Green; return "main menu reached, ready";
-                case GameState.Loaded: color = FgStrong; return Program.SelectedProduct() + " is loaded";
+                case GameState.Loaded: color = FgStrong; return game.Build + " is loaded";
                 case GameState.Blocked: color = Yellow; return "launch option missing";
                 case GameState.NoAccess: color = Red; return "no access";
                 default: color = Yellow; return "still starting";
@@ -1027,7 +1040,7 @@ static class Program
                 Put(g, "csgo.exe", card.X + 14, card.Y + 4, chosen ? Ink : FgStrong, bold);
                 Put(g, Short("pid " + game.Pid + (game.Folder != "" ? ", " + game.Folder : ""), 32), card.X + 14 + Wide(g, "csgo.exe  ", bold), card.Y + 4, chosen ? InkDim : FgFaint);
                 Color color;
-                var state = StateText(game.State, out color);
+                var state = StateText(game, out color);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 // the colors are too pale for the light card, they are darker there
                 Disc(g, card.X + 18, card.Y + 34, 4, chosen ? game.State == GameState.Loaded ? Ink : Color.FromArgb(color.R * 6 / 10, color.G * 6 / 10, color.B * 6 / 10) : color);

@@ -39,7 +39,7 @@ It is meant for legacy community servers without VAC. Loading it on a server wit
 
 1. Download [`NoriLoader.exe`](https://github.com/Plyxen/nori/releases/latest/download/NoriLoader.exe).
 2. In Steam, right-click the game, open **Properties** and put `-insecure` at the start of the **launch options**, with a space after it. At the end it can get lost: Steam cuts them off after 256 characters. Without it the game refuses to load Nori. With it you can only join servers without VAC. If the game is already open, restart it.
-3. Start the loader, before or after the game. It downloads all builds of the newest release (Nori, GameSense, Neverlose) and the buttons next to **inject** pick which one goes into the game. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases) and downloads it as `Nori.dll` if it is new. The game shows up in the window on its own, press **inject** once it is ready. While it is open it looks for a new version every 5 minutes, **check for updates** (`F5`) looks right away. The loader updates itself the same way. `NoriLoader.exe --check` only prints what it sees.
+3. Start the loader, before or after the game. It looks for the newest version in the [releases](https://github.com/Plyxen/nori/releases) and downloads it if it is new. The buttons **nori**, **gamesense** and **neverlose** next to **inject** pick which build goes into the game: all three are Nori with the same features and the same configs, only the name and the colour of the selection differ. They are not the cheats of that name. The game shows up in the window on its own, press **inject** once it is ready. While it is open it looks for a new version every 5 minutes, **check for updates** (`F5`) looks right away. The loader updates itself the same way. `NoriLoader.exe --check` only prints what it sees.
 4. In the game, `INSERT` opens the menu. Rest the mouse on a setting to read what it does.
 
 To load a new version, unhook Nori in the menu and press **inject** again. The game can stay open.
@@ -129,9 +129,11 @@ Open `Osiris.sln` with Visual Studio 2022 (Release, x86). The project file names
 MSBuild Osiris.sln -p:Configuration=Release -p:Platform=x86 -p:PlatformToolset=v143 -p:TargetName=Nori_v0928 -m
 ```
 
+The builds with another name need `NORI_PRODUCT` (see `Source/Brand.h`), for example with `set CL=/DNORI_PRODUCT=1` for GameSense or `2` for Neverlose, and their own `TargetName` and `IntDir`.
+
 The loader, in the `Loader` folder: `csc /optimize+ /platform:x86 /target:winexe /win32icon:nori.ico /resource:wallpaper.jpg /resource:iosevka-400.ttf /resource:iosevka-600.ttf /resource:logo.png /resource:mark.png /resource:kanji.png /resource:bowl.png /out:NoriLoader.exe NoriLoader.cs`
 
-For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.31` and attach the DLL (`Nori_v0931.dll`), the configs and `NoriLoader.exe`. The loader takes the newest release by itself. If the loader changed, raise its version at the top of `NoriLoader.cs`: the ones already out there only replace themselves with a higher version.
+For a release, set the version in `Source/Version.h`, make a new tag such as `v0.9.31` and attach the three DLLs (`Nori_v0931.dll`, `GameSense_v0931.dll`, `Neverlose_v0931.dll`), the configs and `NoriLoader.exe`. The loader takes the newest release by itself. If the loader changed, raise its version at the top of `NoriLoader.cs`: the ones already out there only replace themselves with a higher version.
 
 ## Credits
 
