@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.15.0.0")]
-[assembly: AssemblyFileVersion("1.15.0.0")]
+[assembly: AssemblyVersion("1.16.0.0")]
+[assembly: AssemblyFileVersion("1.16.0.0")]
 
 static class Program
 {
@@ -1735,7 +1735,7 @@ static class Program
     {
         try
         {
-            Process.Start(new ProcessStartInfo("steam://rungameid/730") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("steam://rungameid/4465480") { UseShellExecute = true }); // Counter-Strike: Global Offensive (legacy app), not 730 (that is cs2)
             return true;
         }
         catch { return false; }
