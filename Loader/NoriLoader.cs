@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.17.0.0")]
-[assembly: AssemblyFileVersion("1.17.0.0")]
+[assembly: AssemblyVersion("1.18.0.0")]
+[assembly: AssemblyFileVersion("1.18.0.0")]
 
 static class Program
 {
@@ -1855,6 +1855,12 @@ static class Program
         return finished;
     }
 
+    static void MapLog(string line)
+    {
+        try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mapsteps.txt"), DateTime.Now.ToString("HH:mm:ss.fff") + " " + line + "\r\n"); }
+        catch { }
+    }
+
     // Manual mapping: the DLL is put into the game's memory by hand (headers, sections, relocations, imports,
     // TLS data/callbacks, DllMain), it never shows up in the game's module list. Only for 32-bit DLLs into 32-bit csgo.
     static bool ManualMap(int pid, string dllFile, out string err)
@@ -1892,6 +1898,7 @@ static class Program
                 Thread.Sleep(500);
             }
             if (remote == IntPtr.Zero) { err = "VirtualAllocEx error " + Marshal.GetLastWin32Error(); return false; }
+            MapLog("allocated at 0x" + remote.ToInt32().ToString("x") + " for pid " + pid + " (" + Path.GetFileName(dllFile) + ")");
 
             IntPtr w;
             var headers = new byte[sizeOfHeaders];
@@ -1899,10 +1906,12 @@ static class Program
             if (!WriteProcessMemory(h, remote, headers, (uint)headers.Length, out w)) { err = "WriteProcessMemory headers error " + Marshal.GetLastWin32Error(); return false; }
 
             int secTable = opt + optSize;
+            var secVa = new List<uint>(); var secSpan = new List<uint>(); var secRaw = new List<uint>();
             for (int i = 0; i < sections; i++)
             {
                 int sc = secTable + i * 40;
                 uint vsize = U32(file, sc + 8), va = U32(file, sc + 12), rawSize = U32(file, sc + 16), rawPtr = U32(file, sc + 20);
+                secVa.Add(va); secSpan.Add(vsize == 0 ? rawSize : vsize); secRaw.Add(rawPtr);
                 uint size = Math.Min(vsize == 0 ? rawSize : vsize, rawSize);
                 if (size == 0 || va == 0 || rawPtr + size > file.Length) continue;
                 var data = new byte[size];
@@ -1910,29 +1919,42 @@ static class Program
                 if (!WriteProcessMemory(h, remote + (int)va, data, size, out w)) { err = "WriteProcessMemory section error " + Marshal.GetLastWin32Error(); return false; }
             }
 
-            // base relocations (HIGHLOW), only needed when it did not land where it wanted
+            // base relocations (HIGHLOW), only needed when it did not land where it wanted.
+            // The relocation table is an RVA, so it has to be turned into a file offset through the sections
             int delta = remote.ToInt32() - (int)imageBase;
             if (delta != 0)
             {
-                int p = (int)U32(file, dd + 5 * 8), end = p + (int)U32(file, dd + 5 * 8 + 4);
-                var r = new byte[4];
-                while (p > 0 && p + 8 <= end && p + 8 <= file.Length)
+                uint relocRva = U32(file, dd + 5 * 8), relocSize = U32(file, dd + 5 * 8 + 4);
+                int relocOff = -1;
+                for (int i = 0; i < secVa.Count; i++)
+                    if (relocRva >= secVa[i] && relocRva < secVa[i] + secSpan[i])
+                        relocOff = (int)(secRaw[i] + (relocRva - secVa[i]));
+                if (relocOff >= 0 && relocOff + (long)relocSize <= file.Length)
                 {
-                    uint pageRva = U32(file, p), blockSize = U32(file, p + 4);
-                    if (blockSize < 8 || p + blockSize > end) break;
-                    for (int q = p + 8; q + 2 <= p + blockSize; q += 2)
+                    int p = relocOff, end = relocOff + (int)relocSize, moved = 0;
+                    var r = new byte[4];
+                    while (p + 8 <= end)
                     {
-                        int entry = (int)U16(file, q);
-                        if ((entry >> 12) != 3) continue;
-                        IntPtr at = remote + (int)pageRva + (entry & 0xFFF);
-                        if (!ReadRemote(h, at, r)) continue;
-                        BitConverter.GetBytes(BitConverter.ToInt32(r, 0) + delta).CopyTo(r, 0);
-                        WriteProcessMemory(h, at, r, 4, out w);
+                        uint pageRva = U32(file, p), blockSize = U32(file, p + 4);
+                        if (blockSize < 8 || p + (int)blockSize > end) break;
+                        for (int q = p + 8; q + 2 <= p + (int)blockSize; q += 2)
+                        {
+                            int entry = (int)U16(file, q);
+                            if ((entry >> 12) != 3) continue;
+                            IntPtr at = remote + (int)pageRva + (entry & 0xFFF);
+                            if (!ReadRemote(h, at, r)) continue;
+                            BitConverter.GetBytes(BitConverter.ToInt32(r, 0) + delta).CopyTo(r, 0);
+                            WriteProcessMemory(h, at, r, 4, out w);
+                            moved++;
+                        }
+                        p += (int)blockSize;
                     }
-                    p += (int)blockSize;
+                    MapLog("relocations applied: " + moved);
                 }
+                else MapLog("relocation table not found! rva 0x" + relocRva.ToString("x"));
             }
 
+            MapLog("headers, sections and relocations written (delta " + delta + ")");
             // imports: the loader loads the needed modules and looks the functions up, the addresses are the same in both processes
             if (importRva != 0)
             {
@@ -1962,6 +1984,7 @@ static class Program
                 }
             }
 
+            MapLog("imports done");
             // TLS: the CRT has a TLS directory (data, index, callbacks). Give every thread its own TLS data
             // and slot, then run the TLS callbacks before DllMain
             int tlsIndex = -1;
@@ -1973,6 +1996,7 @@ static class Program
                 {
                     uint rawStart = BitConverter.ToUInt32(t, 0), rawEnd = BitConverter.ToUInt32(t, 4), addrIndex = BitConverter.ToUInt32(t, 8), addrCb = BitConverter.ToUInt32(t, 12), zeroFill = BitConverter.ToUInt32(t, 16);
                     int rawSize = (int)(rawEnd - rawStart);
+                    MapLog("tls dir raw 0x" + rawStart.ToString("x") + "-0x" + rawEnd.ToString("x") + " index ptr 0x" + addrIndex.ToString("x") + " callbacks 0x" + addrCb.ToString("x"));
                     if (rawSize >= 0 && rawSize < 0x1000)
                     {
                         tlsIndex = 64; // well past the TLS slots the loader uses
@@ -1991,9 +2015,11 @@ static class Program
                                 var cp = new byte[4];
                                 if (!ReadRemote(h, new IntPtr((int)addrCb + ci * 4), cp)) break;
                                 int cb = BitConverter.ToInt32(cp, 0);
+                                MapLog("tls callback entry " + ci + " = 0x" + cb.ToString("x"));
                                 if (cb == 0) break;
                                 uint cres; string cerr;
-                                CallWithStub(h, new IntPtr(cb), remote, tlsIndex, tlsTemplate, out cres, out cerr);
+                                bool cok = CallWithStub(h, new IntPtr(cb), remote, tlsIndex, tlsTemplate, out cres, out cerr);
+                                MapLog("tls callback 0x" + cb.ToString("x") + " ok=" + cok + " result 0x" + cres.ToString("x") + " " + cerr);
                             }
                         }
                     }
@@ -2015,14 +2041,17 @@ static class Program
                 catch { }
             }
 
+            MapLog("tls index " + tlsIndex + " set on all threads");
             // call DllMain(hinst, DLL_PROCESS_ATTACH, NULL) from a little stub thread
+            MapLog("calling DllMain at 0x" + (remote.ToInt32() + (int)entryRva).ToString("x"));
             uint result; string dErr;
             if (!CallWithStub(h, remote + (int)entryRva, remote, tlsIndex, tlsTemplate, out result, out dErr))
             {
                 err = dErr != "" ? dErr : "the dll would not attach to the game (its entry returned false)";
                 return false;
             }
-            if (result == 0) { err = "the dll would not attach to the game (its entry returned false)"; return false; }
+            MapLog("DllMain returned 0x" + result.ToString("x") + " " + dErr);
+            if (result == 0 || result >= 0x80000000) { err = "the dll crashed or would not attach to the game (its entry returned 0x" + result.ToString("x") + ")"; return false; }
             return true;
         }
         finally { CloseHandle(h); }
