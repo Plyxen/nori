@@ -1,5 +1,4 @@
 #include <algorithm>
-#include "Brand.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -319,7 +318,7 @@ Misc::Misc(const ClientInterfaces& clientInterfaces, const EngineInterfaces& eng
 { 
     money = clientPatternFinder.money();
     appendShotLog("----------------------------------------");
-    appendShotLog(std::string{ brand::name } + " " + noriVersion + " loaded, built " __DATE__ " " __TIME__ ", CS:GO " + gameVersion() + ", Windows build " + windowsBuild() + ", game uses " + std::to_string(usedMemory()) + " of 4096 MB");
+    appendShotLog(std::string{ "Nori " } + noriVersion + " loaded, built " __DATE__ " " __TIME__ ", CS:GO " + gameVersion() + ", Windows build " + windowsBuild() + ", game uses " + std::to_string(usedMemory()) + " of 4096 MB");
 }
 
 bool Misc::isRadarHackOn() noexcept
@@ -2348,7 +2347,7 @@ static std::FILE* openShotLog(const SYSTEMTIME& now) noexcept
     }
 
     // only when the DLL's folder can't be written to
-    static const std::wstring inDocuments = std::wstring{ UserDocumentsFolderPath{ }.get() } + L"\\" + std::wstring{ brand::folderW } + L"\\logs";
+    static const std::wstring inDocuments = std::wstring{ UserDocumentsFolderPath{ }.get() } + L"\\Nori\\logs";
     return openShotLogIn(inDocuments, now);
 }
 #endif
@@ -2373,7 +2372,7 @@ static void appendShotLog(const std::string& text) noexcept
         static std::atomic<int> lastDay{ 0 };
         const int today = st.wYear * 10000 + st.wMonth * 100 + st.wDay;
         if (const int before = lastDay.exchange(today); before != 0 && before != today) {
-            write((std::string{ brand::name } + " " + noriVersion + ", still loaded from the day before").c_str());
+            write((std::string{ "Nori " } + noriVersion + ", still loaded from the day before").c_str());
             newDayInShotLog = true;
         }
         write(text.c_str());
