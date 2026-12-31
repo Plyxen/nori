@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.20.0.0")]
-[assembly: AssemblyFileVersion("1.20.0.0")]
+[assembly: AssemblyVersion("1.21.0.0")]
+[assembly: AssemblyFileVersion("1.21.0.0")]
 
 static class Program
 {
@@ -1896,6 +1896,31 @@ static class Program
         return finished;
     }
 
+    // calls fn(a, b) in the game from a stub thread; the result is read back from scratch+0x100
+    static bool RemoteCall2(IntPtr h, IntPtr fn, int a, int b, IntPtr scratch, out int result)
+    {
+        result = 0;
+        var stub = new List<byte>();
+        stub.Add(0x68); stub.AddRange(BitConverter.GetBytes(b));
+        stub.Add(0x68); stub.AddRange(BitConverter.GetBytes(a));
+        stub.Add(0xB8); stub.AddRange(BitConverter.GetBytes(fn.ToInt32()));
+        stub.AddRange(new byte[] { 0xFF, 0xD0, 0xA3 });
+        stub.AddRange(BitConverter.GetBytes(scratch.ToInt32() + 0x100));
+        stub.AddRange(new byte[] { 0xC2, 0x04, 0x00 });
+        IntPtr w;
+        WriteProcessMemory(h, scratch, stub.ToArray(), (uint)stub.Count, out w);
+        int tid;
+        IntPtr th = CreateRemoteThread(h, IntPtr.Zero, 0, scratch, IntPtr.Zero, 0, out tid);
+        if (th == IntPtr.Zero) return false;
+        uint wait = WaitForSingleObject(th, 15000);
+        CloseHandle(th);
+        if (wait != 0) return false;
+        var rr = new byte[4];
+        if (!ReadRemote(h, scratch + 0x100, rr)) return false;
+        result = BitConverter.ToInt32(rr, 0);
+        return true;
+    }
+
     static void MapLog(string line)
     {
         try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mapsteps.txt"), DateTime.Now.ToString("HH:mm:ss.fff") + " " + line + "\r\n"); }
@@ -1996,18 +2021,33 @@ static class Program
             }
 
             MapLog("headers, sections and relocations written (delta " + delta + ")");
-            // imports: the loader loads the needed modules and looks the functions up, the addresses are the same in both processes
+            // imports: resolved inside the game (LoadLibraryW + GetProcAddress through remote threads),
+            // so the addresses belong to the game's own modules, not to the loader's copies
             if (importRva != 0)
             {
+                IntPtr k32 = LoadLibraryA("kernel32.dll");
+                IntPtr llw = GetProcAddress(k32, "LoadLibraryW");
+                IntPtr gpa = GetProcAddress(k32, "GetProcAddress");
+                IntPtr scratch = remote + (int)sizeOfImage;
+                if (llw == IntPtr.Zero || gpa == IntPtr.Zero) { err = "kernel32 exports not found"; return false; }
+                int namesOff = 0x140;
+                var d = new byte[20];
                 for (int i = 0; ; i++)
                 {
-                    var d = new byte[20];
                     if (!ReadRemote(h, remote + (int)importRva + i * 20, d)) break;
                     uint oft = BitConverter.ToUInt32(d, 0), nameRva = BitConverter.ToUInt32(d, 12), ft = BitConverter.ToUInt32(d, 16);
                     if (oft == 0 && nameRva == 0 && ft == 0) break;
                     string module = ReadRemoteString(h, remote + (int)nameRva);
-                    IntPtr mod = LoadLibraryA(module);
-                    if (mod == IntPtr.Zero) { err = "could not load " + module + " for its imports"; return false; }
+                    var wname = System.Text.Encoding.Unicode.GetBytes(module + "\0");
+                    IntPtr wbuf = scratch + 0x900;
+                    WriteProcessMemory(h, wbuf, wname, (uint)wname.Length, out w);
+                    int tid2; IntPtr th2 = CreateRemoteThread(h, IntPtr.Zero, 0, llw, wbuf, 0, out tid2);
+                    if (th2 == IntPtr.Zero) { err = "CreateRemoteThread LoadLibraryW error " + Marshal.GetLastWin32Error(); return false; }
+                    WaitForSingleObject(th2, 15000);
+                    uint hmod = 0;
+                    GetExitCodeThread(th2, out hmod);
+                    CloseHandle(th2);
+                    if (hmod == 0) { err = "could not load " + module + " in the game"; return false; }
                     int thunkRva = (int)(oft != 0 ? oft : ft);
                     for (int n = 0; ; n++)
                     {
@@ -2015,12 +2055,20 @@ static class Program
                         if (!ReadRemote(h, remote + thunkRva + n * 4, t)) break;
                         uint thunk = BitConverter.ToUInt32(t, 0);
                         if (thunk == 0) break;
-                        IntPtr proc = (thunk & 0x80000000) != 0
-                            ? GetProcAddress(mod, new IntPtr((int)(thunk & 0xFFFF)))
-                            : GetProcAddress(mod, ReadRemoteString(h, remote + (int)thunk + 2));
-                        if (proc == IntPtr.Zero) { err = "could not find an import in " + module; return false; }
-                        BitConverter.GetBytes(proc.ToInt32()).CopyTo(t, 0);
-                        WriteProcessMemory(h, remote + (int)ft + n * 4, t, 4, out w);
+                        int arg2;
+                        if ((thunk & 0x80000000) != 0) arg2 = (int)(thunk & 0xFFFF);
+                        else
+                        {
+                            string fn = ReadRemoteString(h, remote + (int)thunk + 2);
+                            var fb = System.Text.Encoding.ASCII.GetBytes(fn + "\0");
+                            if (namesOff + fb.Length > 0x780) namesOff = 0x140;
+                            WriteProcessMemory(h, scratch + namesOff, fb, (uint)fb.Length, out w);
+                            arg2 = scratch.ToInt32() + namesOff;
+                            namesOff += fb.Length;
+                        }
+                        int proc;
+                        if (!RemoteCall2(h, gpa, (int)hmod, arg2, scratch, out proc) || proc == 0) { err = "could not find an import in " + module; return false; }
+                        WriteProcessMemory(h, remote + (int)ft + n * 4, BitConverter.GetBytes(proc), 4, out w);
                     }
                 }
             }

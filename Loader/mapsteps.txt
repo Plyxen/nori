@@ -1,7 +1,7 @@
-00:07:23.661 allocated at 0x38460000 for pid 42296 (skeet.dll)
-00:07:23.739 relocations applied: 6864
-00:07:23.739 headers, sections and relocations written (delta 675676160)
-00:07:23.742 imports done
-00:07:23.742 tls index -1 set on all threads
-00:07:23.742 calling DllMain at 0x3846c170
-00:07:23.744 DllMain returned 0x1 
+00:12:27.915 allocated at 0x1e4d0000 for pid 59520 (skeet.dll)
+00:12:28.000 relocations applied: 6864
+00:12:28.000 headers, sections and relocations written (delta 239927296)
+00:12:28.038 imports done
+00:12:28.038 tls index -1 set on all threads
+00:12:28.038 calling DllMain at 0x1e4dc170
+00:12:28.040 DllMain returned 0x1 
