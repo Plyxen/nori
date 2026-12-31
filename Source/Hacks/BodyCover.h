@@ -10,8 +10,8 @@
 
 #include "BulletMath.h"
 
-// When an enemy is below us, our back can be in front of our head: a bullet at the head hits the back first, and most
-// weapons don't kill with that. This finds the way to stand in which it is so. The parts of our body come from the game's
+// When an enemy is below us, our back can be in front of our head: a bullet at the head hits the back first, then it is
+// no headshot any more, and most weapons don't kill with that. This finds the way to stand in which it is so. The parts of our body come from the game's
 // own animation, so it knows how we really stand. No game access in here.
 namespace body_cover
 {
@@ -40,8 +40,21 @@ using Poses = std::array<Pose, 3>;
     return { v.x * cosine - v.y * sine, v.x * sine + v.y * cosine, v.z };
 }
 
-// How much of our head a bullet from there can hit, from 0 to 1. viewYaw: where others see us look, eye: seen from our feet
-[[nodiscard]] inline float headShown(const Pose& pose, float viewYaw, const csgo::Vector& eye) noexcept
+// Are these poses of somebody who looks along x with the body turned to both sides? If the game turned the head to our
+// real view, they are not. Not exact, because nobody holds a weapon in the middle.
+[[nodiscard]] inline bool plausible(const Poses& poses) noexcept
+{
+    const auto right = poses[0].head(), middle = poses[1].head(), left = poses[2].head();
+    if (!right || !middle || !left)
+        return false;
+    const auto r = right->center(), m = middle->center(), l = left->center();
+    constexpr float tolerance = 5.0f;
+    return m.x > 0.0f && std::abs(m.y) <= tolerance && std::abs(r.x - l.x) <= tolerance && std::abs(r.y + l.y) <= tolerance;
+}
+
+// How much of our head a bullet from there can hit, from 0 to 1. viewYaw: where others see us look, eye: seen from our
+// feet, error: how far the rest of the body may be from where we think it is
+[[nodiscard]] inline float headShown(const Pose& pose, float viewYaw, const csgo::Vector& eye, float error = 0.0f) noexcept
 {
     const auto head = pose.head();
     if (!head)
@@ -62,10 +75,19 @@ using Poses = std::array<Pose, 3>;
     for (int i = 0; i < points; ++i) { // evenly over a circle around the head
         const float distance = reach * std::sqrt((static_cast<float>(i) + 0.5f) / points), turn = static_cast<float>(i) * 2.3999632f;
         const auto direction = bullet_math::unit(toHead + sideways.right * (distance * std::cos(turn)) + sideways.up * (distance * std::sin(turn)));
-        if (bullet_math::rayCapsuleDistance(from, direction, *head) < 0.0f)
+        const float toTheHead = bullet_math::rayCapsuleDistance(from, direction, *head);
+        if (toTheHead < 0.0f)
             continue;
         ++onHead;
-        free += bullet_math::hitgroupOnRay(from, direction, pose.all()) == head->hitgroup ? 1 : 0;
+        const auto all = pose.all();
+        free += std::none_of(all.begin(), all.end(), [&](bullet_math::BodyPart part) {
+            constexpr int neck = 8; // through the neck into the head is still a headshot
+            if (part.hitgroup == head->hitgroup || part.hitgroup == neck || part.radius <= error)
+                return false;
+            part.radius -= error;
+            const float distance = bullet_math::rayCapsuleDistance(from, direction, part);
+            return distance >= 0.0f && distance < toTheHead;
+        }) ? 1 : 0;
     }
     return onHead ? static_cast<float>(free) / static_cast<float>(onHead) : 1.0f;
 }
@@ -91,19 +113,17 @@ struct Choice {
 inline constexpr float wellCovered = 0.2f;
 inline constexpr float stillCovered = 0.35f; // once we stand like that
 inline constexpr float worthIt = 0.3f;       // that much less than without it
+inline constexpr int fewestPlaces = 2;       // with only one place for the body everything about us would stand still
 
 // away: the yaw from the enemy to us. now: what was chosen before. usual: how much of the head is shown without all this.
-// turns: can the body be turned away from the view, or is it only the place in the middle?
-[[nodiscard]] inline std::optional<Choice> find(const Poses& poses, float away, std::span<const csgo::Vector> eyes, const std::optional<Choice>& now, float usual, bool turns) noexcept
+[[nodiscard]] inline std::optional<Choice> find(const Poses& poses, float away, std::span<const csgo::Vector> eyes, const std::optional<Choice>& now, float usual) noexcept
 {
     const auto look = [&](float view, float limit) {
         Choice choice{ .view = view };
         for (std::size_t place = 0; place < poses.size(); ++place) {
-            if (!turns && place != 1)
-                continue;
             float shown = 0.0f;
             for (const auto& eye : eyes) {
-                shown = (std::max)(shown, headShown(poses[place], away + view, eye));
+                shown = (std::max)(shown, headShown(poses[place], away + view, eye, bullet_math::positionError));
                 if (shown > limit)
                     break;
             }
@@ -114,14 +134,14 @@ inline constexpr float worthIt = 0.3f;       // that much less than without it
     };
 
     if (now) {
-        if (const auto same = look(now->view, stillCovered); same.places() > 0 && usual - same.shown >= worthIt * 0.5f)
+        if (const auto same = look(now->view, stillCovered); same.places() >= fewestPlaces && usual - same.shown >= worthIt * 0.5f)
             return same;
     }
 
     std::optional<Choice> best;
     for (const float view : { 0.0f, -25.0f, 25.0f, -50.0f, 50.0f, -80.0f, 80.0f }) {
         const auto choice = look(view, wellCovered);
-        if (choice.places() == 0 || usual - choice.shown < worthIt)
+        if (choice.places() < fewestPlaces || usual - choice.shown < worthIt)
             continue;
         // more places for the body are harder to hit where they are not covered
         if (!best || choice.places() > best->places() || (choice.places() == best->places() && choice.shown < best->shown - 0.05f))
@@ -130,10 +150,11 @@ inline constexpr float worthIt = 0.3f;       // that much less than without it
     return best;
 }
 
-// Does a bullet at the body kill as well? Then hiding the head is no help, and being hard to hit is better.
+// Does a bullet at the body kill as well? Then hiding the head is no help, and being hard to hit is better. A bullet does
+// the damage of the worst part on its way, and from below that is the stomach.
 [[nodiscard]] inline bool bodyShotKills(float damage, float weaponArmorRatio, int health, int armor) noexcept
 {
-    return bullet_math::damageThroughArmor(damage, weaponArmorRatio, armor) >= static_cast<float>(health);
+    return bullet_math::damageThroughArmor(damage * 1.25f, weaponArmorRatio, armor) >= static_cast<float>(health);
 }
 
 }

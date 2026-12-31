@@ -94,7 +94,7 @@ Ready-made ones are in the [`Configs`](Configs) folder and, since v0.9.17, attac
 - **Break lower body yaw** misleads resolvers that trust the lower body. With a fixed side, one that knows this trick can read the side from it, so use it with **Random**.
 - **Switch side when shot at** changes the side after two of three bullets that come close. It has no effect with **Random**.
 - **Avoid backstab** turns your front to an enemy with a knife who is close, on by default.
-- **Body in front of head** (used by `Nori HvH`) helps when an enemy is below you: it stops the jitter and turns you so that your back is in front of your head, if a body shot wouldn't kill you anyway. The shot log shows how much of your head could be hit.
+- **Body in front of head** (new, off by default) is for enemies below you while you stand or walk slowly: it stops the jitter and turns you so that your back is in front of your head, if a body shot wouldn't kill you anyway. The shot log shows how much of your head could be hit.
 - **At targets** turns you to the enemy closest to your crosshair and stays with them if another one is about as close.
 - Side **Auto** keeps the head behind cover if only one side is covered.
 

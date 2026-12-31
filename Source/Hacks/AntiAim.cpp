@@ -89,7 +89,7 @@ std::optional<float> AntiAim::yawToKnife(const ClientInterfaces& clientInterface
     return yaw;
 }
 
-void AntiAim::updatePoses(const EngineInterfaces& engineInterfaces, const Memory& memory, bool measure) noexcept
+void AntiAim::updatePoses(const EngineInterfaces& engineInterfaces, const Memory& memory, bool measure, bool fakeShown) noexcept
 {
     const float now = memory.globalVars->realtime;
     if (!enabled || spinbot || pitch != PITCH_DOWN || !(bodyInFront || measure) || !localPlayer || !localPlayer.get().isAlive()) {
@@ -100,6 +100,7 @@ void AntiAim::updatePoses(const EngineInterfaces& engineInterfaces, const Memory
         return;
     const float turned = desync ? localPlayer.get().getMaxDesyncAngle() * std::clamp(desyncAmount, 0.0f, 100.0f) / 100.0f : 0.0f;
     posesAt = Aimbot::ownPoses(engineInterfaces, memory, 89.0f, visualValid ? visualFakeYaw : 0.0f, turned, poses) ? now : -1.0f;
+    posesOfFake = fakeShown;
 }
 
 std::string AntiAim::newPoseText()
@@ -109,11 +110,11 @@ std::string AntiAim::newPoseText()
     const auto player = localPlayer.get();
     const float speed = player.velocity().length2D(), duck = player.duckAmount();
     const int state = duck > 0.95f ? 2 : duck > 0.0f ? -1 : speed < 5.0f ? 0 : speed > 150.0f ? 1 : -1;
-    if (state < 0 || std::exchange(posesWritten[static_cast<std::size_t>(state)], true))
+    if (state < 0 || std::exchange(posesWritten[static_cast<std::size_t>(state + (posesOfFake ? 3 : 0))], true))
         return { };
 
     static constexpr const char* names[]{ "standing", "running", "ducking" };
-    std::string text = std::string{ "Our own pose while " } + names[state] + ", looking down along x (hitgroup, start, end, radius of each part)";
+    std::string text = std::string{ "Our own pose while " } + names[state] + (posesOfFake ? ", fake angles shown" : ", own view") + (body_cover::plausible(poses) ? "" : ", NOT PLAUSIBLE, not used") + ", looking down along x (hitgroup, start, end, radius of each part)";
     for (std::size_t place = 0; place < poses.size(); ++place) {
         text += place == 0 ? " | body right:" : place == 1 ? " | middle:" : " | left:";
         for (const auto& part : poses[place].all()) {
@@ -137,7 +138,9 @@ void AntiAim::hideBehindBody(csgo::EntityPOD* enemy, float usualYaw, float other
 {
     const auto player = localPlayer.get();
     const auto entity = csgo::Entity::from(retSpoofGadgets->client, enemy);
-    if (posesAt < 0.0f || std::abs(realTime - posesAt) > 0.2f) {
+    // While we run, the legs in our own view run another way than on the server, and the upper body leans with them
+    constexpr float slow = 40.0f;
+    if (!desync || posesAt < 0.0f || std::abs(realTime - posesAt) > 0.2f || player.velocity().length2D() > slow || !body_cover::plausible(poses)) {
         behindBody.reset();
         return;
     }
@@ -153,10 +156,14 @@ void AntiAim::hideBehindBody(csgo::EntityPOD* enemy, float usualYaw, float other
     float usual = 0.0f;
     int count = 0;
     for (const float view : { usualYaw, otherYaw }) {
-        for (std::size_t place = desync ? 0 : 1; place < (desync ? poses.size() : 2); ++place, ++count)
-            usual += body_cover::headShown(poses[place], view, shooter.eyes);
+        for (const auto& pose : poses) {
+            usual += body_cover::headShown(pose, view, shooter.eyes);
+            ++count;
+        }
     }
-    behindBody = body_cover::find(poses, shooter.away, eyes, behindBody, usual / static_cast<float>(count), desync);
+    behindBody = body_cover::find(poses, shooter.away, eyes, behindBody, usual / static_cast<float>(count));
+    if (behindBody)
+        behindBodyYaw = shooter.away + behindBody->view;
 }
 
 // Somebody who missed tries the other side next, and somebody who hit stays on this one. Either way it is better
@@ -381,12 +388,12 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
     } else if (cover.get() != 0) {
         const float toEnemy = (csgo::Entity::from(retSpoofGadgets->client, target).getAbsOrigin() - player.getAbsOrigin()).toAngle().y;
         fakeYaw = toEnemy + static_cast<float>(cover.get()) * 90.0f;
-    } else if (bodyInFront && target && pitchMode == PITCH_DOWN && !spinbot) {
+    } else if (bodyInFront && (target || !startOfPacket) && pitchMode == PITCH_DOWN && !spinbot) {
         if (startOfPacket) // the view has to be the same in the whole packet, or the body goes somewhere else
             hideBehindBody(target, fakeYaw, yawMode == YAW_STATIC ? fakeYaw : 2.0f * (baseYaw + 180.0f) - fakeYaw);
         byBody = behindBody.has_value();
         if (byBody)
-            fakeYaw = lastShooter->away + behindBody->view;
+            fakeYaw = behindBodyYaw;
     }
     if (!byBody)
         behindBody.reset();

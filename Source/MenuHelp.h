@@ -85,7 +85,7 @@ namespace menu_help
         { "Anti-aim", "At targets", "Measures the yaw from the enemy closest to your crosshair instead of from your view." },
         { "Anti-aim", "Freestanding", "Next to a wall your head turns to it by itself, away from the enemy closest to your crosshair. It only counts walls that stop most of their bullet's damage. Your left and right keys come first. While you hold an auto peek key it is always on, and turns away from the side you peek to." },
         { "Anti-aim", "Avoid backstab", "Turns your front to an enemy with a knife who is close and can see you, so they can't stab you in the back." },
-        { "Anti-aim", "Body in front of head", "If the enemy closest to your crosshair is below you, your back can be in front of your head. Then the jitter stops and you stand so that a bullet at the head hits the back first. Not if a body shot would kill you as well. Needs Pitch: Down. A wall and your own keys come first." },
+        { "Anti-aim", "Body in front of head", "If the enemy closest to your crosshair is below you, your back can be in front of your head. Then the jitter stops and you stand so that a bullet at the head hits the back first. Not while you run, and not if a body shot would kill you as well. New and not proven yet. Needs Pitch: Down and Desync. A wall and your own keys come first." },
         { "Desync", "Desync", "Turns your body away from the yaw others see, up to 58 degrees. Holds back every other command to do it." },
         { "Desync", "Side", "Which way the body is turned. Auto: the side where a wall hides your head. Random: somewhere else in every packet, so no resolver can learn it." },
         { "Desync", "Amount", "How far the body is turned. 100% is as far as the game allows." },

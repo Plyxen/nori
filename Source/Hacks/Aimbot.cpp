@@ -1481,10 +1481,13 @@ bool Aimbot::ownPoses(const EngineInterfaces& engineInterfaces, const Memory& me
 
     csgo::matrix3x4 bones[MAXSTUDIOBONES];
     const auto feet = player.getAbsOrigin();
-    for (std::size_t i = 0; i < poses.size(); ++i) {
+    bool found = true;
+    for (std::size_t i = 0; i < poses.size() && found; ++i) {
         const float body = yaw + (static_cast<float>(i) - 1.0f) * turned;
-        if (!player.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, body, yaw, yaw, pitch))
-            return false;
+        if (!player.setupBonesTurned(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime, body, yaw, yaw, pitch)) {
+            found = false;
+            break;
+        }
         const auto pose = makePose(bones, *hitboxSet, -1.0f);
         auto& own = poses[i];
         static_assert(std::tuple_size_v<decltype(own.parts)> == std::tuple_size_v<decltype(pose.capsules)>);
@@ -1494,8 +1497,9 @@ bool Aimbot::ownPoses(const EngineInterfaces& engineInterfaces, const Memory& me
             own.parts[part].start = body_cover::turned(own.parts[part].start - feet, -yaw);
             own.parts[part].end = body_cover::turned(own.parts[part].end - feet, -yaw);
         }
-        if (!own.head() || own.head()->center().length() > 120.0f) // not a pose of ours
-            return false;
+        found = own.head() && own.head()->center().length() <= 120.0f; // otherwise not a pose of ours
     }
-    return true;
+    // The game keeps the last bones and takes them for our eyes while we duck or land, so they have to be the usual ones
+    player.setupBones(bones, MAXSTUDIOBONES, BONE_USED_BY_HITBOX, memory.globalVars->currenttime);
+    return found;
 }
