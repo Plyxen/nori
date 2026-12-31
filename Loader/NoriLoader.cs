@@ -19,13 +19,14 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyFileVersion("1.7.0.0")]
 
 static class Program
 {
     const string Repo = "Plyxen/nori";
-    static readonly string[] Products = { "Nori", "GameSense", "Neverlose" };
+    internal static readonly string[] Products = { "Nori", "GameSense", "Neverlose" };
+    static string selected; // of these, null: not read yet
     const string LocalTag = "current.txt";
     const string ProductFile = "product.txt";
 
@@ -33,16 +34,17 @@ static class Program
 
     static string SelectedProduct()
     {
+        if (selected != null) return selected;
         try
         {
             var name = File.Exists(Path.Combine(Dir, ProductFile)) ? File.ReadAllText(Path.Combine(Dir, ProductFile)).Trim() : "";
-            if (Array.IndexOf(Products, name) >= 0) return name;
+            if (Array.IndexOf(Products, name) >= 0) return selected = name;
         }
         catch { }
-        return Products[0];
+        return selected = Products[0];
     }
 
-    static void SelectProduct(string name) { try { File.WriteAllText(Path.Combine(Dir, ProductFile), name); } catch { } }
+    internal static void SelectProduct(string name) { selected = name; try { File.WriteAllText(Path.Combine(Dir, ProductFile), name); } catch { } }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -84,11 +86,11 @@ static class Program
     static readonly TimeSpan WithoutBrowser = TimeSpan.FromSeconds(20);
     static readonly Dictionary<int, DateTime> almostReadySince = new Dictionary<int, DateTime>(); // only for the thread that looks for games
 
-    // Which one of our builds is this file? "" if none
+    // Which one of our builds is this file? "" if none. The whole name has to fit: other programs have "gamesense" in theirs
     internal static string BuildOf(string module)
     {
         foreach (var product in Products)
-            if (Regex.IsMatch(module, product + @".*\.dll$", RegexOptions.IgnoreCase)) return product;
+            if (Regex.IsMatch(module, "^" + product + @"(_v\d+)?\.dll$", RegexOptions.IgnoreCase)) return product;
         return "";
     }
 
@@ -474,16 +476,19 @@ static class Program
     // in the border, a light card or button for what is chosen.
     internal class LoaderWindow : Form
     {
-        const int W = 740, H = 500, TitleHeight = 44, StatusHeight = 40, Side = 28, ShownGames = 2;
-        static readonly Rectangle GamesBox = new Rectangle(Side, 146, 432, 132), InfoBox = new Rectangle(476, 146, W - Side - 476, 132);
-        static readonly Rectangle LogBox = new Rectangle(Side, 298, W - 2 * Side, 92), Button = new Rectangle(Side, 406, 190, 38), CheckButton = new Rectangle(Side + 202, 406, 190, 38);
+        const int W = 740, H = 612, TitleHeight = 44, StatusHeight = 40, Side = 28, ShownGames = 2;
+        static readonly Rectangle BuildsBox = new Rectangle(Side, 146, W - 2 * Side, 92);
+        static readonly Rectangle GamesBox = new Rectangle(Side, 258, 432, 132), InfoBox = new Rectangle(476, 258, W - Side - 476, 132);
+        static readonly Rectangle LogBox = new Rectangle(Side, 410, W - 2 * Side, 92), Button = new Rectangle(Side, 518, 482, 38), CheckButton = new Rectangle(W - Side - 190, 518, 190, 38);
         static readonly Rectangle MinBox = new Rectangle(W - 72, 8, 28, 28), CloseBox = new Rectangle(W - 40, 8, 28, 28);
-        static readonly Rectangle[] ProductBox = { new Rectangle(430, 406, 91, 38), new Rectangle(527, 406, 91, 38), new Rectangle(624, 406, 84, 38) };
 
         static Color Grey(int value, int alpha = 255) { return Color.FromArgb(alpha, value, value, value); }
         static readonly Color Ink = Grey(20), InkDim = Grey(80), FgStrong = Grey(240), Fg = Grey(214), FgDim = Grey(163), FgFaint = Grey(122), Bar = Grey(217);
         static readonly Color Line = Grey(255, 60), Edge = Grey(255, 85), Card = Grey(255, 18), CardOver = Grey(255, 32);
         static readonly Color Red = Color.FromArgb(222, 127, 137), Green = Color.FromArgb(114, 187, 142), Yellow = Color.FromArgb(222, 196, 127);
+        // what is selected in the menu of each build has this color, see Source/Brand.h
+        static readonly Color[] BuildColors = { Bar, Green, Color.FromArgb(168, 128, 255) };
+        static readonly string[] ColorNames = { "grey", "green", "purple" };
 
         internal struct LogLine { public string Time, Text; public Color Color; }
 
@@ -492,7 +497,9 @@ static class Program
         internal readonly List<LogLine> Log = new List<LogLine>();
         internal int SelectedPid;
         internal string Installed = "", Newest = "";
-        internal bool Updating, Injecting, HaveDll;
+        internal bool Updating, Injecting;
+        internal readonly bool[] Here = new bool[Products.Length]; // which DLLs are next to the loader
+        internal bool HaveDll { get { return Here[Chosen()]; } }
         internal string InjectingBuild = "";
         internal float Progress = -1.0f; // of the download, below 0 if there is none
 
@@ -531,7 +538,7 @@ static class Program
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             Installed = InstalledTag();
-            HaveDll = File.Exists(Program.ProductPath(Program.SelectedProduct()));
+            LookForDlls();
             if (live)
             {
                 Shown += delegate { if (justUpdated) Say("the loader is now v" + OwnVersion.ToString(2), Green); StartUpdate(); StartWatching(); StartChecking(); };
@@ -704,7 +711,7 @@ static class Program
                     Updating = false;
                     Progress = -1.0f;
                     Installed = have;
-                    HaveDll = exists;
+                    LookForDlls();
                 });
             });
         }
@@ -815,6 +822,21 @@ static class Program
 
         // ---- what is going on ----
 
+        static int Chosen() { return Array.IndexOf(Products, SelectedProduct()); }
+        static Color Accent() { return BuildColors[Chosen()]; }
+        void LookForDlls() { for (int i = 0; i < Here.Length; i++) Here[i] = File.Exists(ProductPath(Products[i])); }
+
+        // which build goes into the game next
+        void Pick(int index)
+        {
+            if (index < 0 || index >= Products.Length || index == Chosen()) return;
+            SelectProduct(Products[index]);
+            Installed = InstalledTag();
+            LookForDlls();
+            Say("next inject: " + Products[index]);
+            Invalidate();
+        }
+
         Game Selected() { return Found.Find(g => g.Pid == SelectedPid); }
 
         internal struct Status
@@ -827,7 +849,7 @@ static class Program
         internal Status Now()
         {
             if (Updating)
-                return Progress >= 0.0f ? new Status { Word = "busy", Title = "downloading " + Program.SelectedProduct(), Text = "the newest version is on its way.", Button = "downloading " + (int)(Progress * 100.0f) + "%", Color = FgStrong }
+                return Progress >= 0.0f ? new Status { Word = "busy", Title = "downloading the update", Text = "the newest version of all three is on its way.", Button = "downloading " + (int)(Progress * 100.0f) + "%", Color = FgStrong }
                     : new Status { Word = "busy", Title = "looking for updates", Text = "this only takes a moment.", Button = "please wait", Color = FgStrong };
             var game = Selected();
             var chosen = Program.SelectedProduct();
@@ -836,7 +858,7 @@ static class Program
             if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
             switch (game.State)
             {
-                case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = "press inject to load " + chosen + " into the game.", Button = "inject", Color = FgStrong, Click = StartInject };
+                case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = "press inject to load " + chosen + " into the game.", Button = "inject " + chosen.ToLower(), Color = FgStrong, Click = StartInject };
                 case GameState.Blocked: return new Status { Word = "blocked", Title = "cs:go won't let " + chosen + " in", Text = "its launch options need " + LaunchOption + ".", Button = "copy the option", Color = Yellow, Click = CopyLaunchOption };
                 case GameState.Loaded: return new Status { Word = "loaded", Title = game.Build + " is loaded", Text = game.Build == chosen ? "you can close this window. insert opens the menu in the game." : "unhook it in the menu of the game first, then inject " + chosen + ".", Button = "injected", Color = FgStrong };
                 case GameState.NoAccess: return new Status { Word = "error", Title = "no access to cs:go", Text = "the game runs as administrator, so start the loader like that too.", Button = "inject", Color = Red };
@@ -853,11 +875,13 @@ static class Program
         int LastShown() { return Math.Min(Found.Count, FirstShown() + ShownGames) - 1; }
         Rectangle CardAt(int index) { return new Rectangle(GamesBox.X + 12, GamesBox.Y + 16 + (index - FirstShown()) * 54, GamesBox.Width - 24, 48); }
 
+        static Rectangle BuildCardAt(int index) { return new Rectangle(BuildsBox.X + 12 + index * 223, BuildsBox.Y + 16, 214, 62); }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             mouse = At(e);
             bool hand = (Button.Contains(mouse) && Now().Click != null) || (CheckButton.Contains(mouse) && CanCheck());
-            for (int i = 0; i < ProductBox.Length; i++) hand = hand || ProductBox[i].Contains(mouse);
+            for (int i = 0; i < Products.Length; i++) hand = hand || (BuildCardAt(i).Contains(mouse) && i != Chosen());
             for (int i = FirstShown(); i <= LastShown(); i++) hand = hand || (CardAt(i).Contains(mouse) && Found[i].Pid != SelectedPid);
             Cursor = hand ? Cursors.Hand : Cursors.Default;
             Invalidate();
@@ -884,15 +908,8 @@ static class Program
             if (MinBox.Contains(mouse)) { WindowState = FormWindowState.Minimized; return; }
             if (onButton && Button.Contains(mouse)) { Press(); return; }
             if (onCheck && CheckButton.Contains(mouse)) { StartUpdate(); return; }
-            for (int i = 0; i < ProductBox.Length; i++)
-                if (ProductBox[i].Contains(mouse))
-                {
-                    Program.SelectProduct(Program.Products[i]);
-                    Installed = InstalledTag();
-                    HaveDll = File.Exists(Program.ProductPath(Program.Products[i]));
-                    Say("next inject: " + Program.Products[i]);
-                    return;
-                }
+            for (int i = 0; i < Products.Length; i++)
+                if (BuildCardAt(i).Contains(mouse)) { Pick(i); return; }
             for (int i = FirstShown(), last = LastShown(); i <= last; i++)
                 if (CardAt(i).Contains(mouse)) { SelectedPid = Found[i].Pid; return; }
         }
@@ -920,6 +937,8 @@ static class Program
             else if (key == Keys.F5) StartUpdate();
             else if (key == Keys.Down) Choose(1);
             else if (key == Keys.Up) Choose(-1);
+            else if (key == Keys.Right) Pick(Chosen() + 1);
+            else if (key == Keys.Left) Pick(Chosen() - 1);
             else return base.ProcessCmdKey(ref message, key);
             return true;
         }
@@ -944,6 +963,8 @@ static class Program
         float Wide(Graphics g, string text, Font with = null) { return g.MeasureString(text, with ?? font, 10000, format).Width; }
 
         static string Short(string text, int letters) { return text.Length <= letters ? text : text.Substring(0, letters - 2) + ".."; }
+
+        static Color Mix(Color a, Color b, float share) { return Color.FromArgb((int)(a.R + (b.R - a.R) * share), (int)(a.G + (b.G - a.G) * share), (int)(a.B + (b.B - a.B) * share)); }
 
         static void Fill(Graphics g, Rectangle where, Color color) { using (var brush = new SolidBrush(color)) g.FillRectangle(brush, where); }
 
@@ -1019,6 +1040,23 @@ static class Program
                 case GameState.Blocked: color = Yellow; return "launch option missing";
                 case GameState.NoAccess: color = Red; return "no access";
                 default: color = Yellow; return "still starting";
+            }
+        }
+
+        void DrawBuilds(Graphics g)
+        {
+            Box(g, BuildsBox, "pick what to inject");
+            for (int i = 0; i < Products.Length; i++)
+            {
+                var card = BuildCardAt(i);
+                bool chosen = i == Chosen(), loaded = Found.Exists(game => game.State == GameState.Loaded && game.Build == Products[i]);
+                var color = BuildColors[i];
+                Panel(g, card, chosen ? color : card.Contains(mouse) ? CardOver : Card, chosen ? color : Edge);
+                Fill(g, new Rectangle(card.X + 14, card.Y + 13, 4, card.Height - 26), chosen ? Ink : color);
+                Put(g, Products[i].ToLower(), card.X + 30, card.Y + 10, chosen ? Ink : FgStrong, bold);
+                Put(g, loaded ? "in the game" : !Here[i] && !Updating ? "not here yet" : ColorNames[i] + " menu", card.X + 30, card.Y + 31, chosen ? Grey(50) : loaded ? FgStrong : FgDim);
+                var mark = chosen ? "[x]" : "[ ]";
+                Put(g, mark, card.Right - 14 - Wide(g, mark, bold), card.Y + 10, chosen ? Ink : FgFaint, bold);
             }
         }
 
@@ -1101,7 +1139,8 @@ static class Program
             bool over = now.Click != null && Button.Contains(mouse);
             if (now.Click != null)
             {
-                var color = over ? pressed ? Grey(185) : FgStrong : Bar;
+                var accent = Accent(); // lighter under the mouse, darker while pressed
+                var color = !over ? accent : pressed ? Mix(accent, Color.Black, 0.15f) : Mix(accent, Color.White, 0.3f);
                 Panel(g, Button, color, color);
             }
             else
@@ -1114,15 +1153,6 @@ static class Program
             const string check = "check for updates";
             Panel(g, CheckButton, CanCheck() && CheckButton.Contains(mouse) ? CardOver : Card, Edge);
             Put(g, check, CheckButton.X + (CheckButton.Width - Wide(g, check, bold)) / 2, CheckButton.Y + 9, CanCheck() ? FgStrong : FgFaint, bold);
-
-            for (int i = 0; i < Program.Products.Length; i++)
-            {
-                var box = ProductBox[i];
-                bool on = Program.SelectedProduct() == Program.Products[i];
-                Panel(g, box, on ? Bar : box.Contains(mouse) ? CardOver : Card, on ? Bar : Edge);
-                string label = Program.Products[i].ToLower();
-                Put(g, label, box.X + (box.Width - Wide(g, label, bold)) / 2, box.Y + 9, on ? Ink : FgDim, bold);
-            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1147,6 +1177,7 @@ static class Program
             Put(g, now.Title, Side + 80, 64, now.Color, big);
             Put(g, now.Text, Side + 80, 99, Fg);
 
+            DrawBuilds(g);
             DrawGames(g);
             DrawInfo(g);
             DrawLog(g);
@@ -1157,14 +1188,15 @@ static class Program
             Fill(g, new Rectangle(0, status, W, StatusHeight), Color.FromArgb(120, 0, 0, 0));
             using (var pen = new Pen(Line)) g.DrawLine(pen, 0, status, W, status);
             int block = (int)Wide(g, now.Word, bold) + 24;
-            Fill(g, new Rectangle(0, status + 1, block, StatusHeight - 1), Bar);
+            Fill(g, new Rectangle(0, status + 1, block, StatusHeight - 1), Accent());
             Put(g, now.Word, 12, status + 10, Ink, bold);
             Put(g, Found.Count == 0 ? "no game" : Found.Count == 1 ? "1 game" : Found.Count + " games", block + 14, status + 10, FgDim);
             float x = W - 16;
             var hints = new List<string>(); // from the right: what it does, the key
             if (now.Click != null) hints.AddRange(new[] { now.Button, "enter" });
             if (CanCheck()) hints.AddRange(new[] { "update", "f5" });
-            if (Found.Count > 1) hints.AddRange(new[] { "choose", "\u2191\u2193" });
+            hints.AddRange(new[] { "build", "\u2190\u2192" });
+            if (Found.Count > 1) hints.AddRange(new[] { "game", "\u2191\u2193" });
             for (int i = 0; i < hints.Count; i++)
             {
                 var hint = hints[i];
