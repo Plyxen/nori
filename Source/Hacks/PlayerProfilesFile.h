@@ -75,6 +75,9 @@ namespace player_profiles
             number(s, "View right", setup.habits.viewSides[0]);
             number(s, "View none", setup.habits.viewSides[1]);
             number(s, "View left", setup.habits.viewSides[2]);
+            number(s, "Middle right", setup.habits.viewMiddle[0]);
+            number(s, "Middle none", setup.habits.viewMiddle[1]);
+            number(s, "Middle left", setup.habits.viewMiddle[2]);
             number(s, "Results", setup.habits.results);
             number(s, "Uses", setup.uses);
             number(s, "Last seen", setup.lastSeen);
@@ -94,6 +97,7 @@ namespace player_profiles
             { "Right", setup.habits.sides[0] }, { "None", setup.habits.sides[1] }, { "Left", setup.habits.sides[2] }, { "Switches", setup.habits.switching },
             { "Switches when hit", setup.habits.switchingWhenHit }, { "Switches when missed", setup.habits.switchingWhenMissed }, { "Follows view", setup.habits.followingView },
             { "View right", setup.habits.viewSides[0] }, { "View none", setup.habits.viewSides[1] }, { "View left", setup.habits.viewSides[2] },
+            { "Middle right", setup.habits.viewMiddle[0] }, { "Middle none", setup.habits.viewMiddle[1] }, { "Middle left", setup.habits.viewMiddle[2] },
             { "Results", setup.habits.results }, { "Uses", setup.uses }, { "Last seen", setup.lastSeen }
         });
     }

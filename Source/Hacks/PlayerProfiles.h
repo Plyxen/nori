@@ -133,7 +133,7 @@ inline constexpr float resolver::Habits::* newerShares[]{ &resolver::Habits::swi
 
 // The average of several habits. A share somebody doesn't have doesn't count for that share.
 struct Average {
-    resolver::Habits sum{ .sides = { }, .switchingWhenHit = 0.0f, .switchingWhenMissed = 0.0f, .followingView = 0.0f, .viewSides = { } };
+    resolver::Habits sum{ .sides = { }, .switchingWhenHit = 0.0f, .switchingWhenMissed = 0.0f, .followingView = 0.0f, .viewSides = { }, .viewMiddle = { } };
     float total = 0.0f;
     std::array<float, std::size(newerShares)> totals{ };
 
@@ -142,6 +142,7 @@ struct Average {
         for (std::size_t i = 0; i < sum.sides.size(); ++i) {
             sum.sides[i] += habits.sides[i] * weight;
             sum.viewSides[i] += habits.viewSides[i] * weight;
+            sum.viewMiddle[i] += habits.viewMiddle[i] * weight;
         }
         sum.switching += habits.switching * weight;
         for (std::size_t i = 0; i < totals.size(); ++i) {
@@ -157,7 +158,7 @@ struct Average {
     [[nodiscard]] resolver::Habits get(int results, float doubt = 0.0f) const noexcept
     {
         auto result = sum;
-        for (auto* const sides : { &result.sides, &result.viewSides }) {
+        for (auto* const sides : { &result.sides, &result.viewSides, &result.viewMiddle }) {
             for (auto& side : *sides)
                 side = (side + doubt / 3.0f) / (total + doubt);
         }
@@ -211,6 +212,8 @@ using Profiles = std::unordered_map<std::uint64_t, Profile>;
         }
         if (!valid(habits.viewSides))
             habits.viewSides = resolver::Habits{ }.viewSides;
+        if (!valid(habits.viewMiddle))
+            habits.viewMiddle = resolver::Habits{ }.viewMiddle;
         habits.results = std::clamp(habits.results, 0, 1000);
         setup.uses = std::clamp(setup.uses, 0, 1'000'000);
         for (float* value : { &setup.look.pitch, &setup.look.jitter, &setup.look.held, &setup.look.bodyBreak }) {

@@ -55,7 +55,7 @@ enum Explanation : std::size_t {
     SwitchesWhenShotAt, // after every shot at them
     SwitchesWhenHit,    // after every hit
     SwitchesWhenMissed, // after every shot that didn't hit them: what scripts against guessing do
-    FollowsView,        // while the view is on the right of where it jitters around: yaw jitter with body jitter
+    FollowsView,        // while the view is on the right of where it jitters around: yaw jitter with body jitter. In the middle: see Habits::viewMiddle
     explanationCount
 };
 
@@ -119,6 +119,7 @@ struct Habits {
     float switchingWhenMissed = -1.0f;
     float followingView = -1.0f;
     Sides viewSides{ 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f }; // where their body was while the view was on the left, if it follows the view
+    Sides viewMiddle{ 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f }; // ... in the middle, if it jitters between more than two places
 };
 
 // What could be seen of somebody before a shot. It goes into the shot log and is counted with the shot's result,
@@ -277,6 +278,7 @@ struct Player {
             seen = { };
             legsNow = { };
             updateCount = viewSide = sinceJump = lastJump = 0;
+            sinceSameWay = 100;
             shown = newestUpdate();
             return true;
         }
@@ -322,6 +324,7 @@ struct Player {
             seen = { };
             legsNow = { };
             updateCount = viewSide = sinceJump = lastJump = 0;
+            sinceSameWay = 100;
             shown = newestUpdate();
             return true;
         }
@@ -408,6 +411,7 @@ struct Player {
                 shot = &shots[static_cast<std::size_t>(i)];
         }
         const auto turnedThen = turnedAt(fireTime, shot && shot->known ? shot->update : Update{ });
+        const bool inMiddle = shot && shot->known && shot->update.viewMiddle;
         if (hit) // they know it whatever we can learn from it
             noticedHits[static_cast<std::size_t>(hitCount++) % noticedHits.size()] = shot ? shot->noticed : fireTime + 0.1f;
 
@@ -431,7 +435,7 @@ struct Player {
             tells[i] = believed[i] > 0.0f && (i != FollowsView || (shot && shot->known && shot->update.viewJitters));
             if (!tells[i])
                 continue;
-            const auto expected = combined(withLegs(guess, shot && shot->known ? shot->update.legs.side : 0, legsWeight), turned(evidence[i], turnedThen[i]));
+            const auto expected = combined(withLegs(guess, shot && shot->known ? shot->update.legs.side : 0, legsWeight), turned(sidesFor(i, inMiddle), turnedThen[i]));
             before += believed[i];
             believed[i] *= expected[0] * fits[0] + expected[1] * fits[1] + expected[2] * fits[2];
             after += believed[i];
@@ -446,7 +450,7 @@ struct Player {
         ++results;
         for (std::size_t i = 0; i < explanationCount; ++i) {
             if (tells[i])
-                learn(evidence[i], turned(fits, turnedThen[i]));
+                learn(sidesFor(i, inMiddle), turned(fits, turnedThen[i]));
         }
         choose();
     }
@@ -469,6 +473,8 @@ struct Player {
         // shot is on either side when we meet them.
         for (std::size_t i = 0; i < explanationCount; ++i)
             evidence[i] = expected(i == FollowsView ? habits.viewSides : i == SwitchesWhenShotAt ? Sides{ 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f } : habits.sides);
+
+        middle = expected(habits.viewMiddle);
 
         const auto known = [&](float habit, Explanation explanation) { return habit >= 0.0f ? habit * trust + atFirst[explanation] * (1.0f - trust) : atFirst[explanation]; };
         believed[SwitchesWhenShotAt] = known(habits.switching, SwitchesWhenShotAt);
@@ -508,6 +514,8 @@ struct Player {
         signs.legsAge = shown.legs.age;
         return signs;
     }
+    // the view that is shown is in the middle of three or more places
+    [[nodiscard]] bool viewInMiddle() const noexcept { return shown.viewJitters && shown.viewMiddle; }
     // how often we shot at them since we met them or since they changed their settings
     [[nodiscard]] int shotsFired() const noexcept { return shotCount; }
     // how many results about them we started with, 0 for somebody new
@@ -525,6 +533,7 @@ struct Player {
         }
         habits.sides = normalized(set);
         habits.viewSides = normalized(evidence[FollowsView]);
+        habits.viewMiddle = normalized(middle);
         habits.switching = believed[SwitchesWhenShotAt];
         habits.switchingWhenHit = believed[SwitchesWhenHit];
         habits.switchingWhenMissed = believed[SwitchesWhenMissed];
@@ -577,7 +586,7 @@ struct Player {
         for (int i = 0; !shooting(shown) && before < 3 && i < (std::min)(updateCount, static_cast<int>(recent.size())); ++i) {
             const auto& other = recent[static_cast<std::size_t>(updateCount - 1 - i) % recent.size()];
             before += other.simulationTime < shown.simulationTime ? 1 : 0;
-            if (other.viewJitters && other.viewRight != shown.viewRight && !shooting(other)) {
+            if (other.viewJitters && (other.viewRight != shown.viewRight || other.viewMiddle != shown.viewMiddle) && !shooting(other)) {
                 update.otherYaw = other.eyeYaw;
                 break;
             }
@@ -622,6 +631,7 @@ private:
         float simulationTime = 0.0f;
         bool viewJitters = false;
         bool viewRight = false; // of where it jitters around
+        bool viewMiddle = false; // it jitters between more than two places, and this is one in the middle
         float eyeYaw = 0.0f;
         float bodyFrom = 0.0f;  // the view the side of the body is counted from: while they shoot, the one before
         LegsMemory::Answer legs;
@@ -644,6 +654,9 @@ private:
     int viewSide = 0;    // of the last jump of the view: 1 it went left, -1 right, 0 none lately
     int sinceJump = 0;
     int lastJump = 0;    // the way the view turned the last time
+    int sinceSameWay = 100; // updates since it turned the same way twice in a row
+    bool viewRight = false, viewMiddle = false; // where the view is now, if it jitters
+    Sides middle{ 1.0f, 1.0f, 1.0f }; // the evidence of FollowsView while the view is in the middle
     int shotCount = 0;
     int hitCount = 0;
     int results = 0;
@@ -706,24 +719,58 @@ private:
         if (std::abs(jump) >= smallestJump) {
             // jitter comes back: one turn, or several the same way, is somebody looking around
             const int direction = jump > 0.0f ? 1 : -1;
+            sinceSameWay = lastJump == direction ? 0 : sinceSameWay + 1;
             if (viewSide != 0 || lastJump == -direction)
                 viewSide = direction;
             lastJump = direction;
             sinceJump = 0;
-        } else if (++sinceJump > 8) {
-            viewSide = lastJump = 0;
+        } else {
+            ++sinceSameWay;
+            if (++sinceJump > 8)
+                viewSide = lastJump = 0;
         }
+        if (!shooting) // then they look somewhere else for a moment
+            findPlace();
         recent[static_cast<std::size_t>(updateCount++) % recent.size()] = newestUpdate();
     }
+
+    // Some let the view jump between three or more places, with the body on another side in each of them. Then the last jump
+    // doesn't tell where the view is: it comes to the middle from both sides. A view that only goes back and forth never
+    // turns the same way twice in a row, so for that one the last jump stays enough, also while they turn around.
+    void findPlace() noexcept
+    {
+        viewRight = viewSide < 0;
+        viewMiddle = false;
+        if (viewSide == 0 || sinceSameWay > 12)
+            return;
+        constexpr int lookBack = 3; // more is wrong as soon as they turn around
+        float right = 0.0f, left = 0.0f; // the places furthest to each side, from the view now
+        for (int i = 0; i < (std::min)(updateCount, lookBack); ++i) {
+            const auto& update = recent[static_cast<std::size_t>(updateCount - 1 - i) % recent.size()];
+            if (update.eyeYaw != update.bodyFrom)
+                continue; // they shot
+            const float there = angleDelta(update.eyeYaw, sentEyeYaw);
+            right = (std::min)(right, there);
+            left = (std::max)(left, there);
+        }
+        if (left - right < smallestJump * 2.0f || left - right > 180.0f)
+            return;
+        const float place = -right / (left - right); // 0 all the way to the right, 1 to the left
+        viewRight = place <= 0.3f;
+        viewMiddle = place > 0.3f && place < 0.7f;
+    }
+
+    // Where an explanation has the body, before it is turned
+    [[nodiscard]] Sides& sidesFor(std::size_t explanation, bool inMiddle) noexcept { return explanation == FollowsView && inMiddle ? middle : evidence[explanation]; }
 
     // Which explanations have the body on the other side at this time, in this update
     [[nodiscard]] Turned turnedAt(float time, const Update& update) const noexcept
     {
         const bool shotsOdd = oddNoticed(shotCount, time, true), hitsOdd = oddNoticed(hitCount, time, false);
-        return { false, shotsOdd, hitsOdd, shotsOdd != hitsOdd, update.viewRight };
+        return { false, shotsOdd, hitsOdd, shotsOdd != hitsOdd, update.viewRight && !update.viewMiddle };
     }
 
-    [[nodiscard]] Update newestUpdate() const noexcept { return { simulationTime, viewSide != 0, viewSide < 0, sentEyeYaw, shooting ? lookedAwayYaw : sentEyeYaw, legsNow }; }
+    [[nodiscard]] Update newestUpdate() const noexcept { return { simulationTime, viewSide != 0, viewSide != 0 && viewRight, viewSide != 0 && viewMiddle, sentEyeYaw, shooting ? lookedAwayYaw : sentEyeYaw, legsNow }; }
 
     // The newest update that is not later than the time shown, as the server chooses it. Only call if there is one.
     [[nodiscard]] std::size_t shownUpdate() const noexcept
@@ -818,7 +865,7 @@ private:
         for (std::size_t i = 0; i < explanationCount; ++i) {
             if (!(believed[i] > 0.0f) || (i == FollowsView && !shown.viewJitters)) // a view that stays has nothing to follow
                 continue;
-            const auto expected = combined(first, turned(evidence[i], turnedNow[i]));
+            const auto expected = combined(first, turned(sidesFor(i, shown.viewMiddle), turnedNow[i]));
             for (std::size_t s = 0; s < usual.size(); ++s)
                 usual[s] += expected[s] * believed[i];
         }

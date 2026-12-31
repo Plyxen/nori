@@ -2862,8 +2862,8 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed, Backtrack& back
         // what could be seen of them before this shot, to find out later what each sign is worth
         const auto signs = resolved->signs();
         const auto sideName = [](int side) { return side > 0 ? "left" : side < 0 ? "right" : "-"; };
-        std::snprintf(buffer, sizeof(buffer), " | signs: lower body %s, wall %s %.0fu, view jump %+.0f, shot %d at them, %d results from before",
-            sideName(signs.lowerBody), sideName(signs.hidden), signs.hiddenDistance, signs.viewJump, resolved->shotsFired() + 1, resolved->resultsFromBefore());
+        std::snprintf(buffer, sizeof(buffer), " | signs: lower body %s, wall %s %.0fu, view jump %+.0f%s, shot %d at them, %d results from before",
+            sideName(signs.lowerBody), sideName(signs.hidden), signs.hiddenDistance, signs.viewJump, resolved->viewInMiddle() ? ", view in the middle of three or more places" : "", resolved->shotsFired() + 1, resolved->resultsFromBefore());
         shot.details += buffer;
         if (signs.legs) {
             const auto& all = everybodysSigns;
