@@ -51,7 +51,14 @@ static class Program
 
     static string NameOf(int slot)
     {
-        try { return slot == 0 ? "Nori" : Path.GetFileNameWithoutExtension(Dlls[slot]); }
+        try
+        {
+            if (slot == 0) return "Nori";
+            var name = Path.GetFileNameWithoutExtension(Dlls[slot]);
+            if (string.Equals(name, "skeet", StringComparison.OrdinalIgnoreCase)) return "GameSense";
+            if (string.Equals(name, "neverlose", StringComparison.OrdinalIgnoreCase)) return "Neverlose";
+            return name;
+        }
         catch (ArgumentException) { return "?"; } // the file was edited by hand
     }
 
