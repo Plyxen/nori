@@ -343,6 +343,7 @@ namespace
         honest_chance::Ready ready = honest_chance::Ready::No; // likely enough to hit already, not only once we are more accurate
         float overall = 0.0f; // the chance to hit over all sides their body can be on
         bool lookedUp = false; // the pose is from the moment they looked at somebody to shoot
+        float lookedUpPitch = 0.0f;
     };
 }
 
@@ -837,7 +838,13 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                     return honest_chance::ready(enough * share, (sideMatters ? overall : enough) * share, static_cast<float>(cfg.hitChance) / 100.0f);
                 };
                 auto ready = readyWith(1.0f);
-                const auto notBetter = [&](float score) { return bestDamage && best.entity && (ready != best.ready ? ready < best.ready : score <= best.score); };
+                // Between now and the moment they looked up the score decides, as nobody has to be right about the side there
+                const auto notBetter = [&](float score) {
+                    if (!bestDamage || !best.entity)
+                        return false;
+                    const bool byScore = ready == best.ready || (lookedUp != best.lookedUp && (std::min)(ready, best.ready) != honest_chance::Ready::No);
+                    return byScore ? score <= best.score : ready < best.ready;
+                };
                 float score = value - fov * 0.05f;
                 if (notBetter(score))
                     continue;
@@ -1202,7 +1209,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
             if (!records || pose.exactTime == *time)
                 return nullptr;
             const auto record = std::find_if(records->begin(), records->end(), [&](const Backtrack::Record& r) { return r.simulationTime == *time; });
-            return record != records->end() && backtrack.valid(engineInterfaces.getEngine(), memory, *time) ? &*record : nullptr;
+            constexpr float headUp = 30.0f; // degrees. More if the pose was made when they were on the way back already
+            return record != records->end() && std::abs(record->eyePitch) < headUp && backtrack.valid(engineInterfaces.getEngine(), memory, *time) ? &*record : nullptr;
         };
         if (const auto record = lookedUpRecord()) {
             const auto oldPose = makePose(record->matrix, *hitboxSet, record->simulationTime);
@@ -1213,8 +1221,10 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 hittableNow = scanNow() || hittableNow;
                 found = scanPose(entity, i, oldPose, lookedUpPose);
             }
-            if (found)
+            if (found) {
+                best.lookedUpPitch = record->eyePitch;
                 continue;
+            }
         }
         if (hittableNow && !clockTurnedBack)
             continue;
@@ -1443,6 +1453,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     info.hitChance = hitChance;
     info.overall = best.overall * 100.0f;
     info.lookedUp = best.lookedUp;
+    info.lookedUpPitch = best.lookedUpPitch;
     info.fov = best.fov;
     info.body.assign(best.pose.capsules.begin(), best.pose.capsules.begin() + best.pose.count);
     for (std::size_t i = 0; best.sidePosesKnown && i < info.sidePoses.size(); ++i)

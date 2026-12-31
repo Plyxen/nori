@@ -62,6 +62,7 @@ public:
         float hitChance = -1.0f; // -1 if it was not calculated
         float overall = 0.0f;    // the same roughly over all sides their body can be on
         bool lookedUp = false;   // at the moment they looked up to shoot, an old position
+        float lookedUpPitch = 0.0f; // ... of the pose we have from then
         float fov = 0.0f;
         std::vector<bullet_math::Capsule> body{ }; // the target's hitboxes
         std::array<std::vector<bullet_math::BodyPart>, 3> sidePoses{ }; // see resolver::Sides

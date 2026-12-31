@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 
 #include "ResolverLogic.h"
@@ -52,24 +53,28 @@ enum class Ready {
 }
 
 // Somebody who comes around a corner often shows the head first and the body a moment later. This waits for it, once for
-// each time they show up.
+// each time they show up. Every target has its own time: two of them in turn must not start it again and again.
 class ShortWait {
 public:
     static constexpr float longest = 0.1f;
 
     [[nodiscard]] bool wait(int target, float time) noexcept
     {
-        if (target != lastTarget || !(time >= lastAsked && time - lastAsked <= 0.5f))
-            since = time;
-        lastTarget = target;
-        lastAsked = time;
-        return time - since < longest;
+        if (target < 0 || target >= static_cast<int>(players.size()))
+            return false;
+        auto& player = players[static_cast<std::size_t>(target)];
+        if (!(time >= player.lastAsked && time - player.lastAsked <= 0.5f))
+            player.since = time;
+        player.lastAsked = time;
+        return time - player.since < longest;
     }
 
 private:
-    int lastTarget = 0;
-    float since = 0.0f;
-    float lastAsked = 0.0f;
+    struct Player {
+        float since = 0.0f;
+        float lastAsked = 0.0f;
+    };
+    std::array<Player, 65> players{ };
 };
 
 }
