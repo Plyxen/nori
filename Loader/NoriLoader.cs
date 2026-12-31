@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.18.0.0")]
-[assembly: AssemblyFileVersion("1.18.0.0")]
+[assembly: AssemblyVersion("1.20.0.0")]
+[assembly: AssemblyFileVersion("1.20.0.0")]
 
 static class Program
 {
@@ -1041,12 +1041,18 @@ static class Program
                 }
                 for (int i = 0; i < 80 && running.Exists(pid => GamePids().Contains(pid)); i++) Thread.Sleep(100);
                 if (!StartGame()) Say("could not start cs:go through steam, start it yourself now", Yellow);
+                int reservedFor = 0;
                 for (; !closing; Thread.Sleep(50))
                 {
                     lock (armedLock) if (armedRound != round) return;
                     foreach (var pid in GamePids())
                     {
                         if (running.Contains(pid)) continue;
+                        if (reservedFor != pid && Whens[slot] == When.Map)
+                        {
+                            reservedFor = pid;
+                            ReserveCheatBase(pid);
+                        }
                         var now = LookEarly(pid);
                         if (now == Early.Wait || now == Early.Closed) continue;
                         lock (armedLock)
@@ -1692,6 +1698,24 @@ static class Program
             return;
         }
 
+        if (args.Length >= 2 && args[0] == "--reserve")
+        {
+            int rpid; bool rok = false;
+            if (int.TryParse(args[1], out rpid)) rok = ReserveCheatBase(rpid);
+            try { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "reserveresult.txt"), rok ? "ok" : "fail"); } catch { }
+            return;
+        }
+
+        if (args.Length >= 3 && args[0] == "--load")
+        {
+            string lerr = "bad pid";
+            int lpid;
+            bool lok = false;
+            if (int.TryParse(args[1], out lpid)) lok = Inject(lpid, args[2], false, out lerr, false);
+            try { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "loadresult.txt"), lok ? "ok" : "fail: " + lerr); } catch { }
+            return;
+        }
+
         if (args.Length >= 3 && args[0] == "--map")
         {
             string mapErr = "bad pid";
@@ -1729,6 +1753,19 @@ static class Program
 
     [DllImport("user32.dll")]
     static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    // Gamesense-style modules want a fixed 0x43310000..0x4360c000 block (0x2FC000 bytes) and give up with
+    // "Failed to allocate memory" when they don't get it. It has to be taken right when cs:go starts.
+    static bool ReserveCheatBase(int pid)
+    {
+        IntPtr h = OpenProcess(0x1F0FFF, false, pid);
+        if (h == IntPtr.Zero) return false;
+        try
+        {
+            return VirtualAllocEx(h, new IntPtr(0x43310000), 0x2FC000, 0x3000, 0x40) != IntPtr.Zero;
+        }
+        finally { CloseHandle(h); }
+    }
 
     // Starts cs:go through Steam, so the launch options (-insecure) count
     static bool StartGame()
@@ -1830,7 +1867,7 @@ static class Program
     }
 
     // calls func(hinst, 1, NULL) in the game from a stub thread; the thread gets TLS when index >= 0
-    static bool CallWithStub(IntPtr h, IntPtr func, IntPtr hinst, int index, byte[] tlsTemplate, out uint result, out string err)
+    static bool CallWithStub(IntPtr h, IntPtr func, IntPtr hinst, int index, byte[] tlsTemplate, out uint result, out string err, IntPtr scratch = default(IntPtr))
     {
         result = 0; err = "";
         var stub = new List<byte>();
@@ -1839,8 +1876,12 @@ static class Program
         stub.Add(0xB8); stub.AddRange(BitConverter.GetBytes(func.ToInt32()));
         stub.AddRange(new byte[] { 0xFF, 0xD0, 0xC3 });
         var code = stub.ToArray();
-        IntPtr stubMem = VirtualAllocEx(h, IntPtr.Zero, (uint)code.Length, 0x3000, 0x40);
-        if (stubMem == IntPtr.Zero) { err = "VirtualAllocEx error " + Marshal.GetLastWin32Error(); return false; }
+        IntPtr stubMem = scratch; // the spare page after the image, so no extra allocation floats around in the game
+        if (stubMem == IntPtr.Zero || code.Length > 0x1000)
+        {
+            stubMem = VirtualAllocEx(h, IntPtr.Zero, (uint)code.Length, 0x3000, 0x40);
+            if (stubMem == IntPtr.Zero) { err = "VirtualAllocEx error " + Marshal.GetLastWin32Error(); return false; }
+        }
         IntPtr w;
         WriteProcessMemory(h, stubMem, code, (uint)code.Length, out w);
         int tid;
@@ -1892,8 +1933,8 @@ static class Program
             IntPtr remote = IntPtr.Zero;
             for (int attempt = 0; ; attempt++)
             {
-                remote = VirtualAllocEx(h, new IntPtr(imageBase), sizeOfImage, 0x3000, 0x40);
-                if (remote == IntPtr.Zero) remote = VirtualAllocEx(h, IntPtr.Zero, sizeOfImage, 0x3000, 0x40);
+                remote = VirtualAllocEx(h, new IntPtr(imageBase), sizeOfImage + 0x1000, 0x3000, 0x40);
+                if (remote == IntPtr.Zero) remote = VirtualAllocEx(h, IntPtr.Zero, sizeOfImage + 0x1000, 0x3000, 0x40);
                 if (remote != IntPtr.Zero || attempt >= 10) break;
                 Thread.Sleep(500);
             }
@@ -2018,7 +2059,7 @@ static class Program
                                 MapLog("tls callback entry " + ci + " = 0x" + cb.ToString("x"));
                                 if (cb == 0) break;
                                 uint cres; string cerr;
-                                bool cok = CallWithStub(h, new IntPtr(cb), remote, tlsIndex, tlsTemplate, out cres, out cerr);
+                                bool cok = CallWithStub(h, new IntPtr(cb), remote, tlsIndex, tlsTemplate, out cres, out cerr, remote + (int)sizeOfImage);
                                 MapLog("tls callback 0x" + cb.ToString("x") + " ok=" + cok + " result 0x" + cres.ToString("x") + " " + cerr);
                             }
                         }
@@ -2045,7 +2086,7 @@ static class Program
             // call DllMain(hinst, DLL_PROCESS_ATTACH, NULL) from a little stub thread
             MapLog("calling DllMain at 0x" + (remote.ToInt32() + (int)entryRva).ToString("x"));
             uint result; string dErr;
-            if (!CallWithStub(h, remote + (int)entryRva, remote, tlsIndex, tlsTemplate, out result, out dErr))
+            if (!CallWithStub(h, remote + (int)entryRva, remote, tlsIndex, tlsTemplate, out result, out dErr, remote + (int)sizeOfImage))
             {
                 err = dErr != "" ? dErr : "the dll would not attach to the game (its entry returned false)";
                 return false;

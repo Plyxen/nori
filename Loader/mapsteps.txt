@@ -1,9 +1,7 @@
-23:53:39.317 allocated at 0x39dd0000 for pid 47524 (Nori.dll)
-23:53:39.491 relocations applied: 25156
-23:53:39.492 headers, sections and relocations written (delta 702349312)
-23:53:39.496 imports done
-23:53:39.496 tls dir raw 0x39f9aaac-0x39f9aabc index ptr 0x3a02999c callbacks 0x39f5b394
-23:53:39.496 tls callback entry 0 = 0x0
-23:53:39.512 tls index 64 set on all threads
-23:53:39.512 calling DllMain at 0x39ee1ed0
-23:53:39.520 DllMain returned 0x1 
+00:07:23.661 allocated at 0x38460000 for pid 42296 (skeet.dll)
+00:07:23.739 relocations applied: 6864
+00:07:23.739 headers, sections and relocations written (delta 675676160)
+00:07:23.742 imports done
+00:07:23.742 tls index -1 set on all threads
+00:07:23.742 calling DllMain at 0x3846c170
+00:07:23.744 DllMain returned 0x1 
