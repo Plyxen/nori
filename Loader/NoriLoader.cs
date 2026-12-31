@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.13.0.0")]
-[assembly: AssemblyFileVersion("1.13.0.0")]
+[assembly: AssemblyVersion("1.14.0.0")]
+[assembly: AssemblyFileVersion("1.14.0.0")]
 
 static class Program
 {
@@ -35,10 +35,10 @@ static class Program
     internal static readonly string[] Links = { "", "", "" }; // where the DLL of the slot comes from, "": it is a file of the user
     internal static volatile int Chosen;
 
-    // when the DLL of a slot goes in. Nori always does by hand
-    internal enum When { Start, Menu, Hand }
+    // when the DLL of a slot goes in. Nori always does by hand. Map = manual mapping at game start
+    internal enum When { Start, Menu, Hand, Map }
     internal static readonly When[] Whens = { When.Hand, When.Start, When.Start };
-    static readonly string[] WhenNames = { "game start", "main menu", "by hand" };
+    static readonly string[] WhenNames = { "game start", "main menu", "by hand", "manual map" };
 
     internal static void LoadSlots()
     {
@@ -979,7 +979,7 @@ static class Program
                 bool ok = false;
                 var loaded = LoadedBuild(pid);
                 if (loaded != "") error = loaded + " is already in there, unhook it first";
-                else ok = Inject(pid, dll, slot == 0, out error);
+                else ok = Inject(pid, dll, slot == 0, out error, slot != 0 && Whens[slot] == When.Map);
                 if (ok) WakeUp(pid);
                 if (ok) Say(slot == 0 ? "done. insert opens the menu" : "done. " + build + " is in the game", Green);
                 else Say("injecting failed: " + error, Red);
@@ -1062,7 +1062,7 @@ static class Program
             OnWindow(delegate { Armed = 0; Injecting = true; InjectingBuild = build; });
             Say("cs:go starts, injecting " + build + " into " + pid);
             string error;
-            bool ok = Inject(pid, dll, false, out error);
+            bool ok = Inject(pid, dll, false, out error, Whens[slot] == When.Map);
             if (ok) Say(build + " is in the game, it starts with the main menu", Green);
             else Say("injecting failed: " + error, Red);
             OnWindow(delegate
@@ -1188,7 +1188,7 @@ static class Program
             Disarm();
             Whens[slot] = (When)(((int)Whens[slot] + 1) % WhenNames.Length);
             SaveSlots();
-            Say(NameOf(slot) + (Whens[slot] == When.Start ? " goes in while cs:go starts" : Whens[slot] == When.Menu ? " goes in once the main menu is there" : " goes in when you press inject at the main menu"));
+            Say(NameOf(slot) + (Whens[slot] == When.Start ? " goes in while cs:go starts" : Whens[slot] == When.Menu ? " goes in once the main menu is there" : Whens[slot] == When.Map ? " is manual mapped while cs:go starts" : " goes in when you press inject at the main menu"));
             Invalidate();
         }
 
@@ -1230,13 +1230,13 @@ static class Program
             if (!HaveDll && Links[Chosen] != "") return new Status { Word = "error", Title = chosen + " isn't here", Text = "it could not be downloaded from your link.", Button = "try again", Color = Red, Click = StartUpdate };
             if (!HaveDll && Chosen != 0) return new Status { Word = "error", Title = chosen + " is gone", Text = "the file was moved or deleted. pick it again.", Button = "pick a dll", Color = Red, Click = delegate { Change(Chosen); } };
             if (!HaveDll) return new Status { Word = "error", Title = "Nori isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
-            bool atStart = Whens[Chosen] == When.Start, atMenu = Whens[Chosen] == When.Menu;
+            bool atStart = Whens[Chosen] == When.Start || Whens[Chosen] == When.Map, atMenu = Whens[Chosen] == When.Menu, atMap = Whens[Chosen] == When.Map;
             if (Armed != 0 && atMenu) return new Status { Word = "armed", Title = Found.Count > 0 ? "waiting for the main menu" : "start cs:go now", Text = chosen + " goes in at the main menu. keep this open.", Button = "cancel", Color = Green, Click = Disarm };
             if (Armed != 0) return new Status { Word = "armed", Title = Found.Count > 0 ? "restart cs:go now" : "start cs:go now", Text = Found.Count > 0 ? "close the game and start it again. " + chosen + " goes in by itself." : chosen + " goes in while the game starts. keep this open.", Button = "cancel", Color = Green, Click = Disarm };
-            if (game == null && (atStart || atMenu)) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "press the button first, then start cs:go.", Button = "inject " + chosen.ToLower() + (atStart ? " at game start" : " at main menu"), Color = FgStrong, Click = Arm };
+            if (game == null && (atStart || atMenu)) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "press the button first, then start cs:go.", Button = (atMap ? "manual map " : "inject ") + chosen.ToLower() + (atStart ? " at game start" : " at main menu"), Color = FgStrong, Click = Arm };
             if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
             if (atStart && !Sent.ContainsKey(game.Pid) && (game.State == GameState.Ready || game.State == GameState.Starting))
-                return new Status { Word = game.State == GameState.Ready ? "ready" : "waiting", Title = "restart cs:go for this one", Text = "it goes in at the start. press the button, then restart cs:go.", Button = "inject " + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
+                return new Status { Word = game.State == GameState.Ready ? "ready" : "waiting", Title = "restart cs:go for this one", Text = "it goes in at the start. press the button, then restart cs:go.", Button = (atMap ? "manual map " : "inject ") + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
             if (atMenu && !Sent.ContainsKey(game.Pid) && game.State == GameState.Starting)
                 return new Status { Word = "waiting", Title = "cs:go is starting", Text = "press the button, then it goes in at the main menu.", Button = "inject " + chosen.ToLower() + " at main menu", Color = FgStrong, Click = Arm };
             switch (game.State)
@@ -1448,7 +1448,7 @@ static class Program
                 Panel(g, card, chosen ? color : card.Contains(mouse) ? CardOver : Card, chosen ? color : Edge);
                 Fill(g, new Rectangle(card.X + 14, card.Y + 13, 4, card.Height - 26), chosen ? Ink : empty ? Edge : color);
                 Put(g, empty ? "empty slot" : Short(NameOf(i).ToLower(), 16), card.X + 30, card.Y + 10, chosen ? Ink : empty ? FgDim : FgStrong, bold);
-                var text = empty ? "pick a dll or link" : loaded ? "in the game" : Here[i] ? i == 0 ? "updates itself" : Fresh[i] ? "new from link" : Whens[i] == When.Hand ? "by hand" : "at " + WhenNames[(int)Whens[i]] : Links[i] != "" ? Updating ? "on its way" : "not here yet" : i != 0 ? "file is gone" : Updating ? "on its way" : "not here yet";
+                var text = empty ? "pick a dll or link" : loaded ? "in the game" : Here[i] ? i == 0 ? "updates itself" : Fresh[i] ? "new from link" : Whens[i] == When.Hand ? "by hand" : Whens[i] == When.Map ? "manual map at start" : "at " + WhenNames[(int)Whens[i]] : Links[i] != "" ? Updating ? "on its way" : "not here yet" : i != 0 ? "file is gone" : Updating ? "on its way" : "not here yet";
                 Put(g, text, card.X + 30, card.Y + 31, chosen ? Grey(50) : loaded ? FgStrong : empty ? FgFaint : FgDim);
                 var mark = empty ? "[+]" : chosen ? "[x]" : "[ ]";
                 Put(g, mark, card.Right - 14 - Wide(g, mark, bold), card.Y + 10, chosen ? Ink : FgFaint, bold);
@@ -1683,6 +1683,16 @@ static class Program
             return;
         }
 
+        if (args.Length >= 3 && args[0] == "--map")
+        {
+            string mapErr = "bad pid";
+            int mpid;
+            bool mok = false;
+            if (int.TryParse(args[1], out mpid)) mok = ManualMap(mpid, args[2], out mapErr);
+            try { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mapresult.txt"), mok ? "ok" : "fail: " + mapErr); } catch { }
+            return;
+        }
+
         justUpdated = args.Length > 0 && args[0] == "--updated";
         using (var mutex = new Mutex(false, "Local\\NoriLoader"))
         {
@@ -1727,9 +1737,167 @@ static class Program
         catch { } // closed right now
     }
 
-    static bool Inject(int pid, string dll, bool ours, out string err)
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr GetProcAddress(IntPtr mod, IntPtr ordinal);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)]
+    static extern IntPtr LoadLibraryA(string name);
+
+    static uint U16(byte[] b, int o) { return BitConverter.ToUInt16(b, o); }
+    static uint U32(byte[] b, int o) { return BitConverter.ToUInt32(b, o); }
+
+    static bool ReadRemote(IntPtr h, IntPtr addr, byte[] buf)
+    {
+        IntPtr read;
+        return ReadProcessMemory(h, addr, buf, new IntPtr(buf.Length), out read) && read.ToInt64() == buf.Length;
+    }
+
+    static string ReadRemoteString(IntPtr h, IntPtr addr)
+    {
+        var chars = new List<byte>();
+        for (int i = 0; i < 256; i++)
+        {
+            var one = new byte[1];
+            if (!ReadRemote(h, addr + i, one)) return "";
+            if (one[0] == 0) break;
+            chars.Add(one[0]);
+        }
+        return System.Text.Encoding.ASCII.GetString(chars.ToArray());
+    }
+
+    // Manual mapping: the DLL is put into the game's memory by hand (headers, sections, relocations, imports,
+    // DllMain), it never shows up in the game's module list. Only for 32-bit DLLs into 32-bit csgo.
+    static bool ManualMap(int pid, string dllFile, out string err)
     {
         err = "";
+        byte[] file;
+        try { file = File.ReadAllBytes(dllFile); }
+        catch (Exception e) { err = "can't read the file: " + e.Message.TrimEnd('.', ' '); return false; }
+        if (file.Length < 0x100 || U16(file, 0) != 0x5A4D) { err = "not a dll"; return false; }
+        int pe = (int)U32(file, 0x3C);
+        if (pe <= 0 || pe + 0x100 > file.Length || U32(file, pe) != 0x4550) { err = "not a dll"; return false; }
+        if (U16(file, pe + 4) != 0x14C) { err = "not a 32-bit dll, cs:go can't load it"; return false; }
+        int sections = (int)U16(file, pe + 6);
+        int optSize = (int)U16(file, pe + 20);
+        int opt = pe + 24;
+        if (U16(file, opt) != 0x10B) { err = "not a 32-bit dll"; return false; }
+        uint entryRva = U32(file, opt + 16);
+        uint imageBase = U32(file, opt + 28);
+        uint sizeOfImage = U32(file, opt + 56);
+        uint sizeOfHeaders = U32(file, opt + 60);
+        int dd = opt + 96;
+        uint importRva = U32(file, dd + 8);
+
+        IntPtr h = OpenProcess(0x1F0FFF, false, pid);
+        if (h == IntPtr.Zero) { err = "OpenProcess error " + Marshal.GetLastWin32Error(); return false; }
+        try
+        {
+            IntPtr remote = IntPtr.Zero;
+            for (int attempt = 0; ; attempt++)
+            {
+                remote = VirtualAllocEx(h, new IntPtr(imageBase), sizeOfImage, 0x3000, 0x40);
+                if (remote == IntPtr.Zero) remote = VirtualAllocEx(h, IntPtr.Zero, sizeOfImage, 0x3000, 0x40);
+                if (remote != IntPtr.Zero || attempt >= 10) break;
+                Thread.Sleep(500);
+            }
+            if (remote == IntPtr.Zero) { err = "VirtualAllocEx error " + Marshal.GetLastWin32Error(); return false; }
+
+            IntPtr w;
+            var headers = new byte[sizeOfHeaders];
+            Buffer.BlockCopy(file, 0, headers, 0, (int)Math.Min(sizeOfHeaders, (uint)file.Length));
+            if (!WriteProcessMemory(h, remote, headers, (uint)headers.Length, out w)) { err = "WriteProcessMemory headers error " + Marshal.GetLastWin32Error(); return false; }
+
+            int secTable = opt + optSize;
+            for (int i = 0; i < sections; i++)
+            {
+                int sc = secTable + i * 40;
+                uint vsize = U32(file, sc + 8), va = U32(file, sc + 12), rawSize = U32(file, sc + 16), rawPtr = U32(file, sc + 20);
+                uint size = Math.Min(vsize == 0 ? rawSize : vsize, rawSize);
+                if (size == 0 || va == 0 || rawPtr + size > file.Length) continue;
+                var data = new byte[size];
+                Buffer.BlockCopy(file, (int)rawPtr, data, 0, (int)size);
+                if (!WriteProcessMemory(h, remote + (int)va, data, size, out w)) { err = "WriteProcessMemory section error " + Marshal.GetLastWin32Error(); return false; }
+            }
+
+            // base relocations (HIGHLOW), only needed when it did not land where it wanted
+            int delta = remote.ToInt32() - (int)imageBase;
+            if (delta != 0)
+            {
+                int p = (int)U32(file, dd + 5 * 8), end = p + (int)U32(file, dd + 5 * 8 + 4);
+                var r = new byte[4];
+                while (p > 0 && p + 8 <= end && p + 8 <= file.Length)
+                {
+                    uint pageRva = U32(file, p), blockSize = U32(file, p + 4);
+                    if (blockSize < 8 || p + blockSize > end) break;
+                    for (int q = p + 8; q + 2 <= p + blockSize; q += 2)
+                    {
+                        int entry = (int)U16(file, q);
+                        if ((entry >> 12) != 3) continue;
+                        IntPtr at = remote + (int)pageRva + (entry & 0xFFF);
+                        if (!ReadRemote(h, at, r)) continue;
+                        BitConverter.GetBytes(BitConverter.ToInt32(r, 0) + delta).CopyTo(r, 0);
+                        WriteProcessMemory(h, at, r, 4, out w);
+                    }
+                    p += (int)blockSize;
+                }
+            }
+
+            // imports: the loader loads the needed modules and looks the functions up, the addresses are the same in both processes
+            if (importRva != 0)
+            {
+                for (int i = 0; ; i++)
+                {
+                    var d = new byte[20];
+                    if (!ReadRemote(h, remote + (int)importRva + i * 20, d)) break;
+                    uint oft = BitConverter.ToUInt32(d, 0), nameRva = BitConverter.ToUInt32(d, 12), ft = BitConverter.ToUInt32(d, 16);
+                    if (oft == 0 && nameRva == 0 && ft == 0) break;
+                    string module = ReadRemoteString(h, remote + (int)nameRva);
+                    IntPtr mod = LoadLibraryA(module);
+                    if (mod == IntPtr.Zero) { err = "could not load " + module + " for its imports"; return false; }
+                    int thunkRva = (int)(oft != 0 ? oft : ft);
+                    for (int n = 0; ; n++)
+                    {
+                        var t = new byte[4];
+                        if (!ReadRemote(h, remote + thunkRva + n * 4, t)) break;
+                        uint thunk = BitConverter.ToUInt32(t, 0);
+                        if (thunk == 0) break;
+                        IntPtr proc = (thunk & 0x80000000) != 0
+                            ? GetProcAddress(mod, new IntPtr((int)(thunk & 0xFFFF)))
+                            : GetProcAddress(mod, ReadRemoteString(h, remote + (int)thunk + 2));
+                        if (proc == IntPtr.Zero) { err = "could not find an import in " + module; return false; }
+                        BitConverter.GetBytes(proc.ToInt32()).CopyTo(t, 0);
+                        WriteProcessMemory(h, remote + (int)ft + n * 4, t, 4, out w);
+                    }
+                }
+            }
+
+            // call DllMain(hinst, DLL_PROCESS_ATTACH, NULL) from a little stub, so it gets its three arguments
+            var stub = new List<byte>();
+            stub.AddRange(new byte[] { 0x6A, 0x00, 0x6A, 0x01 });  // push 0; push 1
+            stub.Add(0x68); stub.AddRange(BitConverter.GetBytes(remote.ToInt32()));          // push hinst
+            stub.Add(0xB8); stub.AddRange(BitConverter.GetBytes(remote.ToInt32() + (int)entryRva)); // mov eax, entry
+            stub.AddRange(new byte[] { 0xFF, 0xD0, 0xC3 });        // call eax; ret
+            var code = stub.ToArray();
+            IntPtr stubMem = VirtualAllocEx(h, IntPtr.Zero, (uint)code.Length, 0x3000, 0x40);
+            if (stubMem == IntPtr.Zero) { err = "VirtualAllocEx error " + Marshal.GetLastWin32Error(); return false; }
+            WriteProcessMemory(h, stubMem, code, (uint)code.Length, out w);
+            int tid;
+            IntPtr th = CreateRemoteThread(h, IntPtr.Zero, 0, stubMem, IntPtr.Zero, 0, out tid);
+            if (th == IntPtr.Zero) { err = "CreateRemoteThread error " + Marshal.GetLastWin32Error(); return false; }
+            uint wait = WaitForSingleObject(th, 10000);
+            uint result = 0;
+            bool finished = wait == 0 && GetExitCodeThread(th, out result);
+            CloseHandle(th);
+            if (wait != 0) { err = "the game did not answer within 10 seconds. look in the game whether the menu opens with INSERT"; return false; }
+            if (!finished || result == 0) { err = "the dll would not attach to the game (its entry returned false)"; return false; }
+            return true;
+        }
+        finally { CloseHandle(h); }
+    }
+
+    static bool Inject(int pid, string dll, bool ours, out string err, bool manualMap = false)
+    {
+        err = "";
+        if (manualMap) return ManualMap(pid, dll, out err);
         IntPtr h = OpenProcess(0x1F0FFF, false, pid);
         if (h == IntPtr.Zero) { err = "OpenProcess error " + Marshal.GetLastWin32Error(); return false; }
         try
