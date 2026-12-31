@@ -5,6 +5,7 @@
 #include <CSGO/Vector.h>
 #include <Config.h>
 #include "../Memory.h"
+#include "HonestChance.h"
 
 namespace csgo
 {
@@ -79,4 +80,5 @@ private:
     // a shot at the body held back for one at the head
     float waitingSince = 0.0f;
     float lastWaited = 0.0f;
+    honest_chance::ShortWait bodyWait; // ... and one at the head for the body
 };

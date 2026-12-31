@@ -110,6 +110,7 @@ void Backtrack::update(const EngineInterfaces& engineInterfaces, const ClientInt
             Record record{ };
             record.origin = drawn->origin;
             record.simulationTime = drawn->simulationTime;
+            record.eyePitch = std::remainder(entity.eyeAngles().x, 360.0f); // up can also come as 271
 
             if (!entity.setupBones(record.matrix, 256, 0x7FF00, memory.globalVars->currenttime))
                 continue;

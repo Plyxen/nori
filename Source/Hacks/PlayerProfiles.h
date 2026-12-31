@@ -76,9 +76,12 @@ struct SignCounts {
     constexpr float atFirst = 0.06f; // only decides if nothing else does
     constexpr float most = 0.5f;     // as sure as about 7 of 10
     constexpr float doubt = 5.0f;    // as if there had been this many more results of each kind
+    constexpr float mostEarly = 0.2f; // less than what beats the wall, until there are enough results: a few lucky ones must not decide
+    constexpr int enough = 30;
     const auto logOdds = [](const SignCount& count) { return std::log((static_cast<float>(count.agreed) + doubt) / (static_cast<float>(count.against) + doubt)); };
     // the legs move the odds up by twice the weight in one case and down by it in the other
-    return std::clamp(atFirst + (logOdds(counts.legs) - logOdds(counts.legsOther)) * 0.25f, 0.0f, most);
+    const bool early = counts.legs.agreed + counts.legs.against < enough || counts.legsOther.agreed + counts.legsOther.against < enough;
+    return std::clamp(atFirst + (logOdds(counts.legs) - logOdds(counts.legsOther)) * 0.25f, 0.0f, early ? mostEarly : most);
 }
 
 // Counts the result of a shot for the signs seen before it. Only signs that named the side we shot at are counted:

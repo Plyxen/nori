@@ -52,7 +52,7 @@ namespace menu_help
         { "Damage", "Override", "Used instead of the min damage while the override key is held. 0 turns it off for this weapon." },
         { "Damage", "Override key", "While it is held, the damage under Override counts." },
         { "Damage", "Killshot", "Only takes shots that kill." },
-        { "Damage", "Body first", "Aims at the body of enemies with anti-aim, unless they shot in the last 0.6 seconds: then they show where they really look. The head is still used if nothing else can be hit well. Needs Best damage and the resolver." },
+        { "Damage", "Body first", "Aims at the body of enemies with anti-aim, unless they shot in the last 0.6 seconds: then they show where they really look. The head is still used if nothing else can be hit well, on a moving enemy after 0.1 seconds. Needs Best damage and the resolver." },
         { "Damage", "Wait for kill", "In milliseconds. Holds back a shot that doesn't kill for up to this long, if the head is close enough to hit but covered. Needs Best damage and Auto shot, 0 turns it off." },
         { "Damage", "Body aim key", "While it is held, the aimbot leaves out the head and the neck." },
         { "Accuracy", "Hit chance", "Auto shot waits until this many of 100 bullets would hit for at least the min damage. 0 turns it off." },

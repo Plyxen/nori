@@ -396,6 +396,12 @@ bool Misc::backtrackPeekHeld() const noexcept
     return miscConfig.backtrackPeek && miscConfig.backtrackPeekKey.isSet() && miscConfig.backtrackPeekKey.isDown();
 }
 
+// Are we out of cover for a shot, or on the way?
+bool Misc::autoPeeking() const noexcept
+{
+    return autoPeekState.active;
+}
+
 std::optional<csgo::Vector> Misc::backtrackPeekStart() const noexcept
 {
     if (!backtrackPeekHeld() || !autoPeekState.active || autoPeekState.returning)
@@ -2816,14 +2822,18 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed, Backtrack& back
     static_assert(std::size(hitboxNames) == static_cast<std::size_t>(Hitbox::Max));
     char buffer[512];
     std::snprintf(buffer, sizeof(buffer),
-        " | %s, settings of \"%s\", aimed at %s, damage %.0f, hit chance %.0f%%, distance %.0f, fov %.1f, aim off by %.2f deg, inaccuracy %.3f, resolver %+.0f"
+        " | %s, settings of \"%s\", aimed at %s, damage %.0f, hit chance %.0f%%, over all sides %.0f%%, distance %.0f, fov %.1f, aim off by %.2f deg, inaccuracy %.3f, resolver %+.0f"
         " | me: %d hp, speed %.0f%s%s%s | target: %d hp, speed %.0f | backtrack %d ticks, choked %d, ping %d ms, %.0f fps",
         weaponConfigNames[getWeaponIndex(weapon.itemDefinitionIndex())], weaponConfigNames[aim->weaponIndex],
-        aim->hitbox >= 0 && aim->hitbox < static_cast<int>(std::size(hitboxNames)) ? hitboxNames[aim->hitbox] : "?", aim->damage, aim->hitChance, shot.aimDistance(), aim->fov, errorDegrees, weapon.getInaccuracy(), shot.resolverOffset,
+        aim->hitbox >= 0 && aim->hitbox < static_cast<int>(std::size(hitboxNames)) ? hitboxNames[aim->hitbox] : "?", aim->damage, aim->hitChance, aim->overall, shot.aimDistance(), aim->fov, errorDegrees, weapon.getInaccuracy(), shot.resolverOffset,
         player.health(), player.velocity().length2D(), player.isOnGround() ? "" : ", in air", cmd->buttons & csgo::UserCmd::IN_DUCK ? ", ducking" : "", player.isScoped() ? ", scoped" : "",
         targetHealth, targetSpeed, memory.globalVars->tickCount - cmd->tickCount, netChannel ? netChannel->chokedPackets : 0, GameData::getNetOutgoingLatency(),
         memory.globalVars->absoluteFrameTime > 0.0f ? 1.0f / memory.globalVars->absoluteFrameTime : 0.0f);
     shot.details = buffer;
+    if (aim->lookedUp) {
+        std::snprintf(buffer, sizeof(buffer), " | at the moment they looked up to shoot, pitch %+.0f", aim->lookedUpPitch);
+        shot.details += buffer;
+    }
     if (const float time = aim->poseTime >= 0.0f ? aim->poseTime : aim->exactTime; time >= 0.0f) {
         const auto window = backtrack.window(engine, memory, time);
         std::snprintf(buffer, sizeof(buffer), " | age %.0f ms, latency %.0f + %.0f, window left %.0f, on screen %.0f", window.age * 1000.0f, window.latencyToServer * 1000.0f, window.latencyToUs * 1000.0f, window.left * 1000.0f, window.leftOnScreen * 1000.0f);

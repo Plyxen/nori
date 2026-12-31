@@ -16,6 +16,7 @@
 #include "Features.h"
 #include "HeadCover.h"
 #include "HeldShots.h"
+#include "HonestChance.h"
 #include "../Config.h"
 #include "../InputUtil.h"
 #include "../Memory.h"
@@ -339,7 +340,10 @@ namespace
         float neededDamage = 0.0f;
         std::array<Pose, 3> sidePoses;
         bool sidePosesKnown = false;
-        bool readyToShoot = false; // likely enough to hit already, not only once we are more accurate
+        honest_chance::Ready ready = honest_chance::Ready::No; // likely enough to hit already, not only once we are more accurate
+        float overall = 0.0f; // the chance to hit over all sides their body can be on
+        bool lookedUp = false; // the pose is from the moment they looked at somebody to shoot
+        float lookedUpPitch = 0.0f;
     };
 }
 
@@ -453,9 +457,9 @@ struct BlockedPoint {
     }
 };
 
-using BlockedPoints = std::array<std::array<std::array<BlockedPoint, std::tuple_size_v<AimPoints>>, static_cast<std::size_t>(Hitbox::Max)>, 3>; // pose, hitbox, point
+using BlockedPoints = std::array<std::array<std::array<BlockedPoint, std::tuple_size_v<AimPoints>>, static_cast<std::size_t>(Hitbox::Max)>, 4>; // pose, hitbox, point
 static std::array<BlockedPoints, 65> blockedPoints;
-static std::array<std::array<float, 3>, 65> lastHittable; // time, by player and pose
+static std::array<std::array<float, 4>, 65> lastHittable; // time, by player and pose
 
 static std::array<Aimbot::LastLook, 65> lastLooks;
 
@@ -686,7 +690,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     bool nowScannedFully = false; // the current position of this player, with all points and walls
     bool nowWanted = false; // an old position can be hit, so make sure first that the current one can't
 
-    // poseNumber: 0 for now, 1 and 2 for the old positions
+    // poseNumber: 0 for now, 1 and 2 for the old positions, and this one for the moment in which they looked up to shoot
+    constexpr int lookedUpPose = 3;
     const auto scanPose = [&](const csgo::Entity& entity, int index, const Pose& pose, int poseNumber) noexcept {
         bullet_math::HitgroupChances hitgroupDamage{ }; // compared to each other, 0 is a miss
         for (int i = 1; i < static_cast<int>(hitgroupDamage.size()); ++i)
@@ -703,7 +708,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         // walls are only tried on every tick for the head and the chest, and the other points take turns. After that
         // every point counts, otherwise it would shoot a leg although the head comes free through the edge of a wall.
         auto& hittableTime = lastHittable[index][poseNumber];
-        const float headTrust = trustInHead(entity, index);
+        const bool lookedUp = poseNumber == lookedUpPose;
+        const float headTrust = lookedUp ? resolver::lookedUpTrust : trustInHead(entity, index);
         bool everyPoint = hittableTime > 0.0f && now >= hittableTime && now - hittableTime < 0.1f;
         constexpr int turns = 4;
         int pointNumber = scanNumber;
@@ -711,7 +717,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         for (std::size_t hitboxNumber = 0; hitboxNumber < hitboxes.size(); ++hitboxNumber) {
             const auto hitbox = hitboxes[hitboxNumber];
             const auto capsule = pose.find(hitbox);
-            if (!capsule)
+            if (!capsule || (lookedUp && hitbox != Hitbox::Head)) // the body is easier to hit where it is now
                 continue;
             const bool important = hitbox == Hitbox::Head || hitbox == Hitbox::UpperChest || hitboxes.size() == 1;
             bool startAgain = false;
@@ -799,33 +805,59 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 };
 
                 const auto chances = chancesIn(pose);
-                float enough = 0.0f; // how many bullets do the wanted damage
-                for (std::size_t group = 1; group < chances.size(); ++group)
-                    enough += hitgroupDamage[group] * damageScale >= neededDamage - 0.01f ? chances[group] : 0.0f;
-                bool ready = cfg.hitChance <= 0 || enough * 100.0f + 3.0f >= static_cast<float>(cfg.hitChance); // checked again with more samples
+                const auto withEnoughDamage = [&](const bullet_math::HitgroupChances& chances) { // how many bullets do the wanted damage
+                    float result = 0.0f;
+                    for (std::size_t group = 1; group < chances.size(); ++group)
+                        result += hitgroupDamage[group] * damageScale >= neededDamage - 0.01f ? chances[group] : 0.0f;
+                    return result;
+                };
+                const float enough = withEnoughDamage(chances);
+                float overall = enough;
 
                 float value = worth(chances);
                 if (resolved) {
                     // the point is worth less if it would only hit with the body on the side we believe in
-                    value *= resolved->probability[resolver::Player::index(resolved->side)];
+                    const auto weights = honest_chance::weights(resolved->probability);
+                    const auto believed = resolver::Player::index(resolved->side);
+                    value *= resolved->probability[believed];
+                    overall *= weights[believed];
                     for (const int side : { -1, 0, 1 }) {
-                        if (side != resolved->side)
-                            value += resolved->probability[resolver::Player::index(side)] * worth(chancesIn(sidePoses[resolver::Player::index(side)]));
+                        if (side == resolved->side)
+                            continue;
+                        const auto otherChances = chancesIn(sidePoses[resolver::Player::index(side)]);
+                        value += resolved->probability[resolver::Player::index(side)] * worth(otherChances);
+                        overall += weights[resolver::Player::index(side)] * withEnoughDamage(otherChances);
                     }
+                } else if (headTrust < 1.0f && !lookedUp && hitgroupDamage[HitGroup::Head] * damageScale >= neededDamage - 0.01f) {
+                    overall -= chances[HitGroup::Head] * (1.0f - headTrust); // an old position, the sides aren't known there
                 }
-                const auto notBetter = [&](float score) { return bestDamage && best.entity && (ready != best.readyToShoot ? !ready : score <= best.score); };
+                // A point that hits wherever their body is comes before one for which we have to be right. Not after their own
+                // shot, as the head is where they looked then, and not if little damage is enough: a hand isn't better than a head.
+                const bool sideMatters = headTrust < 1.0f && !lookedUp && !lessDamage && !overrideDamage;
+                const auto readyWith = [&](float share) {
+                    return honest_chance::ready(enough * share, (sideMatters ? overall : enough) * share, static_cast<float>(cfg.hitChance) / 100.0f);
+                };
+                auto ready = readyWith(1.0f);
+                // Between now and the moment they looked up the score decides, as nobody has to be right about the side there
+                const auto notBetter = [&](float score) {
+                    if (!bestDamage || !best.entity)
+                        return false;
+                    const bool byScore = ready == best.ready || (lookedUp != best.lookedUp && (std::min)(ready, best.ready) != honest_chance::Ready::No);
+                    return byScore ? score <= best.score : ready < best.ready;
+                };
                 float score = value - fov * 0.05f;
                 if (notBetter(score))
                     continue;
-                if (canFire && ready && cfg.hitChance > 0) { // takes many traces, so only for points that are good otherwise
-                    const float share = shareNotBlocked(entity, point.position, pose, neededDamage, 12);
-                    ready = enough * share * 100.0f + 3.0f >= static_cast<float>(cfg.hitChance);
+                float share = 1.0f;
+                if (canFire && ready != honest_chance::Ready::No && cfg.hitChance > 0) { // takes many traces, so only for points that are good otherwise
+                    share = shareNotBlocked(entity, point.position, pose, neededDamage, 12);
+                    ready = readyWith(share);
                     score = value * share - fov * 0.05f;
                     if (notBetter(score))
                         continue;
                 }
 
-                best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, scan.hitgroup, neededDamage, sidePoses, resolved != nullptr, ready };
+                best = { entity.getPOD(), index, point, pose, fov, score, scan.damage, scan.hitgroup, neededDamage, sidePoses, resolved != nullptr, ready, overall * share, lookedUp };
                 found = true;
                 if (!bestDamage && cfg.bone) // the other points are only for when the middle is covered
                     break;
@@ -1146,7 +1178,7 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         const bool clockTurnedBack = backtrack.clockTurnedBack(i);
         if (clockTurnedBack)
             std::swap(best, bestToWaitFor);
-        const bool hittableNow = scanNow();
+        bool hittableNow = scanNow();
         if (clockTurnedBack) {
             std::swap(best, bestToWaitFor);
             nowScannedFully = true; // it doesn't compete with the old ones
@@ -1166,6 +1198,32 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 look.damageTime = look.time;
                 look.headDamage = damageAt(Hitbox::Head);
                 look.bodyDamage = (std::max)(damageAt(Hitbox::UpperChest), damageAt(Hitbox::Pelvis));
+            }
+        }
+        // To shoot they had to look up for a moment. The server goes back to it for a while, and the head is easier to hit
+        // there than now, so it also counts if they can be hit now.
+        const auto lookedUpRecord = [&]() noexcept -> const Backtrack::Record* {
+            const auto player = misc.resolvedPlayer(i);
+            const auto time = player ? player->lookedUpAt() : std::nullopt;
+            const auto records = time ? backtrack.getRecords(i) : nullptr;
+            if (!records || pose.exactTime == *time)
+                return nullptr;
+            const auto record = std::find_if(records->begin(), records->end(), [&](const Backtrack::Record& r) { return r.simulationTime == *time; });
+            constexpr float headUp = 30.0f; // degrees. More if the pose was made when they were on the way back already
+            return record != records->end() && std::abs(record->eyePitch) < headUp && backtrack.valid(engineInterfaces.getEngine(), memory, *time) ? &*record : nullptr;
+        };
+        if (const auto record = lookedUpRecord()) {
+            const auto oldPose = makePose(record->matrix, *hitboxSet, record->simulationTime);
+            nowWanted = false;
+            bool found = scanPose(entity, i, oldPose, lookedUpPose);
+            if (nowWanted) {
+                lastHittable[i][0] = now; // leads to the full scan
+                hittableNow = scanNow() || hittableNow;
+                found = scanPose(entity, i, oldPose, lookedUpPose);
+            }
+            if (found) {
+                best.lookedUpPitch = record->eyePitch;
+                continue;
             }
         }
         if (hittableNow && !clockTurnedBack)
@@ -1311,6 +1369,16 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
         return now - waitingSince < cfg.waitForKill / 1000.0f;
     };
 
+    // Only the head can be hit, and only if their body is where we think. Give the rest of them a moment to show up, but not
+    // out in the open in a peek of ours. Somebody who stands still won't show more.
+    const auto bodyMayShowUp = [&]() noexcept {
+        if (best.ready != honest_chance::Ready::IfRight || best.point.hitbox != static_cast<int>(Hitbox::Head) || best.pose.simulationTime >= 0.0f)
+            return false;
+        if (!cfg.bodyFirst || !bestDamage || bodyOnly || overrideDamage || lessDamage || misc.autoPeeking())
+            return false;
+        return csgo::Entity::from(retSpoofGadgets->client, best.entity).velocity().length2D() > 40.0f && bodyWait.wait(best.index, now);
+    };
+
     float hitChance = -1.0f;
     held_shots::Moment held{ best.index }; // without a reason if it shoots
     if (canFire && scopeReturns && cfg.autoScope) {
@@ -1341,6 +1409,8 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
                 held.reason = held_shots::Reason::ClockBack;
             else if (waitForNext || jumpingAway)
                 held.reason = held_shots::Reason::NextUpdate;
+            else if (bodyMayShowUp())
+                held.reason = held_shots::Reason::Body;
             else
                 cmd->buttons |= csgo::UserCmd::IN_ATTACK;
         } else {
@@ -1381,6 +1451,9 @@ bool Aimbot::run(Misc& misc, const EngineInterfaces& engineInterfaces, const Cli
     info.hitbox = best.point.hitbox;
     info.damage = best.damage;
     info.hitChance = hitChance;
+    info.overall = best.overall * 100.0f;
+    info.lookedUp = best.lookedUp;
+    info.lookedUpPitch = best.lookedUpPitch;
     info.fov = best.fov;
     info.body.assign(best.pose.capsules.begin(), best.pose.capsules.begin() + best.pose.count);
     for (std::size_t i = 0; best.sidePosesKnown && i < info.sidePoses.size(); ++i)

@@ -60,6 +60,9 @@ public:
         int hitbox = -1;
         float damage = 0.0f;
         float hitChance = -1.0f; // -1 if it was not calculated
+        float overall = 0.0f;    // the same roughly over all sides their body can be on
+        bool lookedUp = false;   // at the moment they looked up to shoot, an old position
+        float lookedUpPitch = 0.0f; // ... of the pose we have from then
         float fov = 0.0f;
         std::vector<bullet_math::Capsule> body{ }; // the target's hitboxes
         std::array<std::vector<bullet_math::BodyPart>, 3> sidePoses{ }; // see resolver::Sides
@@ -84,6 +87,7 @@ public:
     // backtrackSpot: where an old position of somebody can be hit from, aiming: the aimbot has a target already
     void autoPeek(csgo::UserCmd* cmd, float viewYaw, const std::optional<csgo::Vector>& backtrackSpot, bool aiming) noexcept;
     [[nodiscard]] bool backtrackPeekHeld() const noexcept;
+    [[nodiscard]] bool autoPeeking() const noexcept;
     // the safe place to step out from, if the key for it is held and it is time to
     [[nodiscard]] std::optional<csgo::Vector> backtrackPeekStart() const noexcept;
     void drawAutoPeek(ImDrawList* drawList) noexcept;

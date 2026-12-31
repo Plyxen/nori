@@ -409,6 +409,9 @@
     <ClInclude Include="Hacks\HeadCover.h">
       <Filter>Hacks</Filter>
     </ClInclude>
+    <ClInclude Include="Hacks\HonestChance.h">
+      <Filter>Hacks</Filter>
+    </ClInclude>
     <ClInclude Include="Hacks\HiddenSide.h">
       <Filter>Hacks</Filter>
     </ClInclude>
