@@ -36,6 +36,7 @@ public:
     struct Record {
         csgo::Vector origin;
         float simulationTime;
+        float eyePitch; // when the pose was made. That can be a little later than the update, on the way to the next one
         csgo::matrix3x4 matrix[256];
     };
 

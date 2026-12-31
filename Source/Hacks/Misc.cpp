@@ -2830,8 +2830,10 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed, Backtrack& back
         targetHealth, targetSpeed, memory.globalVars->tickCount - cmd->tickCount, netChannel ? netChannel->chokedPackets : 0, GameData::getNetOutgoingLatency(),
         memory.globalVars->absoluteFrameTime > 0.0f ? 1.0f / memory.globalVars->absoluteFrameTime : 0.0f);
     shot.details = buffer;
-    if (aim->lookedUp)
-        shot.details += " | at the moment they looked up to shoot";
+    if (aim->lookedUp) {
+        std::snprintf(buffer, sizeof(buffer), " | at the moment they looked up to shoot, pitch %+.0f", aim->lookedUpPitch);
+        shot.details += buffer;
+    }
     if (const float time = aim->poseTime >= 0.0f ? aim->poseTime : aim->exactTime; time >= 0.0f) {
         const auto window = backtrack.window(engine, memory, time);
         std::snprintf(buffer, sizeof(buffer), " | age %.0f ms, latency %.0f + %.0f, window left %.0f, on screen %.0f", window.age * 1000.0f, window.latencyToServer * 1000.0f, window.latencyToUs * 1000.0f, window.left * 1000.0f, window.leftOnScreen * 1000.0f);

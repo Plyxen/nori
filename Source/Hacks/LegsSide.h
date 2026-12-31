@@ -232,7 +232,7 @@ public:
             known = false;
         } else if (!gaitKnown && gait.towardsWalk != gaitWay) {
             gaitSince = seenBefore; // they changed between walk and run in the packet before, so the whole change is still to come
-        } else if (packet.simulationTime - gaitSince >= gaitTime) {
+        } else if (seenBefore - gaitSince >= gaitTime) { // a change in this packet is only seen with the next one
             gaitKnown = true;
         }
         gaitWay = gait.towardsWalk;
