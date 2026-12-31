@@ -2348,7 +2348,7 @@ static std::FILE* openShotLog(const SYSTEMTIME& now) noexcept
     }
 
     // only when the DLL's folder can't be written to
-static const std::wstring inDocuments = std::wstring{ UserDocumentsFolderPath{ }.get() } + L"\\" + std::wstring{ brand::folderW } + L"\\logs";
+    static const std::wstring inDocuments = std::wstring{ UserDocumentsFolderPath{ }.get() } + L"\\" + std::wstring{ brand::folderW } + L"\\logs";
     return openShotLogIn(inDocuments, now);
 }
 #endif
