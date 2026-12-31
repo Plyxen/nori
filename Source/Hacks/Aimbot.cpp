@@ -254,18 +254,46 @@ int Aimbot::coveredSide(const EngineInterfaces& engineInterfaces, const ClientIn
     const auto weaponData = weapon.getPOD() != nullptr && weapon.isGun() ? weapon.getWeaponData() : nullptr;
     const WorldFilter worldFilter{ clientInterfaces, engineInterfaces.getEngine().getMaxClients() };
     // at 128 tick the search for a place to peek from can take most of the tick already. Without an answer the side stays for a moment.
-    WallBudget budget{ .left = 12, .until = WallBudget::Clock::now() + std::chrono::microseconds{ static_cast<int>(memory.globalVars->intervalPerTick * 125000.0f) } };
+    const auto now = WallBudget::Clock::now();
+    const auto time = std::chrono::microseconds{ static_cast<int>(memory.globalVars->intervalPerTick * 125000.0f) };
+    WallBudget budget{ .left = 12, .until = now + time };
+    // Where they would step out to gets its own share, or there would be nothing left for the rest
+    WallBudget stepBudget{ .left = 8, .until = now + time / 2 };
 
-    const int side = head_cover::find(health, [&](float offset) noexcept {
+    const auto damageFrom = [&](const csgo::Vector& place, float offset, WallBudget& walls) noexcept {
         const auto head = eyes + toTheLeft * offset;
         if (!weaponData) { // a knife or a grenade now, so all that counts is whether they can see it
             csgo::Trace trace;
-            engineInterfaces.engineTrace().traceRay({ from, head }, 0x4600400B, worldFilter, trace);
+            engineInterfaces.engineTrace().traceRay({ place, head }, 0x4600400B, worldFilter, trace);
             return trace.fraction < 1.0f ? 0.0f : health;
         }
-        const auto scan = scanDamage(engineInterfaces, interfaces, memory, player, weapon, *weaponData, from, head, HitGroup::Head, worldFilter, true, { .neededDamage = health * head_cover::harmless, .budget = &budget });
+        const auto scan = scanDamage(engineInterfaces, interfaces, memory, player, weapon, *weaponData, place, head, HitGroup::Head, worldFilter, true, { .neededDamage = health * head_cover::harmless, .budget = &walls });
         return scan.unfinished ? health : scan.damage; // not looked at to the end is not safe
-    }, head_cover::awayFrom(peekWay.x * toTheLeft.x + peekWay.y * toTheLeft.y));
+    };
+
+    // the places next to them they can get to, only looked for if they are needed
+    std::array<csgo::Vector, 2> places;
+    int placeCount = -1;
+    const auto steppedOut = [&](float offset) noexcept {
+        if (placeCount < 0) {
+            placeCount = 0;
+            for (const float way : { head_cover::stepOut, -head_cover::stepOut }) {
+                constexpr float halfWidth = 16.0f; // of a player, a wall stops them that much earlier
+                csgo::Trace trace;
+                engineInterfaces.engineTrace().traceRay({ from, from + toTheLeft * (way + std::copysign(halfWidth, way)) }, 0x201400B, worldFilter, trace);
+                const float free = trace.fraction * (head_cover::stepOut + halfWidth) - halfWidth;
+                if (free >= halfWidth) // less is almost where they are
+                    places[placeCount++] = from + toTheLeft * std::copysign(free, way);
+            }
+        }
+        float most = placeCount > 0 ? 0.0f : NAN;
+        for (int i = 0; i < placeCount && most < health; ++i)
+            most = (std::max)(most, damageFrom(places[i], offset, stepBudget));
+        return stepBudget.ranOut ? NAN : most;
+    };
+
+    const int side = head_cover::find(health, [&](float offset) noexcept { return damageFrom(from, offset, budget); }, steppedOut,
+        head_cover::awayFrom(peekWay.x * toTheLeft.x + peekWay.y * toTheLeft.y));
     return budget.ranOut ? 0 : side; // maybe only the side that was looked at first
 }
 

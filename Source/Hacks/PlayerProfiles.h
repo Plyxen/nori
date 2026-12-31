@@ -9,6 +9,7 @@
 #include <iterator>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "ResolverLogic.h"
@@ -57,12 +58,28 @@ struct SignCounts {
     SignCount lowerBody;
     SignCount hidden;
     SignCount viewJump;
+    SignCount legs;
+    SignCount legsOther; // the legs named the other side than the one we shot at: was the body where we shot?
 
     [[nodiscard]] bool empty() const noexcept
     {
-        return lowerBody.agreed + lowerBody.against + hidden.agreed + hidden.against + viewJump.agreed + viewJump.against == 0;
+        return lowerBody.agreed + lowerBody.against + hidden.agreed + hidden.against + viewJump.agreed + viewJump.against == 0 && !anyLegs();
     }
+    [[nodiscard]] bool anyLegs() const noexcept { return legs.agreed + legs.against + legsOther.agreed + legsOther.against != 0; }
 };
+
+// How much the legs count for the resolver, see resolver::withLegs(). counts: of everybody together.
+// How often a side was right says little alone, it depends on how often we are right anyway. What counts is the
+// difference between the shots where the legs said the same and those where they said the other side.
+[[nodiscard]] inline float legsWeight(const SignCounts& counts) noexcept
+{
+    constexpr float atFirst = 0.06f; // only decides if nothing else does
+    constexpr float most = 0.5f;     // as sure as about 7 of 10
+    constexpr float doubt = 5.0f;    // as if there had been this many more results of each kind
+    const auto logOdds = [](const SignCount& count) { return std::log((static_cast<float>(count.agreed) + doubt) / (static_cast<float>(count.against) + doubt)); };
+    // the legs move the odds up by twice the weight in one case and down by it in the other
+    return std::clamp(atFirst + (logOdds(counts.legs) - logOdds(counts.legsOther)) * 0.25f, 0.0f, most);
+}
 
 // Counts the result of a shot for the signs seen before it. Only signs that named the side we shot at are counted:
 // a hit there says the sign was right and a miss that it was wrong. A shot at another side could only ever say
@@ -86,6 +103,8 @@ inline bool count(SignCounts& counts, const resolver::Signs& signs, int aimedSid
     add(counts.lowerBody, signs.lowerBody);
     add(counts.hidden, signs.hidden);
     add(counts.viewJump, signs.jumpSide());
+    add(counts.legs, signs.legs);
+    add(counts.legsOther, -signs.legs);
     return counted;
 }
 
@@ -100,7 +119,7 @@ struct Profile {
     int heads = 0;
     int kills = 0;              // we killed them
     int deaths = 0;             // they killed us
-    SignCounts signs;           // not used for anything yet, only counted
+    SignCounts signs;           // only the legs are used so far, see legsWeight()
     std::vector<Setup> setups;
 };
 
@@ -149,12 +168,26 @@ struct Average {
 
 using Profiles = std::unordered_map<std::uint64_t, Profile>;
 
+// How often the legs were right about everybody
+[[nodiscard]] inline SignCounts together(const Profiles& profiles) noexcept
+{
+    constexpr int most = 1'000'000; // a file edited by hand must not overflow the sum
+    SignCounts all;
+    for (const auto& [id, profile] : profiles) {
+        for (const auto& [sum, part] : { std::pair{ &all.legs, &profile.signs.legs }, { &all.legsOther, &profile.signs.legsOther } }) {
+            sum->agreed = (std::min)(sum->agreed + part->agreed, most);
+            sum->against = (std::min)(sum->against + part->against, most);
+        }
+    }
+    return all;
+}
+
 // The file can be edited by hand or broken, the resolver should never see such numbers
 [[nodiscard]] inline Profile checked(Profile profile) noexcept
 {
     for (int* count : { &profile.matches, &profile.shots, &profile.hits, &profile.heads, &profile.kills, &profile.deaths })
         *count = std::clamp(*count, 0, 1'000'000);
-    for (SignCount* sign : { &profile.signs.lowerBody, &profile.signs.hidden, &profile.signs.viewJump }) {
+    for (SignCount* sign : { &profile.signs.lowerBody, &profile.signs.hidden, &profile.signs.viewJump, &profile.signs.legs, &profile.signs.legsOther }) {
         sign->agreed = std::clamp(sign->agreed, 0, 1'000'000);
         sign->against = std::clamp(sign->against, 0, 1'000'000);
     }

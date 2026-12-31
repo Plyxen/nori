@@ -42,6 +42,8 @@ struct Input {
     float lastShotTime = 0.0f; // of the weapon in their hands, by the clock of their simulation time. 0 without a gun
     float cycleTime = 0.0f;    // of that weapon: the time between two shots
     float maxDesync = 58.0f;
+    int legsSide = 0;          // where the leg animation says the feet are while they run, see LegsSide.h. 0 if it doesn't tell
+    float legsWeight = 0.0f;   // how much that counts, see withLegs()
 };
 
 // How well something fits to each of the three bodies: right of the view, no offset, left of the view
@@ -122,9 +124,83 @@ struct Signs {
     int hidden = 0;        // the side a wall hides from us
     float viewJump = 0.0f; // how far the view turned in their last update, in degrees, to the left is positive
     float hiddenDistance = 0.0f; // how far beside them the wall is
+    int legs = 0;          // from the leg animation, now or a moment ago
+    float legsAge = 0.0f;  // seconds since then
 
     // only a turn as large as jitter is a sign
     [[nodiscard]] int jumpSide() const noexcept { return viewJump >= 12.0f ? 1 : viewJump <= -12.0f ? -1 : 0; }
+};
+
+// The sides, if the legs say the body is on this one. weight: half the logarithm of how much likelier that makes this
+// side compared with the other one. 0 changes nothing.
+[[nodiscard]] inline Sides withLegs(Sides sides, int legsSide, float weight) noexcept
+{
+    if (legsSide != 1 && legsSide != -1)
+        return sides;
+    const float factor = std::exp(weight);
+    sides[static_cast<std::size_t>(legsSide + 1)] *= factor;
+    sides[static_cast<std::size_t>(1 - legsSide)] /= factor;
+    return sides;
+}
+
+// The legs only tell while somebody runs, but the shots are mostly at somebody who stands or stops. Most people keep
+// their body on one side while they look the same way, and it stays where it is in the world when they turn round.
+class LegsMemory {
+public:
+    struct Answer {
+        int side = 0; // 0: nothing known about this view
+        float age = 0.0f;
+    };
+
+    void add(float view, int side, float time) noexcept
+    {
+        // a new answer for the same view takes the place of the old one, or the last few would fill everything
+        Seen* place = &seen[0];
+        for (auto& s : seen) {
+            if (s.side && std::abs(angleDelta(view, s.view)) <= 10.0f) {
+                place = &s;
+                break;
+            }
+            if (age(s, time) > age(*place, time))
+                place = &s;
+        }
+        *place = { view, time, side };
+    }
+
+    // The closest view counts, also for a view that jitters. Of two that are about as close it is the newer one.
+    [[nodiscard]] Answer find(float view, float time) const noexcept
+    {
+        Answer answer;
+        float closest = sameView;
+        for (const auto& s : seen) {
+            const float old = age(s, time);
+            if (old > keepFor)
+                continue;
+            const float turned = std::abs(angleDelta(view, s.view));
+            const bool round = turned > 90.0f;
+            const float off = round ? 180.0f - turned : turned;
+            if (off > sameView || !(answer.side == 0 || off < closest - 10.0f || (off < closest + 10.0f && old < answer.age)))
+                continue;
+            answer = { round ? -s.side : s.side, old };
+            closest = off;
+        }
+        return answer;
+    }
+
+private:
+    static constexpr float keepFor = 5.0f;   // seconds
+    static constexpr float sameView = 35.0f; // degrees
+
+    struct Seen {
+        float view = 0.0f;
+        float time = 0.0f;
+        int side = 0;
+    };
+
+    // by the clock of their simulation time. An empty place, or one from another map, is older than everything
+    [[nodiscard]] static float age(const Seen& s, float time) noexcept { return s.side && time >= s.time ? time - s.time : 1e6f; }
+
+    std::array<Seen, 8> seen{ };
 };
 
 // What the result of a shot says about a body on this side: 1 it was there, -1 it was not, 0 nothing.
@@ -195,6 +271,7 @@ struct Player {
             lastShotTime = input.lastShotTime;
             shotUpdate = turnedBackAt = -1.0f;
             seen = { };
+            legsNow = { };
             updateCount = viewSide = sinceJump = lastJump = 0;
             shown = newestUpdate();
             return true;
@@ -239,6 +316,7 @@ struct Player {
             side = usualSide = 0;
             shooting = false;
             seen = { };
+            legsNow = { };
             updateCount = viewSide = sinceJump = lastJump = 0;
             shown = newestUpdate();
             return true;
@@ -271,6 +349,11 @@ struct Player {
             watched = { }; // says nothing about their settings
         else if (!clock.caughtUp())
             watch(input, elapsed, lastEyeYaw);
+        // While they shoot, and in the update after it, the view was somewhere else than the feet are for
+        if (input.legsSide && !shooting && !wasShooting)
+            legs.add(input.eyeYaw, input.legsSide, simulationTime);
+        legsWeight = input.legsWeight;
+        legsNow = legs.find(shooting ? lookedAwayYaw : input.eyeYaw, simulationTime);
         follow(shooting || wasShooting ? 0.0f : angleDelta(input.eyeYaw, lastEyeYaw));
         shown = recent[shownUpdate()];
         choose();
@@ -342,7 +425,7 @@ struct Player {
             tells[i] = believed[i] > 0.0f && (i != FollowsView || (shot && shot->known && shot->update.viewJitters));
             if (!tells[i])
                 continue;
-            const auto expected = combined(guess, turned(evidence[i], turnedThen[i]));
+            const auto expected = combined(withLegs(guess, shot && shot->known ? shot->update.legs.side : 0, legsWeight), turned(evidence[i], turnedThen[i]));
             before += believed[i];
             believed[i] *= expected[0] * fits[0] + expected[1] * fits[1] + expected[2] * fits[2];
             after += believed[i];
@@ -411,7 +494,14 @@ struct Player {
     [[nodiscard]] int newResults() const noexcept { return results; }
 
     // What we saw of them in the last update in which they didn't shoot. Only for the log and for counting.
-    [[nodiscard]] Signs signs() const noexcept { return seen; }
+    // The legs belong to the update that is shown: with a view that jitters the newest one has the other side.
+    [[nodiscard]] Signs signs() const noexcept
+    {
+        auto signs = seen;
+        signs.legs = shown.legs.side;
+        signs.legsAge = shown.legs.age;
+        return signs;
+    }
     // how often we shot at them since we met them or since they changed their settings
     [[nodiscard]] int shotsFired() const noexcept { return shotCount; }
     // how many results about them we started with, 0 for somebody new
@@ -522,6 +612,7 @@ private:
         bool viewRight = false; // of where it jitters around
         float eyeYaw = 0.0f;
         float bodyFrom = 0.0f;  // the view the side of the body is counted from: while they shoot, the one before
+        LegsMemory::Answer legs;
         bool drawn = false;
         int drawnSide = 0;
     };
@@ -559,6 +650,9 @@ private:
     int toldSide = 0; // by the lower body
     float toldAt = -100.0f;
     Signs seen;
+    LegsMemory legs;
+    LegsMemory::Answer legsNow;
+    float legsWeight = 0.0f;
     int hiddenBefore = 0; // the side of the wall in the update before
 
     struct Watched {
@@ -616,7 +710,7 @@ private:
         return { false, shotsOdd, hitsOdd, shotsOdd != hitsOdd, update.viewRight };
     }
 
-    [[nodiscard]] Update newestUpdate() const noexcept { return { simulationTime, viewSide != 0, viewSide < 0, sentEyeYaw, shooting ? lookedAwayYaw : sentEyeYaw }; }
+    [[nodiscard]] Update newestUpdate() const noexcept { return { simulationTime, viewSide != 0, viewSide < 0, sentEyeYaw, shooting ? lookedAwayYaw : sentEyeYaw, legsNow }; }
 
     // The newest update that is not later than the time shown, as the server chooses it. Only call if there is one.
     [[nodiscard]] std::size_t shownUpdate() const noexcept
@@ -706,11 +800,12 @@ private:
     void choose() noexcept
     {
         const auto turnedNow = turnedAt(now, shown);
+        const auto first = withLegs(guess, shown.legs.side, legsWeight);
         Sides usual{ };
         for (std::size_t i = 0; i < explanationCount; ++i) {
             if (!(believed[i] > 0.0f) || (i == FollowsView && !shown.viewJitters)) // a view that stays has nothing to follow
                 continue;
-            const auto expected = combined(guess, turned(evidence[i], turnedNow[i]));
+            const auto expected = combined(first, turned(evidence[i], turnedNow[i]));
             for (std::size_t s = 0; s < usual.size(); ++s)
                 usual[s] += expected[s] * believed[i];
         }

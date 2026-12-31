@@ -18,7 +18,9 @@
 // were turned: to which side, and how far. For every guess the server's feet and move_yaw are played along tick by tick
 // and its advance of the cycle is compared with the real one. The misfit adds up over the packets, old packets count less.
 //
-// Everything about the server is in research/layer6.md. It is read from server.dll, but not yet checked in the game.
+// Everything about the server is read from server.dll. Checked with 26 stretches of real matches: 62 % of them fit (misfit()
+// up to 1), with a random direction instead of the real one only 35 %. Whether the side is right has to be counted, see
+// player_profiles::legsWeight().
 namespace legs
 {
 
@@ -75,6 +77,7 @@ inline constexpr float maxDesync = 58.0f;
 inline constexpr float runSpeed = 260.0f;        // the animation doesn't know more
 inline constexpr float walkToRunSpeed = 135.2f;  // above it the legs change to the run, below to the walk, within half a second
 inline constexpr float walkShare = 0.52f, crouchShare = 0.34f; // of the weapon's speed
+inline constexpr float animationAcceleration = 2000.0f; // the animation's velocity follows the real one by at most this much per second
 
 // for angles that are at most one turn off
 [[nodiscard]] constexpr float wrap(float angle) noexcept
@@ -154,6 +157,14 @@ struct Gait {
     if (duck > 0.0f)
         range += duck * ofCrouch * (0.5f - range);
     return range;
+}
+
+// the weight of the legs when move_yaw is where it should be
+[[nodiscard]] inline float fullWeight(float speed, float maxSpeed, float duck) noexcept
+{
+    const float ofWalk = std::clamp(speed / (maxSpeed * walkShare), 0.0f, 1.0f);
+    const float ofCrouch = std::clamp(speed / (maxSpeed * crouchShare), 0.0f, 1.0f);
+    return ofWalk + (ofCrouch - ofWalk) * std::clamp(duck, 0.0f, 1.0f);
 }
 
 // how much of the way to the new direction move_yaw goes in one tick
@@ -238,6 +249,7 @@ public:
             stoodStill = packet.onGround && packet.speed < 0.5f && packet.weight <= 0.0f;
             stoodAt = packet.simulationTime;
             stoodYaw = wrapAny(packet.eyeYaw);
+            setAnimation(packet);
             forget();
             return latest;
         }
@@ -257,6 +269,9 @@ public:
             contradictions = 0;
             viewWentLeft = true;
             changeBefore = 0.0f;
+            hardLeft = 0;
+            if (gap || !fromStanding)
+                setAnimation(packet);
             // After standing the server sets move_yaw to the new direction in the first tick. Otherwise it is somewhere
             // else at first, and what is left of that gets less by its share in every tick.
             unsure = fromStanding ? 0.0f : 1.0f;
@@ -279,18 +294,39 @@ public:
         const float change = anew ? 2.0f * packet.speed / static_cast<float>(commands + 1) : (packet.speed - last.speed) / (0.5f * static_cast<float>(commands + last.commands));
         // Then the speed of the last tick is only right while it changes evenly.
         const bool lastSpeedKnown = !anew && std::abs(change - changeBefore) * static_cast<float>(commands) < evenSpeed * packet.speed;
-        const bool sameWay = !anew && std::abs(wrapAny(packet.velocityYaw - last.velocityYaw)) < 8.0f;
+        const float wayTurned = anew ? 0.0f : std::abs(wrapAny(packet.velocityYaw - last.velocityYaw));
+        const bool sameWay = !anew && wayTurned < 8.0f;
         const bool sameDuck = !anew && std::abs(packet.duckAmount - last.duckAmount) < 0.01f;
         changeBefore = change;
+        // When they turn round, move_yaw has half a turn to go, and which way round it goes is a toss-up. Almost standing,
+        // the direction of each tick is not known either. So move_yaw counts as unknown again until it has caught up.
+        if (!anew && (wayTurned > sharpTurn || packet.speed < slowest))
+            unsure = 1.0f;
 
         // what is the same for all guesses
         std::array<Tick, maxCommands> ticks;
         std::array<Strides, maxCommands> strides;
         float lastMix = -1.0f;
         int mixes = 0;
+        bool hard = false;
+        float lastSpeed = 0.0f;
+        const float wayYaw = wrapAny(packet.velocityYaw) * 0.01745329f; // not a number becomes 0 there
+        const float wayX = std::cos(wayYaw), wayY = std::sin(wayYaw);
         for (int i = 0; i < commands; ++i) {
             auto& t = ticks[i];
-            const float speed = std::clamp(packet.speed + change * (static_cast<float>(i) - 0.5f * static_cast<float>(commands - 1)), 0.0f, runSpeed);
+            // The animation works with a velocity that follows the real one, but not faster than it may. In a hard stop
+            // it is behind, and then the speeds of the single ticks are not known well enough.
+            const float real = (std::max)(packet.speed + change * (static_cast<float>(i) - 0.5f * static_cast<float>(commands - 1)), 0.0f);
+            const float offX = wayX * real - animationX, offY = wayY * real - animationY;
+            const float off = std::sqrt(offX * offX + offY * offY), most = animationAcceleration * tick;
+            if (off > most * hardShare)
+                hard = true;
+            const float part = off > most ? most / off : 1.0f;
+            animationX += offX * part;
+            animationY += offY * part;
+            const float speed = (std::min)(std::sqrt(animationX * animationX + animationY * animationY), runSpeed);
+            t.backwards = speed > 0.0f ? wrapAny(std::atan2(animationY, animationX) * 57.29578f + 180.0f) : backwards;
+            lastSpeed = speed;
             // the feet are set first, with the gait of the tick before
             t.range = maxDesync * feetRange(speed, packet.maxSpeed, gait.walkToRun, packet.duckAmount);
             t.turn = tick * (30.0f + 20.0f * gait.walkToRun);
@@ -310,7 +346,15 @@ public:
         float advance = packet.cycle - last.cycle;
         advance -= std::floor(advance);
         const float sentPart = packet.rate;
-        const bool score = !anew && gaitKnown && duckKnown && unsure < sureEnough && sameWay && sameDuck && advance < 0.5f && packet.speed >= slowest && last.speed >= slowest && packet.rate > 0.0f && packet.weight > 0.0f;
+        if (hard)
+            hardLeft = 2; // this packet and the next one
+        const bool calm = hardLeft == 0;
+        if (hardLeft > 0)
+            --hardLeft;
+        // The server lowers the weight of the legs while move_yaw is away from the direction they move in. Far below
+        // what the speed alone gives, move_yaw is not where any guess has it (or they just landed).
+        const bool settled = packet.weight >= settledShare * fullWeight(lastSpeed, packet.maxSpeed, packet.duckAmount) - 0.006f;
+        const bool score = calm && settled && !anew && gaitKnown && duckKnown && unsure < sureEnough && sameWay && sameDuck && advance < 0.5f && packet.speed >= slowest && last.speed >= slowest && packet.rate > 0.0f && packet.weight > 0.0f;
 
         std::array<float, guessCount> misfitNow{ };
         std::array<signed char, guessCount> sides{ };
@@ -320,7 +364,7 @@ public:
             float heldPart = 0.0f, lastPart = 0.0f;
             for (int i = 0; i < commands; ++i) {
                 const auto& t = ticks[i];
-                serverTick(guess.feetYaw, guess.moveYaw, i + 1 < commands ? held : eyeYaw, backwards, t.range, t.turn, t.share);
+                serverTick(guess.feetYaw, guess.moveYaw, i + 1 < commands ? held : eyeYaw, t.backwards, t.range, t.turn, t.share);
                 lastPart = t.gain / (std::max)(strides[t.strides].length(guess.moveYaw), 1.0f);
                 if (i + 1 < commands)
                     heldPart += lastPart;
@@ -331,7 +375,7 @@ public:
                 continue;
 
             float misfit;
-            if (lastSpeedKnown && lastPart > 0.0f) {
+            if (lastSpeedKnown && calm && lastPart > 0.0f) {
                 // so the sent rate counts on its own and tells where the feet ended
                 const float rateOff = (sentPart - lastPart) / (lastPart * rateError);
                 misfit = rateOff * rateOff;
@@ -383,6 +427,15 @@ private:
         latest.reset();
     }
 
+    // without anything to follow it from, the animation's velocity is taken as the real one
+    void setAnimation(const Packet& packet) noexcept
+    {
+        const float speed = std::isfinite(packet.speed) ? (std::max)(packet.speed, 0.0f) : 0.0f;
+        const float yaw = wrapAny(packet.velocityYaw) * 0.01745329f;
+        animationX = std::cos(yaw) * speed;
+        animationY = std::sin(yaw) * speed;
+    }
+
     static constexpr int turnCount = 32;                 // how far the held commands are turned: 0, 30, 35, ... 180 degrees
     static constexpr int guessCount = turnCount * 4 + 1; // to the left, to the right, with the view, against the view, and feet that were never turned
     static constexpr float remembered = 0.85f;           // of the misfit after one more packet
@@ -393,14 +446,17 @@ private:
     static constexpr float rateError = 0.015f;           // of the rate, as a part of it. Wide on purpose: a table that is 1% off must not decide
     static constexpr float cycleStep = 1.6e-5f;          // the cycle is sent in steps of 1/32768
     static constexpr float cycleError = 0.015f;          // of the advance, as a part of it
-    static constexpr float sureEnough = 0.08f;           // how much of the unknown first move_yaw may be left for a packet to count
+    static constexpr float sureEnough = 0.03f;           // how much of the unknown first move_yaw may be left for a packet to count (5 degrees after a turn round)
+    static constexpr float sharpTurn = 60.0f;            // degrees the way turns from one packet to the next
+    static constexpr float hardShare = 0.8f;             // of the most the animation's velocity may change in a tick
+    static constexpr float settledShare = 0.5f;          // of the full weight of the legs: below it move_yaw is more than 40 degrees off
 
     struct Guess {
         float feetYaw = 0.0f, moveYaw = 0.0f, misfit = 0.0f;
     };
 
     struct Tick {
-        float range = 0.0f, turn = 0.0f, share = 0.0f, gain = 0.0f;
+        float range = 0.0f, turn = 0.0f, share = 0.0f, gain = 0.0f, backwards = 0.0f;
         int strides = 0;
     };
 
@@ -462,6 +518,8 @@ private:
     float stoodAt = -1e6f, stoodYaw = 0.0f; // the last packet in which they stood, and their view then
     float seenAt = 0.0f, gaitSince = 0.0f;  // the last packet of any kind, and since when the gait is followed without a gap
     float lastDuck = 0.0f, duckChangedAt = 0.0f;
+    float animationX = 0.0f, animationY = 0.0f; // the velocity the server's animation works with
+    int hardLeft = 0;                           // packets that don't count after a hard change of speed
     bool seen = false, gaitKnown = false;
     int contradictions = 0;
     bool known = false;

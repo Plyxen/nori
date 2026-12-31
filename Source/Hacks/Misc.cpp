@@ -2037,7 +2037,7 @@ namespace {
     incoming_shots::Tracker incomingShots;
     incoming_shots::Totals roundTotals, mapTotals;
     std::array<std::pair<int, std::string>, 65> loggedCheats; // user id and cheat
-    std::array<enemy_updates::History, 65> enemyUpdates; // only while the log is on
+    std::array<enemy_updates::History, 65> enemyUpdates; // only while the log or the resolver is on
     held_shots::Watch heldShots;
     struct UnknownVoice {
         int userId = 0;
@@ -2049,6 +2049,7 @@ namespace {
 
     // Only used by the game's main thread
     player_profiles::Profiles profiles;
+    player_profiles::SignCounts everybodysSigns; // of all the profiles together
     std::array<player_profiles::Profile*, 65> profilesHere{ };
     std::array<int, 65> profileUserIds{ };
     std::array<player_profiles::Watcher, 65> profileWatchers;
@@ -2208,6 +2209,8 @@ void Misc::runResolver(Backtrack& backtrack, csgo::FrameStage stage) noexcept
                 if (const auto weaponData = weapon.getWeaponData())
                     input.cycleTime = weaponData->cycletime;
             }
+            input.legsSide = enemyUpdates[i].legsSide(input.simulationTime);
+            input.legsWeight = player_profiles::legsWeight(everybodysSigns);
             if (player.active && moved) {
                 const auto cover = hiddenSide(engineInterfaces.engineTrace(), *onlyWorld, entity, eyeYaw);
                 input.hiddenSide = cover.side;
@@ -2483,10 +2486,10 @@ const char* Misc::unknownVoiceMessage(int index, const csgo::PlayerInfo& info, c
     return cheat;
 }
 
-// What the enemies send, call after every update of the server
+// What the enemies send, call after every update of the server and before the resolver, which reads their legs from it
 void Misc::recordEnemyUpdates(csgo::FrameStage stage) noexcept
 {
-    if (stage != csgo::FrameStage::NET_UPDATE_END || !miscConfig.eventLog || !localPlayer)
+    if (stage != csgo::FrameStage::NET_UPDATE_END || !(miscConfig.eventLog || miscConfig.resolver) || !localPlayer)
         return;
 
     for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients() && i < static_cast<int>(enemyUpdates.size()); ++i) {
@@ -2852,6 +2855,12 @@ void Misc::updateShotDebug(const csgo::UserCmd* cmd, bool aimed, Backtrack& back
         std::snprintf(buffer, sizeof(buffer), " | signs: lower body %s, wall %s %.0fu, view jump %+.0f, shot %d at them, %d results from before",
             sideName(signs.lowerBody), sideName(signs.hidden), signs.hiddenDistance, signs.viewJump, resolved->shotsFired() + 1, resolved->resultsFromBefore());
         shot.details += buffer;
+        if (signs.legs) {
+            const auto& all = everybodysSigns;
+            std::snprintf(buffer, sizeof(buffer), ", legs %s %.1fs ago (weight %.2f, so far right when we aimed there %d of %d, when we aimed elsewhere we were right %d of %d)",
+                sideName(signs.legs), signs.legsAge, player_profiles::legsWeight(all), all.legs.agreed, all.legs.agreed + all.legs.against, all.legsOther.agreed, all.legsOther.agreed + all.legsOther.against);
+            shot.details += buffer;
+        }
         if (!shot.record) { // at an old position the body was where it was back then
             shot.signs = signs;
             shot.resolverSide = resolved->side;
@@ -3125,6 +3134,7 @@ static bool profilesReady() noexcept
     }
     profiles = std::move(profilesFromFile);
     profilesFromFile = { };
+    everybodysSigns = player_profiles::together(profiles);
     profilesLoaded = true;
     return true;
 }
@@ -3208,13 +3218,15 @@ void Misc::logChangedSettings(int player) noexcept
         + player_profiles::nameOf(player_profiles::habitOf(watcher.habits(*profile)))).c_str(), "");
 }
 
-// Counts in their profile whether the signs we saw before the shot were right. Changes nothing about how we shoot.
+// Counts in their profile whether the signs we saw before the shot were right. For the legs it decides how much they count.
 void Misc::countSigns(const shot_tracker::Shot& shot, const resolver::Sides& fits) noexcept
 {
     if (!shot.signs)
         return;
-    if (const auto profile = profileOf(shot.target); profile && player_profiles::count(profile->signs, *shot.signs, shot.resolverSide, fits))
+    if (const auto profile = profileOf(shot.target); profile && player_profiles::count(profile->signs, *shot.signs, shot.resolverSide, fits)) {
+        player_profiles::count(everybodysSigns, *shot.signs, shot.resolverSide, fits);
         profilesChanged = true;
+    }
 }
 
 void Misc::learnFromShot(int player, const resolver::Sides& fits, float fireTime, bool hit) noexcept
@@ -3248,6 +3260,7 @@ void Misc::updateProfiles() noexcept
         profilesHere = { };
         profileWatchers = { };
         profiles.clear();
+        everybodysSigns = { };
         {
             GameData::Lock lock;
             cheat_revealer::players.forget();

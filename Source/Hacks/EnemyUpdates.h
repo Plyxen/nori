@@ -9,8 +9,8 @@
 
 #include "LegsSide.h"
 
-// What an enemy sent in their last packets, for the shot log. The resolver only keeps what it needs, this is what is
-// needed to find out afterwards why it was wrong. No game access in here.
+// What an enemy sent in their last packets, for the shot log and to read their legs. The resolver only keeps what it needs,
+// this is what is needed to find out afterwards why it was wrong. No game access in here.
 namespace enemy_updates
 {
 
@@ -34,8 +34,9 @@ struct Update {
     bool stored = true;       // by the server, see ServerClock
     float moved = 0.0f;       // since the packet before
     float wayYaw = 0.0f;      // in this direction
-    // What LegsSide.h reads from the legs. Only for the log: nobody has checked yet whether it is right for real enemies.
+    // What LegsSide.h reads from the legs
     bool feetKnown = false;
+    int feetSide = 0;
     float feetOffset = 0.0f;  // feet yaw minus view yaw
     float misfit = -1.0f;     // how badly it explains the legs, below 0 if it can't say
 };
@@ -68,9 +69,18 @@ public:
         legs::setWay(packet, update.x, update.y, count ? newest().x : update.x, count ? newest().y : update.y);
         const auto& result = legs.add(packet);
         update.feetKnown = result.has_value();
+        update.feetSide = result ? result->side : 0;
         update.feetOffset = result ? result->feetOffset : 0.0f;
         update.misfit = legs.misfit();
         updates[static_cast<std::size_t>(count++) % updates.size()] = update;
+    }
+
+    // For the resolver: the side of their feet in the update with this time, 0 if the legs don't tell or don't fit well
+    [[nodiscard]] int legsSide(float simulationTime) const noexcept
+    {
+        if (!count || newest().simulationTime != simulationTime || !newest().feetKnown)
+            return 0;
+        return newest().misfit >= 0.0f && newest().misfit <= 2.0f ? newest().feetSide : 0;
     }
 
     // time: what the server goes back to for the shot, yawToUs: from them to us
