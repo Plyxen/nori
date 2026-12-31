@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.10.0.0")]
-[assembly: AssemblyFileVersion("1.10.0.0")]
+[assembly: AssemblyVersion("1.11.0.0")]
+[assembly: AssemblyFileVersion("1.11.0.0")]
 
 static class Program
 {
@@ -139,6 +139,8 @@ static class Program
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationProcess(IntPtr h, int what, IntPtr buf, int size, out int needed);
 
+    internal static string GameName = "csgo"; // another one only in tests
+
     // Blocked: ready, but the game was started without LaunchOption
     internal enum GameState { Starting, Ready, Loaded, NoAccess, Blocked }
 
@@ -196,6 +198,46 @@ static class Program
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
+    static bool HasLaunchOption(string line) { return Regex.IsMatch(line, @"(^|[\s""])-insecure([\s""]|$)", RegexOptions.IgnoreCase); }
+
+    // For DLLs of the user that have to go in while the game starts: many cheats need one certain place in its memory,
+    // which the game has often used itself by the time the main menu is there. They wait for the menu on their own.
+    internal enum Early { Wait, Go, NoOption, NoAccess, Closed }
+
+    internal static Early LookEarly(int pid)
+    {
+        try
+        {
+            using (var process = Process.GetProcessById(pid))
+            {
+                // the first DLL the game loads itself, so Windows is done with setting up the program
+                bool running = false;
+                foreach (ProcessModule m in process.Modules) running = running || m.ModuleName.Equals("launcher.dll", StringComparison.OrdinalIgnoreCase);
+                if (!running) return Early.Wait;
+            }
+        }
+        catch (Win32Exception e) { return e.NativeErrorCode == 5 ? Early.NoAccess : Early.Wait; }
+        catch (ArgumentException) { return Early.Closed; }
+        catch (InvalidOperationException) { return Early.Closed; }
+
+        // The game's own check of DLLs isn't running this early, so BlocksNori can't tell. Without the option nothing goes in.
+        IntPtr h = OpenProcess(0x1010, false, pid);
+        if (h == IntPtr.Zero) return Early.Wait;
+        try
+        {
+            var line = CommandLine(h);
+            return line == null ? Early.Wait : HasLaunchOption(line) ? Early.Go : Early.NoOption;
+        }
+        finally { CloseHandle(h); }
+    }
+
+    static List<int> GamePids()
+    {
+        var pids = new List<int>();
+        try { foreach (var process in Process.GetProcessesByName(GameName)) using (process) pids.Add(process.Id); } catch { }
+        return pids;
+    }
+
     // Only says yes if the option is missing and the game really watches the files it opens. Windows has ntdll.dll at the same
     // place in all 32-bit programs, so the start of the function can be compared with the one in here.
     static bool BlocksNori(int pid)
@@ -205,7 +247,7 @@ static class Program
         try
         {
             var line = CommandLine(h);
-            if (line == null || Regex.IsMatch(line, @"(^|[\s""])-insecure([\s""]|$)", RegexOptions.IgnoreCase)) return false;
+            if (line == null || HasLaunchOption(line)) return false;
             IntPtr open = GetProcAddress(GetModuleHandle("ntdll.dll"), "NtOpenFile"), read;
             byte[] here = new byte[5], there = new byte[5];
             if (open == IntPtr.Zero || !ReadProcessMemory(h, open, there, (IntPtr)there.Length, out read)) return false;
@@ -255,7 +297,7 @@ static class Program
     {
         var games = new List<Game>();
         Process[] processes;
-        try { processes = Process.GetProcessesByName("csgo"); }
+        try { processes = Process.GetProcessesByName(GameName); }
         catch { return games; }
         foreach (var process in processes)
             using (process) games.Add(Look(process));
@@ -603,6 +645,11 @@ static class Program
         internal Func<int, string, string> AskForDll; // which file or link goes into this slot, null if none. Gets what to start with
         readonly string[] tried = { "", "", "" }; // links that didn't work, so that they don't have to be typed again
         internal string Fetching = ""; // the DLL that is coming from a link right now
+        internal readonly bool[] Fresh = new bool[Slots]; // the link had another file than before, and it wasn't injected yet
+        int changes; // of what is in the slots
+        internal volatile int Armed; // the slot that goes in when the game starts, 0: none
+        int armedRound; // locked by armedLock. Each cancel or start is a new one
+        readonly object armedLock = new object();
         internal float Progress = -1.0f; // of the download, below 0 if there is none
 
         readonly float scale;
@@ -771,7 +818,7 @@ static class Program
 
         void StartUpdate()
         {
-            if (Updating || Injecting) return;
+            if (!CanCheck()) return;
             Updating = true;
             Invalidate();
             var links = (string[])Links.Clone();
@@ -816,9 +863,15 @@ static class Program
                     if (links[i] == "") continue;
                     var name = Path.GetFileNameWithoutExtension(files[i]);
                     OnWindow(delegate { Fetching = name; Progress = -1.0f; });
+                    int slot = i;
+                    bool hadOne = File.Exists(files[i]);
                     try
                     {
-                        if (FetchLink(new Uri(links[i]), files[i], part => OnWindow(delegate { Progress = part; }))) Say("got a new " + name + " from your link");
+                        if (FetchLink(new Uri(links[i]), files[i], part => OnWindow(delegate { Progress = part; })))
+                        {
+                            Say(hadOne ? "your link has another " + name + " than before" : "got " + name + " from your link", hadOne ? Yellow : FgDim);
+                            if (hadOne) OnWindow(delegate { if (Dlls[slot] == files[slot]) Fresh[slot] = true; });
+                        }
                         else Say(name + " from your link is still the same");
                     }
                     catch (Exception e) { Say("could not get " + name + " from your link: " + e.Message.TrimEnd('.', ' ') + (File.Exists(files[i]) ? ". you still have the one from before" : ""), Yellow); }
@@ -904,7 +957,7 @@ static class Program
         void StartInject()
         {
             var game = Selected();
-            if (game == null || Injecting || Updating) return;
+            if (game == null || !CanCheck()) return;
             Injecting = true;
             Invalidate();
             int pid = game.Pid;
@@ -927,10 +980,73 @@ static class Program
                     Injecting = false;
                     injectedAt = DateTime.UtcNow;
                     var now = Found.Find(g => g.Pid == pid);
-                    if (ok && slot != 0) Sent[pid] = build;
+                    if (ok && slot != 0) { Sent[pid] = build; Fresh[slot] = false; }
                     if (ok && now != null) { now.State = GameState.Loaded; now.Build = build; } // the next look only comes in a second
                 });
             });
+        }
+
+        // Waits for the next start of the game and puts the chosen DLL in right then
+        void Arm()
+        {
+            if (Chosen == 0 || !CanCheck()) return;
+            int slot = Armed = Chosen, round;
+            lock (armedLock) round = ++armedRound;
+            var dll = Dlls[slot];
+            var build = NameOf(slot);
+            var running = GamePids(); // too late for these
+            Say(build + " goes in when cs:go starts. start the game now and keep this window open");
+            Invalidate();
+            InBackground(delegate
+            {
+                for (; !closing; Thread.Sleep(50))
+                {
+                    lock (armedLock) if (armedRound != round) return;
+                    foreach (var pid in GamePids())
+                    {
+                        if (running.Contains(pid)) continue;
+                        var now = LookEarly(pid);
+                        if (now == Early.Wait || now == Early.Closed) continue;
+                        lock (armedLock)
+                        {
+                            if (armedRound != round) return;
+                            armedRound++;
+                        }
+                        if (now == Early.Go) InjectEarly(pid, slot, dll, build);
+                        else
+                        {
+                            Say(now == Early.NoOption ? "cs:go was started without " + LaunchOption + ", so " + build + " stays out" : "can't look into cs:go. if it runs as administrator, start the loader as administrator too", Yellow);
+                            OnWindow(delegate { Armed = 0; });
+                        }
+                        return;
+                    }
+                }
+            });
+        }
+
+        void InjectEarly(int pid, int slot, string dll, string build)
+        {
+            OnWindow(delegate { Armed = 0; Injecting = true; InjectingBuild = build; });
+            Say("cs:go starts, injecting " + build + " into " + pid);
+            string error;
+            bool ok = Inject(pid, dll, false, out error);
+            if (ok) Say(build + " is in the game, it starts with the main menu", Green);
+            else Say("injecting failed: " + error, Red);
+            OnWindow(delegate
+            {
+                Injecting = false;
+                injectedAt = DateTime.UtcNow;
+                if (ok) { Sent[pid] = build; Fresh[slot] = false; }
+            });
+        }
+
+        void Disarm()
+        {
+            if (Armed == 0) return;
+            lock (armedLock) armedRound++;
+            Armed = 0;
+            Say("cancelled, nothing goes in when cs:go starts");
+            Invalidate();
         }
 
         void CopyLaunchOption()
@@ -956,6 +1072,7 @@ static class Program
         {
             if (Dlls[slot] == "") { Change(slot); return; }
             if (slot == Chosen) return;
+            Disarm();
             Chosen = slot;
             SaveSlots();
             LookForDlls();
@@ -973,6 +1090,7 @@ static class Program
         void Change(int slot)
         {
             if (slot == 0) return; // always Nori
+            Disarm();
             var answer = AskForDll(slot, tried[slot] != "" ? tried[slot] : Links[slot] != "" ? Links[slot] : Dlls[slot]);
             if (answer == null || (answer = answer.Trim().Trim('"')) == "") return;
             if (answer.Contains("://")) { UseLink(slot, answer); return; }
@@ -986,6 +1104,9 @@ static class Program
 
         void SetSlot(int slot, string dll, string link)
         {
+            Disarm();
+            changes++;
+            Fresh[slot] = false;
             Dlls[slot] = dll;
             Links[slot] = link;
             tried[slot] = "";
@@ -1004,6 +1125,7 @@ static class Program
             if (link == null) { Say(why, Yellow); return; }
             if (!CanCheck()) { Say("wait until the loader is done, then save the link again", Yellow); return; }
             var file = LinkFile(slot, link);
+            int before = changes;
             Updating = true;
             Fetching = Path.GetFileNameWithoutExtension(file);
             Say("downloading " + Fetching + " from " + link.Host);
@@ -1019,6 +1141,7 @@ static class Program
                     Fetching = "";
                     Progress = -1.0f;
                     if (error != "") { Say("that link didn't work: " + error, Red); return; }
+                    if (changes != before) { Say("a slot was changed meanwhile, so the link was not saved", Yellow); return; }
                     SetSlot(slot, file, link.AbsoluteUri);
                     Say("next inject: " + NameOf(slot) + ". the link is saved, nori doesn't check the file");
                 });
@@ -1029,6 +1152,9 @@ static class Program
         void Empty(int slot)
         {
             if (slot == 0 || Dlls[slot] == "") return;
+            Disarm();
+            changes++;
+            Fresh[slot] = false;
             Say(NameOf(slot) + " is out of the slot, the file is still there");
             Dlls[slot] = Links[slot] = tried[slot] = "";
             Chosen = 0;
@@ -1059,14 +1185,17 @@ static class Program
             if (!HaveDll && Links[Chosen] != "") return new Status { Word = "error", Title = chosen + " isn't here", Text = "it could not be downloaded from your link.", Button = "try again", Color = Red, Click = StartUpdate };
             if (!HaveDll && Chosen != 0) return new Status { Word = "error", Title = chosen + " is gone", Text = "the file was moved or deleted. pick it again.", Button = "pick a dll", Color = Red, Click = delegate { Change(Chosen); } };
             if (!HaveDll) return new Status { Word = "error", Title = "Nori isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
+            if (Armed != 0) return new Status { Word = "armed", Title = "start cs:go now", Text = chosen + " goes in while the game starts. keep this open.", Button = "cancel", Color = Green, Click = Disarm };
+            if (game == null && Chosen != 0) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "press the button first, then start cs:go.", Button = "inject " + chosen.ToLower() + " at game start", Color = FgStrong, Click = Arm };
             if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
             switch (game.State)
             {
-                case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = Sent.ContainsKey(game.Pid) ? Short(Sent[game.Pid], 20) + " is in already. go on only if you unloaded it." : "press inject to load " + chosen + " into the game.", Button = "inject " + chosen.ToLower(), Color = FgStrong, Click = StartInject };
+                case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = Sent.ContainsKey(game.Pid) ? Short(Sent[game.Pid], 20) + " is in already. go on only if you unloaded it." : Chosen != 0 ? "if it shows an error: close cs:go, then inject at game start." : "press inject to load " + chosen + " into the game.", Button = "inject " + chosen.ToLower(), Color = FgStrong, Click = StartInject };
                 case GameState.Blocked: return new Status { Word = "blocked", Title = "cs:go won't let " + chosen + " in", Text = "its launch options need " + LaunchOption + ".", Button = "copy the option", Color = Yellow, Click = CopyLaunchOption };
                 case GameState.Loaded: return new Status { Word = "loaded", Title = Short(game.Build, 20) + " is loaded", Text = game.Build != NameOf(Chosen) ? "unhook it or restart the game first, then inject " + chosen + "." : Chosen == 0 ? "you can close this window. insert opens the menu in the game." : "you can close this window.", Button = "injected", Color = FgStrong };
                 case GameState.NoAccess: return new Status { Word = "error", Title = "no access to cs:go", Text = "the game runs as administrator, so start the loader like that too.", Button = "inject", Color = Red };
-                default: return new Status { Word = "waiting", Title = "cs:go is starting", Text = "you can inject once the main menu is there.", Button = "inject", Color = FgStrong };
+                default: if (Sent.ContainsKey(game.Pid)) return new Status { Word = "starting", Title = "cs:go is starting", Text = Short(Sent[game.Pid], 20) + " is in, it starts with the main menu.", Button = "injected", Color = FgStrong };
+                    return new Status { Word = "waiting", Title = "cs:go is starting", Text = "you can inject once the main menu is there.", Button = "inject", Color = FgStrong };
             }
         }
 
@@ -1122,7 +1251,7 @@ static class Program
                 if (CardAt(i).Contains(mouse)) { SelectedPid = Found[i].Pid; return; }
         }
 
-        bool CanCheck() { return !Updating && !Injecting; }
+        bool CanCheck() { return !Updating && !Injecting && Armed == 0; }
 
         void Press()
         {
@@ -1263,7 +1392,7 @@ static class Program
                 Panel(g, card, chosen ? color : card.Contains(mouse) ? CardOver : Card, chosen ? color : Edge);
                 Fill(g, new Rectangle(card.X + 14, card.Y + 13, 4, card.Height - 26), chosen ? Ink : empty ? Edge : color);
                 Put(g, empty ? "empty slot" : Short(NameOf(i).ToLower(), 16), card.X + 30, card.Y + 10, chosen ? Ink : empty ? FgDim : FgStrong, bold);
-                var text = empty ? "pick a dll or link" : loaded ? "in the game" : Here[i] ? i == 0 ? "updates itself" : Links[i] != "" ? "from your link" : "your own dll" : Links[i] != "" ? Updating ? "on its way" : "not here yet" : i != 0 ? "file is gone" : Updating ? "on its way" : "not here yet";
+                var text = empty ? "pick a dll or link" : loaded ? "in the game" : Here[i] ? i == 0 ? "updates itself" : Fresh[i] ? "new from link" : Links[i] != "" ? "from your link" : "your own dll" : Links[i] != "" ? Updating ? "on its way" : "not here yet" : i != 0 ? "file is gone" : Updating ? "on its way" : "not here yet";
                 Put(g, text, card.X + 30, card.Y + 31, chosen ? Grey(50) : loaded ? FgStrong : empty ? FgFaint : FgDim);
                 var mark = empty ? "[+]" : chosen ? "[x]" : "[ ]";
                 Put(g, mark, card.Right - 14 - Wide(g, mark, bold), card.Y + 10, chosen ? Ink : FgFaint, bold);
@@ -1308,7 +1437,7 @@ static class Program
             {
                 Box(g, InfoBox, "your dll");
                 Row(g, 0, "file", NameOf(Chosen), Fg);
-                Row(g, 1, "status", Here[Chosen] ? "found" : Links[Chosen] == "" ? "gone" : Updating ? "on its way" : "not here", Here[Chosen] ? Green : Links[Chosen] != "" && Updating ? Yellow : Red);
+                Row(g, 1, "status", Here[Chosen] ? Fresh[Chosen] ? "new file" : "found" : Links[Chosen] == "" ? "gone" : Updating ? "on its way" : "not here", Here[Chosen] ? Fresh[Chosen] ? Yellow : Green : Links[Chosen] != "" && Updating ? Yellow : Red);
                 Row(g, 2, "updates", Links[Chosen] != "" ? "from link" : "by you", Fg);
                 Row(g, 3, "loader", "v" + OwnVersion.ToString(2), Fg);
                 return;
@@ -1414,7 +1543,7 @@ static class Program
             Put(g, Found.Count == 0 ? "no game" : Found.Count == 1 ? "1 game" : Found.Count + " games", block + 14, status + 10, FgDim);
             float x = W - 16;
             var hints = new List<string>(); // from the right: what it does, the key
-            if (now.Click != null) hints.AddRange(new[] { now.Word == "ready" ? "inject" : now.Button, "enter" });
+            if (now.Click != null) hints.AddRange(new[] { now.Button.StartsWith("inject") ? "inject" : now.Button, "enter" });
             if (CanCheck()) hints.AddRange(new[] { "update", "f5" });
             if (Dlls[1] != "" || Dlls[2] != "") hints.AddRange(new[] { "pick", "\u2190\u2192" });
             if (Chosen != 0) hints.AddRange(new[] { "clear slot", "del" });
