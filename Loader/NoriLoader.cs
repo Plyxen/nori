@@ -19,19 +19,20 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.9.0.0")]
-[assembly: AssemblyFileVersion("1.9.0.0")]
+[assembly: AssemblyVersion("1.10.0.0")]
+[assembly: AssemblyFileVersion("1.10.0.0")]
 
 static class Program
 {
     const string Repo = "Plyxen/nori";
     const string LocalTag = "current.txt";
 
-    // What can be injected: Nori, which the loader keeps up to date, and two DLLs of the user's own. Those are only
-    // remembered by their path, the loader never downloads, changes or deletes them.
+    // What can be injected: Nori, which the loader keeps up to date, and two DLLs of the user's own, by their path or
+    // by a link. A file on the PC is never changed or deleted, what comes from a link goes into a folder of its own.
     internal const int Slots = 3;
-    static readonly string SlotsFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "slots.txt"); // the chosen one, then the two paths
+    static readonly string SlotsFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "slots.txt"); // the chosen one, the two paths, the two links
     internal static readonly string[] Dlls = { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Nori.dll"), "", "" }; // "": empty
+    internal static readonly string[] Links = { "", "", "" }; // where the DLL of the slot comes from, "": it is a file of the user
     internal static volatile int Chosen;
 
     internal static void LoadSlots()
@@ -40,14 +41,45 @@ static class Program
         {
             if (!File.Exists(SlotsFile)) return;
             var lines = File.ReadAllLines(SlotsFile);
-            for (int i = 1; i < Slots; i++) Dlls[i] = i < lines.Length ? lines[i].Trim() : "";
+            for (int i = 1; i < Slots; i++)
+            {
+                string why;
+                var link = i + 2 < lines.Length ? ParseLink(lines[i + 2], out why) : null;
+                Links[i] = link != null ? link.AbsoluteUri : "";
+                Dlls[i] = link != null ? LinkFile(i, link) : i < lines.Length ? lines[i].Trim() : "";
+            }
             int chosen;
             if (lines.Length > 0 && int.TryParse(lines[0], out chosen) && chosen >= 0 && chosen < Slots && Dlls[chosen] != "") Chosen = chosen;
         }
         catch { } // then only Nori is there
     }
 
-    static void SaveSlots() { try { File.WriteAllLines(SlotsFile, new[] { Chosen.ToString(), Dlls[1], Dlls[2] }); } catch { } }
+    static void SaveSlots() { try { File.WriteAllLines(SlotsFile, new[] { Chosen.ToString(), Dlls[1], Dlls[2], Links[1], Links[2] }); } catch { } }
+
+    // null with the reason if the loader can't use this link
+    internal static Uri ParseLink(string text, out string why)
+    {
+        Uri link;
+        why = "";
+        text = text.Trim();
+        if (text == "") return null;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out link) || link.Host == "") why = "that is not a link";
+        else if (link.Scheme != Uri.UriSchemeHttps) why = "the link has to start with https://, otherwise somebody on the way could swap the file";
+        else if (link.UserInfo != "") why = "the link can't have a name or password in it";
+        else if (!link.AbsolutePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) why = "the link has to end with .dll";
+        return why == "" ? link : null;
+    }
+
+    // Where the DLL of a link is kept. Each slot has its own folder, so it can't get in the way of Nori or the loader.
+    internal static string LinkFile(int slot, Uri link)
+    {
+        var name = Uri.UnescapeDataString(link.AbsolutePath.Substring(link.AbsolutePath.LastIndexOf('/') + 1));
+        name = Regex.Replace(name.Substring(0, Math.Max(0, name.Length - 4)), @"[^\w .()-]", "_");
+        name = name.Substring(0, Math.Min(name.Length, 60)).Trim('.', ' ');
+        if (name == "") name = "slot" + slot;
+        if (Regex.IsMatch(name, @"^((con|prn|aux|nul|com\d|lpt\d)(\.|$)|nori(_v\d+)?$)", RegexOptions.IgnoreCase)) name = "_" + name; // Windows keeps these for itself, and Nori has its own card
+        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "slots", slot.ToString(), name + ".dll");
+    }
 
     static string NameOf(int slot)
     {
@@ -304,7 +336,7 @@ static class Program
         return null;
     }
 
-    static void Save(HttpWebResponse response, string file, long size, Action<float> progress)
+    static void Save(HttpWebResponse response, string file, long size, Action<float> progress, long most = long.MaxValue)
     {
         using (var from = response.GetResponseStream())
         using (var to = File.Create(file))
@@ -315,6 +347,7 @@ static class Program
             {
                 to.Write(part, 0, count);
                 done += count;
+                if (done > most) throw new Exception("the file is too big");
                 if (size > 0) progress((float)done / size);
             }
         }
@@ -346,6 +379,54 @@ static class Program
         }
         if (string.IsNullOrEmpty(target)) throw new Exception("GitHub did not say where the file is");
         using (var response = (HttpWebResponse)Request(target).GetResponse()) Save(response, file, size, progress);
+    }
+
+    const long BiggestLinkFile = 200L * 1024 * 1024;
+
+    // Gets the DLL of a link. False if the one that is here is the same. Throws if it doesn't work, the one that was here is kept then.
+    // The token for GitHub is never sent there.
+    internal static bool FetchLink(Uri link, string file, Action<float> progress)
+    {
+        var folder = Path.GetDirectoryName(file);
+        Directory.CreateDirectory(folder);
+        try { foreach (var old in Directory.GetFiles(folder, "*.dll~RF*.TMP")) TryDelete(old); } catch { } // see Update()
+        var tmp = file + ".tmp";
+        try
+        {
+            for (int hops = 0; ; hops++)
+            {
+                var request = Request(link.AbsoluteUri);
+                request.Timeout = 10000;
+                request.AllowAutoRedirect = false; // each step has to be https too
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    if ((int)response.StatusCode < 300)
+                    {
+                        long size = response.ContentLength;
+                        if (size > BiggestLinkFile) throw new Exception("the file is too big");
+                        Save(response, tmp, size, progress, BiggestLinkFile);
+                        if (size >= 0 && new FileInfo(tmp).Length != size) throw new Exception("the download stopped halfway");
+                        break;
+                    }
+                    Uri next;
+                    if (hops >= 5 || !Uri.TryCreate(link, response.Headers["Location"], out next)) throw new Exception("the link leads nowhere");
+                    if (next.Scheme != Uri.UriSchemeHttps) throw new Exception("the link leads to an address without https");
+                    link = next;
+                }
+            }
+            var why = Unfit(tmp);
+            if (why != "") throw new Exception("what is there " + why);
+            if (File.Exists(file) && Sha256(tmp) == Sha256(file)) return false;
+            if (File.Exists(file)) File.Replace(tmp, file, null);
+            else File.Move(tmp, file);
+            return true;
+        }
+        catch (WebException e)
+        {
+            if (e.Status == WebExceptionStatus.TrustFailure) throw new Exception("the certificate of " + link.Host + " isn't valid" + (link.HostNameType == UriHostNameType.Dns ? "" : ". for a plain ip it has to be made for that ip"));
+            throw;
+        }
+        finally { TryDelete(tmp); }
     }
 
     // ---- update ----
@@ -519,7 +600,9 @@ static class Program
         internal bool HaveDll { get { return Here[Chosen]; } }
         internal string InjectingBuild = "";
         internal readonly Dictionary<int, string> Sent = new Dictionary<int, string>(); // own DLLs by game, many of them can't be seen in it
-        internal Func<int, string> AskForDll; // which file goes into this slot, null if none
+        internal Func<int, string, string> AskForDll; // which file or link goes into this slot, null if none. Gets what to start with
+        readonly string[] tried = { "", "", "" }; // links that didn't work, so that they don't have to be typed again
+        internal string Fetching = ""; // the DLL that is coming from a link right now
         internal float Progress = -1.0f; // of the download, below 0 if there is none
 
         readonly float scale;
@@ -559,7 +642,7 @@ static class Program
             LoadSlots();
             Installed = InstalledTag();
             LookForDlls();
-            AskForDll = OpenDll;
+            AskForDll = delegate(int slot, string now) { using (var ask = new SlotDialog(slot, now, font, bold, scale)) return ask.ShowDialog(this) == DialogResult.OK ? ask.Answer : null; };
             if (live)
             {
                 Shown += delegate { if (justUpdated) Say("the loader is now v" + OwnVersion.ToString(2), Green); StartUpdate(); StartWatching(); StartChecking(); };
@@ -691,6 +774,8 @@ static class Program
             if (Updating || Injecting) return;
             Updating = true;
             Invalidate();
+            var links = (string[])Links.Clone();
+            var files = (string[])Dlls.Clone();
             InBackground(delegate
             {
                 bool failed = false, restart = false;
@@ -726,8 +811,21 @@ static class Program
                 var have = InstalledTag();
                 var exists = File.Exists(Dlls[0]);
                 if (failed) Say(exists ? "you can still inject the version that is here" : "download the newest dll from github.com/" + Repo + "/releases and save it as Nori.dll next to the loader", FgDim);
+                for (int i = 1; i < Slots; i++)
+                {
+                    if (links[i] == "") continue;
+                    var name = Path.GetFileNameWithoutExtension(files[i]);
+                    OnWindow(delegate { Fetching = name; Progress = -1.0f; });
+                    try
+                    {
+                        if (FetchLink(new Uri(links[i]), files[i], part => OnWindow(delegate { Progress = part; }))) Say("got a new " + name + " from your link");
+                        else Say(name + " from your link is still the same");
+                    }
+                    catch (Exception e) { Say("could not get " + name + " from your link: " + e.Message.TrimEnd('.', ' ') + (File.Exists(files[i]) ? ". you still have the one from before" : ""), Yellow); }
+                }
                 OnWindow(delegate
                 {
+                    Fetching = "";
                     if (have != before && Found.Exists(g => g.State == GameState.Loaded && g.Build == "Nori")) Say("the game keeps the old version until you unhook and inject again", Yellow);
                     Updating = false;
                     Progress = -1.0f;
@@ -872,28 +970,59 @@ static class Program
                 if (Dlls[i] != "") { Pick(i); return; }
         }
 
-        string OpenDll(int slot)
-        {
-            using (var dialog = new OpenFileDialog { Title = "Pick a DLL for this slot", Filter = "DLL (*.dll)|*.dll", RestoreDirectory = true })
-            {
-                try { dialog.InitialDirectory = Path.GetDirectoryName(Dlls[slot] != "" ? Dlls[slot] : Dlls[0]); } catch (ArgumentException) { }
-                return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
-            }
-        }
-
         void Change(int slot)
         {
             if (slot == 0) return; // always Nori
-            var dll = AskForDll(slot);
-            if (string.IsNullOrEmpty(dll)) return;
-            var why = string.Equals(dll, Dlls[0], StringComparison.OrdinalIgnoreCase) ? "is nori, it has its own card" : Unfit(dll);
-            if (why != "") { Say(Path.GetFileName(dll) + " " + why, Yellow); return; }
+            var answer = AskForDll(slot, tried[slot] != "" ? tried[slot] : Links[slot] != "" ? Links[slot] : Dlls[slot]);
+            if (answer == null || (answer = answer.Trim().Trim('"')) == "") return;
+            if (answer.Contains("://")) { UseLink(slot, answer); return; }
+            string why;
+            try { why = !Path.IsPathRooted(answer) ? "is not a file or an https link" : string.Equals(Path.GetFullPath(answer), Dlls[0], StringComparison.OrdinalIgnoreCase) ? "is nori, it has its own card" : Unfit(answer); }
+            catch (Exception) { Say("that is not a file or an https link", Yellow); return; }
+            if (why != "") { Say(Path.GetFileName(answer) + " " + why, Yellow); return; }
+            SetSlot(slot, answer, "");
+            Say("next inject: " + NameOf(slot) + ". your own file, nori doesn't check it");
+        }
+
+        void SetSlot(int slot, string dll, string link)
+        {
             Dlls[slot] = dll;
+            Links[slot] = link;
+            tried[slot] = "";
             Chosen = slot;
             SaveSlots();
             LookForDlls();
-            Say("next inject: " + NameOf(slot) + ". your own file, nori doesn't check it");
             Invalidate();
+        }
+
+        // the slot only changes once the file is here
+        void UseLink(int slot, string text)
+        {
+            tried[slot] = text;
+            string why;
+            var link = ParseLink(text, out why);
+            if (link == null) { Say(why, Yellow); return; }
+            if (!CanCheck()) { Say("wait until the loader is done, then save the link again", Yellow); return; }
+            var file = LinkFile(slot, link);
+            Updating = true;
+            Fetching = Path.GetFileNameWithoutExtension(file);
+            Say("downloading " + Fetching + " from " + link.Host);
+            Invalidate();
+            InBackground(delegate
+            {
+                string error = "";
+                try { FetchLink(link, file, part => OnWindow(delegate { Progress = part; })); }
+                catch (Exception e) { error = e.Message.TrimEnd('.', ' '); }
+                OnWindow(delegate
+                {
+                    Updating = false;
+                    Fetching = "";
+                    Progress = -1.0f;
+                    if (error != "") { Say("that link didn't work: " + error, Red); return; }
+                    SetSlot(slot, file, link.AbsoluteUri);
+                    Say("next inject: " + NameOf(slot) + ". the link is saved, nori doesn't check the file");
+                });
+            });
         }
 
         // only forgets the path, the file stays where it is
@@ -901,7 +1030,7 @@ static class Program
         {
             if (slot == 0 || Dlls[slot] == "") return;
             Say(NameOf(slot) + " is out of the slot, the file is still there");
-            Dlls[slot] = "";
+            Dlls[slot] = Links[slot] = tried[slot] = "";
             Chosen = 0;
             SaveSlots();
             LookForDlls();
@@ -919,12 +1048,15 @@ static class Program
 
         internal Status Now()
         {
+            if (Updating && Fetching != "")
+                return new Status { Word = "busy", Title = "downloading " + Short(Fetching, 20), Text = "it comes from your own link.", Button = Progress >= 0.0f ? "downloading " + (int)(Progress * 100.0f) + "%" : "please wait", Color = FgStrong };
             if (Updating)
                 return Progress >= 0.0f ? new Status { Word = "busy", Title = "downloading the update", Text = "the newest version of nori is on its way.", Button = "downloading " + (int)(Progress * 100.0f) + "%", Color = FgStrong }
                     : new Status { Word = "busy", Title = "looking for updates", Text = "this only takes a moment.", Button = "please wait", Color = FgStrong };
             var game = Selected();
             var chosen = Short(NameOf(Chosen), 20);
             if (Injecting) return new Status { Word = "busy", Title = "injecting " + Short(InjectingBuild, 20), Text = "the game can stand still for a second.", Button = "please wait", Color = FgStrong };
+            if (!HaveDll && Links[Chosen] != "") return new Status { Word = "error", Title = chosen + " isn't here", Text = "it could not be downloaded from your link.", Button = "try again", Color = Red, Click = StartUpdate };
             if (!HaveDll && Chosen != 0) return new Status { Word = "error", Title = chosen + " is gone", Text = "the file was moved or deleted. pick it again.", Button = "pick a dll", Color = Red, Click = delegate { Change(Chosen); } };
             if (!HaveDll) return new Status { Word = "error", Title = "Nori isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
             if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
@@ -1131,7 +1263,7 @@ static class Program
                 Panel(g, card, chosen ? color : card.Contains(mouse) ? CardOver : Card, chosen ? color : Edge);
                 Fill(g, new Rectangle(card.X + 14, card.Y + 13, 4, card.Height - 26), chosen ? Ink : empty ? Edge : color);
                 Put(g, empty ? "empty slot" : Short(NameOf(i).ToLower(), 16), card.X + 30, card.Y + 10, chosen ? Ink : empty ? FgDim : FgStrong, bold);
-                var text = empty ? "click to pick a dll" : loaded ? "in the game" : Here[i] ? i == 0 ? "updates itself" : "your own dll" : i != 0 ? "file is gone" : Updating ? "on its way" : "not here yet";
+                var text = empty ? "pick a dll or link" : loaded ? "in the game" : Here[i] ? i == 0 ? "updates itself" : Links[i] != "" ? "from your link" : "your own dll" : Links[i] != "" ? Updating ? "on its way" : "not here yet" : i != 0 ? "file is gone" : Updating ? "on its way" : "not here yet";
                 Put(g, text, card.X + 30, card.Y + 31, chosen ? Grey(50) : loaded ? FgStrong : empty ? FgFaint : FgDim);
                 var mark = empty ? "[+]" : chosen ? "[x]" : "[ ]";
                 Put(g, mark, card.Right - 14 - Wide(g, mark, bold), card.Y + 10, chosen ? Ink : FgFaint, bold);
@@ -1176,8 +1308,8 @@ static class Program
             {
                 Box(g, InfoBox, "your dll");
                 Row(g, 0, "file", NameOf(Chosen), Fg);
-                Row(g, 1, "status", Here[Chosen] ? "found" : "gone", Here[Chosen] ? Green : Red);
-                Row(g, 2, "updates", "by you", Fg);
+                Row(g, 1, "status", Here[Chosen] ? "found" : Links[Chosen] == "" ? "gone" : Updating ? "on its way" : "not here", Here[Chosen] ? Green : Links[Chosen] != "" && Updating ? Yellow : Red);
+                Row(g, 2, "updates", Links[Chosen] != "" ? "from link" : "by you", Fg);
                 Row(g, 3, "loader", "v" + OwnVersion.ToString(2), Fg);
                 return;
             }
@@ -1296,6 +1428,57 @@ static class Program
                 x -= key ? 18 : 8;
             }
             using (var pen = new Pen(Edge)) g.DrawRectangle(pen, 0, 0, W - 1, H - 1);
+        }
+    }
+
+    // Asks for a file on the PC or a link
+    internal class SlotDialog : Form
+    {
+        internal string Answer { get { return box.Text; } }
+        readonly TextBox box;
+
+        internal SlotDialog(int slot, string now, Font font, Font bold, float scale)
+        {
+            Text = "Slot " + slot;
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(24, 24, 24);
+            ForeColor = Color.FromArgb(214, 214, 214);
+            ClientSize = new Size((int)(560 * scale), (int)(168 * scale));
+            // the font of the loader is drawn in pixels, here nothing scales it
+            var text = new Font(font.FontFamily, 16 * scale, GraphicsUnit.Pixel);
+            var strong = new Font(bold.FontFamily, 16 * scale, GraphicsUnit.Pixel);
+            Func<float, float, float, float, Rectangle> at = (x, y, w, h) => new Rectangle((int)(x * scale), (int)(y * scale), (int)(w * scale), (int)(h * scale));
+
+            Controls.Add(new Label { Text = "a dll on your pc, or an https link to one", Font = strong, Bounds = at(20, 16, 520, 24), UseCompatibleTextRendering = true });
+            box = new TextBox { Text = now, Font = new Font("Consolas", 15 * scale, GraphicsUnit.Pixel), Bounds = at(20, 46, 520, 26), BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(38, 38, 38), ForeColor = Color.FromArgb(240, 240, 240), MaxLength = 2000 };
+            Controls.Add(box);
+            Controls.Add(new Label { Text = "example: https://203.0.113.5/my.dll. only use files you trust.", Font = text, ForeColor = Color.FromArgb(140, 140, 140), Bounds = at(20, 80, 520, 24), UseCompatibleTextRendering = true });
+            var browse = Add("browse", at(20, 118, 110, 34), strong, false);
+            var cancel = Add("cancel", at(310, 118, 110, 34), strong, false);
+            var save = Add("save", at(430, 118, 110, 34), strong, true);
+            cancel.DialogResult = DialogResult.Cancel;
+            save.DialogResult = DialogResult.OK;
+            AcceptButton = save;
+            CancelButton = cancel;
+            browse.Click += delegate
+            {
+                using (var dialog = new OpenFileDialog { Title = "Pick a DLL for this slot", Filter = "DLL (*.dll)|*.dll", RestoreDirectory = true })
+                    if (dialog.ShowDialog(this) == DialogResult.OK) { box.Text = dialog.FileName; save.Focus(); }
+            };
+            Shown += delegate { box.Focus(); box.SelectAll(); };
+        }
+
+        Button Add(string name, Rectangle where, Font font, bool main)
+        {
+            var button = new Button { Text = name, Bounds = where, Font = font, FlatStyle = FlatStyle.Flat, UseCompatibleTextRendering = true };
+            button.BackColor = main ? Color.FromArgb(217, 217, 217) : Color.FromArgb(38, 38, 38);
+            button.ForeColor = main ? Color.FromArgb(20, 20, 20) : Color.FromArgb(240, 240, 240);
+            button.FlatAppearance.BorderColor = Color.FromArgb(100, 100, 100);
+            Controls.Add(button);
+            return button;
         }
     }
 
