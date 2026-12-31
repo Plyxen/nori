@@ -65,8 +65,32 @@ static bool headExposed(const csgo::EngineTrace& engineTrace, const csgo::Entity
     return trace.fraction >= 0.97f || trace.entity == localPlayer.get().getPOD();
 }
 
+// The yaw to somebody with a knife who can stab us soon. The knife does the most damage from behind, and with our back to
+// everybody they are always there.
+std::optional<float> AntiAim::yawToKnife(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept
+{
+    const auto player = localPlayer.get();
+    float closest = 200.0f; // units. The knife reaches about 65, and with it in the hand they run 250 in a second
+    std::optional<float> yaw;
+
+    for (int i = 1; i <= engineInterfaces.getEngine().getMaxClients(); ++i) {
+        const auto entity = csgo::Entity::from(retSpoofGadgets->client, clientInterfaces.getEntityList().getEntity(i));
+        if (entity.getPOD() == nullptr || entity.getPOD() == player.getPOD() || entity.getNetworkable().isDormant() || !entity.isAlive() || !entity.isOtherEnemy(memory, player))
+            continue;
+        const auto way = entity.getAbsOrigin() - player.getAbsOrigin();
+        if (way.length() >= closest)
+            continue;
+        const auto weapon = csgo::Entity::from(retSpoofGadgets->client, entity.getActiveWeapon());
+        if (weapon.getPOD() == nullptr || weapon.getWeaponType() != WeaponType::Knife || !entity.isVisible(engineInterfaces.engineTrace(), entity.getAbsOrigin() + csgo::Vector{ 0.0f, 0.0f, 45.0f }))
+            continue;
+        closest = way.length();
+        yaw = way.toAngle().y;
+    }
+    return yaw;
+}
+
 // Somebody who missed tries the other side next, and somebody who hit stays on this one. Either way it is better
-// to be on the other side for the next bullet.
+// to be on the other side for the next bullet. But not every time: a resolver that learns finds that out within a few shots.
 void AntiAim::watchShots(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept
 {
     const auto player = localPlayer.get();
@@ -95,7 +119,7 @@ void AntiAim::watchShots(const ClientInterfaces& clientInterfaces, const EngineI
         const auto direction = csgo::Vector::fromAngle(entity.eyeAngles());
         const float along = toBody.dotProduct(direction);
         if (along > 0.0f && (toBody - direction * along).length() < 60.0f)
-            sideSwitched = !sideSwitched;
+            sideSwitched = sideSwitched != (std::uniform_real_distribution<float>{ }(random) < 2.0f / 3.0f);
     }
 }
 
@@ -265,6 +289,9 @@ bool AntiAim::run(const ClientInterfaces& clientInterfaces, const EngineInterfac
 
     if (manualYaw != MANUAL_NONE) {
         fakeYaw = viewYaw + (manualYaw == MANUAL_LEFT ? 90.0f : manualYaw == MANUAL_RIGHT ? -90.0f : 180.0f);
+    } else if (const auto toKnife = avoidBackstab ? yawToKnife(clientInterfaces, engineInterfaces, memory) : std::nullopt) {
+        cover.forget();
+        fakeYaw = *toKnife;
     } else if (cover.get() != 0) {
         const float toEnemy = (csgo::Entity::from(retSpoofGadgets->client, target).getAbsOrigin() - player.getAbsOrigin()).toAngle().y;
         fakeYaw = toEnemy + static_cast<float>(cover.get()) * 90.0f;
@@ -464,6 +491,7 @@ void AntiAim::drawGUI(bool contentOnly, Misc& misc) noexcept
     }
     rice::toggle("At targets", &atTargets);
     rice::toggle("Freestanding", &freestanding);
+    rice::toggle("Avoid backstab", &avoidBackstab);
     ImGui::TextDisabled("Angles are real on the ticks you shoot.");
     rice::endGroup();
 

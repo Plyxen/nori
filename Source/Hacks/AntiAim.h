@@ -70,6 +70,7 @@ public:
         configurator("At targets", atTargets).def(false);
         configurator("Yaw jitter", yawJitter).def(0.0f);
         configurator("Freestanding", freestanding).def(false);
+        configurator("Avoid backstab", avoidBackstab).def(true);
         configurator("Desync", desync).def(false);
         configurator("Desync side", desyncSide).def(SIDE_LEFT);
         configurator("Desync amount", desyncAmount).def(100.0f);
@@ -116,6 +117,7 @@ private:
 
     [[nodiscard]] csgo::EntityPOD* findTarget(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory, const csgo::Vector& viewAngles) noexcept;
     int lastTarget = 0; // entity index
+    [[nodiscard]] static std::optional<float> yawToKnife(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept;
     void watchShots(const ClientInterfaces& clientInterfaces, const EngineInterfaces& engineInterfaces, const Memory& memory) noexcept;
     [[nodiscard]] int chooseSide(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw) noexcept;
     [[nodiscard]] ServerBody::Place chooseBody(const EngineInterfaces& engineInterfaces, csgo::EntityPOD* target, float fakeYaw, float limit) noexcept;
@@ -130,6 +132,7 @@ private:
     bool atTargets = false;
     float yawJitter = 0.0f;
     bool freestanding = false;
+    bool avoidBackstab = true;
     bool desync = false;
     int desyncSide = SIDE_LEFT;
     float desyncAmount = 100.0f;
