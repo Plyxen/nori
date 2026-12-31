@@ -86,11 +86,11 @@ static class Program
     static readonly TimeSpan WithoutBrowser = TimeSpan.FromSeconds(20);
     static readonly Dictionary<int, DateTime> almostReadySince = new Dictionary<int, DateTime>(); // only for the thread that looks for games
 
-    // Which one of our builds is this file? "" if none
+    // Which one of our builds is this file? "" if none. The whole name has to fit: other programs have "gamesense" in theirs
     internal static string BuildOf(string module)
     {
         foreach (var product in Products)
-            if (Regex.IsMatch(module, product + @".*\.dll$", RegexOptions.IgnoreCase)) return product;
+            if (Regex.IsMatch(module, "^" + product + @"(_v\d+)?\.dll$", RegexOptions.IgnoreCase)) return product;
         return "";
     }
 
