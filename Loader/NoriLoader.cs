@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.21.0.0")]
-[assembly: AssemblyFileVersion("1.21.0.0")]
+[assembly: AssemblyVersion("1.22.0.0")]
+[assembly: AssemblyFileVersion("1.22.0.0")]
 
 static class Program
 {
@@ -1754,14 +1754,31 @@ static class Program
     [DllImport("user32.dll")]
     static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
-    // Gamesense-style modules want a fixed 0x43310000..0x4360c000 block (0x2FC000 bytes) and give up with
-    // "Failed to allocate memory" when they don't get it. It has to be taken right when cs:go starts.
+    [DllImport("ntdll.dll")]
+    static extern int NtCreateSection(out IntPtr section, uint access, IntPtr attrs, ref long maxSize, uint pageProtect, uint allocAttrs, IntPtr fileHandle);
+    [DllImport("ntdll.dll")]
+    static extern int NtMapViewOfSection(IntPtr section, IntPtr process, ref IntPtr baseAddr, UIntPtr zeroBits, UIntPtr commitSize, ref long sectionOffset, ref UIntPtr viewSize, uint inherit, uint allocationType, uint win32Protect);
+
+    // Gamesense-style modules want a fixed 0x43310000..0x4360c000 block (0x2FC000 bytes). NexusLauncher reserves it with a
+    // section mapped into the game; the block has to be there right when cs:go starts.
     static bool ReserveCheatBase(int pid)
     {
         IntPtr h = OpenProcess(0x1F0FFF, false, pid);
         if (h == IntPtr.Zero) return false;
         try
         {
+            long size = 0x2FC000;
+            IntPtr section;
+            if (NtCreateSection(out section, 0xF, IntPtr.Zero, ref size, 0x40, 0x8000000, IntPtr.Zero) != 0) return false;
+            try
+            {
+                IntPtr baseAddr = new IntPtr(0x43310000);
+                long off = 0;
+                UIntPtr viewSize = (UIntPtr)0x2FC000;
+                int st = NtMapViewOfSection(section, h, ref baseAddr, UIntPtr.Zero, UIntPtr.Zero, ref off, ref viewSize, 1, 0, 0x40);
+                if (st == 0) return true;
+            }
+            finally { CloseHandle(section); }
             return VirtualAllocEx(h, new IntPtr(0x43310000), 0x2FC000, 0x3000, 0x40) != IntPtr.Zero;
         }
         finally { CloseHandle(h); }
