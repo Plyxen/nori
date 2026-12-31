@@ -48,6 +48,14 @@ namespace player_profiles
                 *counts[i] = (*signs)[i].get<int>();
         }
     }
+    // agreed and against when the legs named the side we shot at, and when they named the other one
+    if (const auto legs = j.find("Legs"); legs != j.end() && legs->is_array() && legs->size() == 4) {
+        int* const counts[]{ &profile.signs.legs.agreed, &profile.signs.legs.against, &profile.signs.legsOther.agreed, &profile.signs.legsOther.against };
+        for (std::size_t i = 0; i < 4; ++i) {
+            if ((*legs)[i].is_number_integer())
+                *counts[i] = (*legs)[i].get<int>();
+        }
+    }
     if (const auto setups = j.find("Setups"); setups != j.end() && setups->is_array()) {
         for (const auto& s : *setups) {
             if (!s.is_object())
@@ -99,6 +107,8 @@ namespace player_profiles
         j["Signs"] = json::array({ profile.signs.lowerBody.agreed, profile.signs.lowerBody.against, profile.signs.hidden.agreed,
             profile.signs.hidden.against, profile.signs.viewJump.agreed, profile.signs.viewJump.against });
     }
+    if (profile.signs.anyLegs()) // on its own, so older versions can still read the rest
+        j["Legs"] = json::array({ profile.signs.legs.agreed, profile.signs.legs.against, profile.signs.legsOther.agreed, profile.signs.legsOther.against });
     return j;
 }
 

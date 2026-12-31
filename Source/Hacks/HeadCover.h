@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 
 // On which side of us a wall protects our head from an enemy. Most cheats shoot through walls, so what counts is how
@@ -11,11 +12,15 @@ namespace head_cover
 // Less than this part of our health is worth being hit for
 inline constexpr float harmless = 0.3f;
 
+// How far to the side of where they are now they may be next: about 0.2 seconds of running
+inline constexpr float stepOut = 50.0f;
+
 // damage(offset): what a bullet of theirs would do to a head that far beside our eyes, above 0 is to our left when we
 // look at them. Returns 1 for the left side, -1 for the right one and 0 if no side is better.
+// steppedOut(offset): the same, but the most from the places they can step out to. Not a number if that isn't known.
 // deepInside: the answer if the wall protects us as far as we look on both sides
-template <typename Damage>
-[[nodiscard]] int find(float health, Damage damage, int deepInside = 0)
+template <typename Damage, typename SteppedOut>
+[[nodiscard]] int find(float health, Damage damage, SteppedOut steppedOut, int deepInside)
 {
     // Turned sideways the head is about this far from the middle. The other distances are for when we are behind a wall
     // on both sides: the one that is open further out is where we would come out, or where they come from.
@@ -29,8 +34,24 @@ template <typename Damage>
             return 1;
         if ((std::max)(left, right) >= limit)
             return 0; // there is no protection where the head would be, so what is further out doesn't matter
+        if (distance > 14.0f)
+            continue;
+        // Safe from here on both sides, so the side counts that stays safe when they come around the corner
+        const float leftLater = steppedOut(distance), rightLater = steppedOut(-distance);
+        if (std::isnan(leftLater) || std::isnan(rightLater))
+            continue;
+        if (rightLater < limit && (std::min)(leftLater, health) - rightLater >= limit)
+            return -1;
+        if (leftLater < limit && (std::min)(rightLater, health) - leftLater >= limit)
+            return 1;
     }
     return deepInside;
+}
+
+template <typename Damage>
+[[nodiscard]] int find(float health, Damage damage, int deepInside = 0)
+{
+    return find(health, damage, [](float) { return NAN; }, deepInside);
 }
 
 // The side to turn to in cover, away from the way out of a peek. sideways: how much of that way goes to our left when we
