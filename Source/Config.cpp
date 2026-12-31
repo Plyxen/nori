@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "Brand.h"
 #include <cstdlib>
 #include <fstream>
 #include <initializer_list>
@@ -84,7 +85,7 @@ int CALLBACK fontCallback(const LOGFONTW* lpelfe, const TEXTMETRICW*, DWORD, LPA
     path = UserHomeFolderPath{}.get();
 #endif
 
-    path /= "Nori";
+    path /= brand::folder;
     return path;
 }
 

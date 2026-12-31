@@ -25,8 +25,24 @@ using System.Reflection;
 static class Program
 {
     const string Repo = "Plyxen/nori";
-    const string LocalDll = "Nori.dll";
+    static readonly string[] Products = { "Nori", "GameSense", "Neverlose" };
     const string LocalTag = "current.txt";
+    const string ProductFile = "product.txt";
+
+    static string ProductPath(string product) { return Path.Combine(Dir, product + ".dll"); }
+
+    static string SelectedProduct()
+    {
+        try
+        {
+            var name = File.Exists(Path.Combine(Dir, ProductFile)) ? File.ReadAllText(Path.Combine(Dir, ProductFile)).Trim() : "";
+            if (Array.IndexOf(Products, name) >= 0) return name;
+        }
+        catch { }
+        return Products[0];
+    }
+
+    static void SelectProduct(string name) { try { File.WriteAllText(Path.Combine(Dir, ProductFile), name); } catch { } }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -67,7 +83,7 @@ static class Program
     static readonly TimeSpan WithoutBrowser = TimeSpan.FromSeconds(20);
     static readonly Dictionary<int, DateTime> almostReadySince = new Dictionary<int, DateTime>(); // only for the thread that looks for games
 
-    static bool IsNori(string module) { return Regex.IsMatch(module, @"nori.*\.dll$", RegexOptions.IgnoreCase); }
+    static bool IsNori(string module) { return Regex.IsMatch(module, @"(nori|gamesense|neverlose).*\.dll$", RegexOptions.IgnoreCase); }
 
     // Loading it twice would keep the DLL in the game after unhooking
     static bool HasNori(int pid)
@@ -285,13 +301,19 @@ static class Program
     // ---- update ----
 
     static readonly string Dir = AppDomain.CurrentDomain.BaseDirectory;
-    static readonly string DllPath = Path.Combine(Dir, LocalDll);
     static readonly string TagPath = Path.Combine(Dir, LocalTag);
 
-    // the version of the DLL that is here, "" if it isn't known
+    static bool AnyDll()
+    {
+        foreach (var product in Products)
+            if (File.Exists(ProductPath(product))) return true;
+        return false;
+    }
+
+    // the version of the DLLs that are here, "" if it isn't known
     static string InstalledTag()
     {
-        try { return File.Exists(DllPath) && File.Exists(TagPath) ? File.ReadAllText(TagPath).Trim() : ""; }
+        try { return AnyDll() && File.Exists(TagPath) ? File.ReadAllText(TagPath).Trim() : ""; }
         catch { return ""; }
     }
 
@@ -386,7 +408,7 @@ static class Program
         // Windows keeps the old file under such a name if a game still uses it while it is replaced
         try
         {
-            foreach (var old in Directory.GetFiles(Dir, LocalDll + "~RF*.TMP")) TryDelete(old);
+            foreach (var old in Directory.GetFiles(Dir, "*.dll~RF*.TMP")) TryDelete(old);
         }
         catch { }
 
@@ -401,24 +423,36 @@ static class Program
         progress(-1.0f);
 
         var latestTag = TagOf(json);
-        var asset = FindAsset(json, @"[^""]*Nori[^""]*\.dll");
-        if (asset == null) throw new Exception("the newest release has no DLL");
+        var files = new List<KeyValuePair<string, Asset>>();
+        foreach (var product in Products)
+        {
+            var asset = FindAsset(json, @"[^""]*" + product + @"[^""]*\.dll");
+            if (asset != null) files.Add(new KeyValuePair<string, Asset>(product, asset));
+        }
+        if (files.Count == 0) throw new Exception("the newest release has no DLL");
         newest(latestTag);
-        if (InstalledTag() == latestTag)
+        bool allHere = true;
+        foreach (var file in files)
+            if (!File.Exists(ProductPath(file.Key))) allHere = false;
+        if (InstalledTag() == latestTag && allHere)
         {
             say(latestTag + " is the newest version");
             return false;
         }
 
         say("downloading " + latestTag);
-        var tmp = DllPath + ".tmp";
-        try
+        foreach (var file in files)
         {
-            DownloadChecked(asset, token, tmp, progress);
-            if (File.Exists(DllPath)) File.Replace(tmp, DllPath, null);
-            else File.Move(tmp, DllPath);
+            var where = ProductPath(file.Key);
+            var tmp = where + ".tmp";
+            try
+            {
+                DownloadChecked(file.Value, token, tmp, progress);
+                if (File.Exists(where)) File.Replace(tmp, where, null);
+                else File.Move(tmp, where);
+            }
+            finally { TryDelete(tmp); } // it is only there if something went wrong
         }
-        finally { TryDelete(tmp); } // it is only there if something went wrong
         File.WriteAllText(TagPath, latestTag);
         say("updated to " + latestTag);
         return false;
@@ -434,6 +468,7 @@ static class Program
         static readonly Rectangle GamesBox = new Rectangle(Side, 146, 432, 132), InfoBox = new Rectangle(476, 146, W - Side - 476, 132);
         static readonly Rectangle LogBox = new Rectangle(Side, 298, W - 2 * Side, 92), Button = new Rectangle(Side, 406, 190, 38), CheckButton = new Rectangle(Side + 202, 406, 190, 38);
         static readonly Rectangle MinBox = new Rectangle(W - 72, 8, 28, 28), CloseBox = new Rectangle(W - 40, 8, 28, 28);
+        static readonly Rectangle[] ProductBox = { new Rectangle(430, 406, 91, 38), new Rectangle(527, 406, 91, 38), new Rectangle(624, 406, 84, 38) };
 
         static Color Grey(int value, int alpha = 255) { return Color.FromArgb(alpha, value, value, value); }
         static readonly Color Ink = Grey(20), InkDim = Grey(80), FgStrong = Grey(240), Fg = Grey(214), FgDim = Grey(163), FgFaint = Grey(122), Bar = Grey(217);
@@ -485,7 +520,7 @@ static class Program
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             Installed = InstalledTag();
-            HaveDll = File.Exists(DllPath);
+            HaveDll = File.Exists(Program.ProductPath(Program.SelectedProduct()));
             if (live)
             {
                 Shown += delegate { if (justUpdated) Say("the loader is now v" + OwnVersion.ToString(2), Green); StartUpdate(); StartWatching(); StartChecking(); };
@@ -630,7 +665,7 @@ static class Program
                     failed = true;
                     Say("update failed: " + e.Message.TrimEnd('.', ' '), Red);
                     if (e is UnauthorizedAccessException || (e is IOException && !(e is WebException)))
-                        Say("the loader has to be able to write to its folder. put it into another one, or close the game if it still uses " + LocalDll, Yellow);
+                        Say("the loader has to be able to write to its folder. put it into another one, or close the game if it still uses " + Program.SelectedProduct() + ".dll", Yellow);
                 }
                 if (restart)
                 {
@@ -650,8 +685,8 @@ static class Program
                     }
                 }
                 var have = InstalledTag();
-                var exists = File.Exists(DllPath);
-                if (failed) Say(exists ? "you can still inject the version that is here" : "download the newest dll from github.com/" + Repo + "/releases and save it as " + LocalDll + " next to the loader", FgDim);
+                var exists = File.Exists(Program.ProductPath(Program.SelectedProduct()));
+                if (failed) Say(exists ? "you can still inject the version that is here" : "download the newest dll from github.com/" + Repo + "/releases and save it as " + Program.SelectedProduct() + ".dll next to the loader", FgDim);
                 OnWindow(delegate
                 {
                     if (have != before && Found.Exists(g => g.State == GameState.Loaded)) Say("the game keeps the old version until you unhook and inject again", Yellow);
@@ -702,10 +737,10 @@ static class Program
                         bool known = seen.TryGetValue(game.Pid, out before);
                         if (!known) Say("found csgo.exe " + game.Pid);
                         if (known && before == game.State) continue;
-                        if (game.State == GameState.Ready) Say(before == GameState.Loaded ? "nori was unhooked from " + game.Pid : game.Pid + " is ready");
-                        if (game.State == GameState.Blocked) Say(game.Pid + " was started without " + LaunchOption + ", so it won't load nori", Yellow);
+                        if (game.State == GameState.Ready) Say(before == GameState.Loaded ? "it was unhooked from " + game.Pid : game.Pid + " is ready");
+                        if (game.State == GameState.Blocked) Say(game.Pid + " was started without " + LaunchOption + ", so it won't load anything", Yellow);
                         if (game.State == GameState.NoAccess) Say("can't look into " + game.Pid + ". if the game runs as administrator, start the loader as administrator too", Yellow);
-                        if (game.State == GameState.Loaded && !known) Say("nori is already in " + game.Pid);
+                        if (game.State == GameState.Loaded && !known) Say("already in " + game.Pid);
                     }
                     foreach (var pid in seen.Keys)
                         if (!games.Exists(g => g.Pid == pid)) Say("csgo.exe " + pid + " was closed");
@@ -735,13 +770,13 @@ static class Program
             Injecting = true;
             Invalidate();
             int pid = game.Pid;
-            Say("injecting " + (Installed != "" ? Installed : LocalDll) + " into " + pid);
+            Say("injecting " + Program.SelectedProduct() + (Installed != "" ? " " + Installed : "") + " into " + pid);
             InBackground(delegate
             {
                 string error;
                 bool ok = false;
-                if (HasNori(pid)) error = "nori is already in there";
-                else ok = Inject(pid, DllPath, out error);
+                if (HasNori(pid)) error = "a build is already in there, unhook it first";
+                else ok = Inject(pid, Program.ProductPath(Program.SelectedProduct()), out error);
                 if (ok) WakeUp(pid);
                 if (ok) Say("done. insert opens the menu", Green);
                 else Say("injecting failed: " + error, Red);
@@ -779,17 +814,18 @@ static class Program
         internal Status Now()
         {
             if (Updating)
-                return Progress >= 0.0f ? new Status { Word = "busy", Title = "downloading nori", Text = "the newest version is on its way.", Button = "downloading " + (int)(Progress * 100.0f) + "%", Color = FgStrong }
+                return Progress >= 0.0f ? new Status { Word = "busy", Title = "downloading " + Program.SelectedProduct(), Text = "the newest version is on its way.", Button = "downloading " + (int)(Progress * 100.0f) + "%", Color = FgStrong }
                     : new Status { Word = "busy", Title = "looking for updates", Text = "this only takes a moment.", Button = "please wait", Color = FgStrong };
             var game = Selected();
-            if (Injecting) return new Status { Word = "busy", Title = "injecting", Text = "the game can stand still for a second.", Button = "please wait", Color = FgStrong };
-            if (!HaveDll) return new Status { Word = "error", Title = "nori isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
+            var chosen = Program.SelectedProduct();
+            if (Injecting) return new Status { Word = "busy", Title = "injecting " + chosen, Text = "the game can stand still for a second.", Button = "please wait", Color = FgStrong };
+            if (!HaveDll) return new Status { Word = "error", Title = Program.SelectedProduct() + " isn't here yet", Text = "the download didn't work. is the internet on?", Button = "try again", Color = Red, Click = StartUpdate };
             if (game == null) return new Status { Word = "waiting", Title = "waiting for cs:go", Text = "start cs:go legacy, it shows up here on its own.", Button = "inject", Color = FgStrong };
             switch (game.State)
             {
-                case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = "press inject to load nori into the game.", Button = "inject", Color = FgStrong, Click = StartInject };
-                case GameState.Blocked: return new Status { Word = "blocked", Title = "cs:go won't let nori in", Text = "its launch options need " + LaunchOption + ".", Button = "copy the option", Color = Yellow, Click = CopyLaunchOption };
-                case GameState.Loaded: return new Status { Word = "loaded", Title = "nori is loaded", Text = "you can close this window. insert opens the menu in the game.", Button = "injected", Color = FgStrong };
+                case GameState.Ready: return new Status { Word = "ready", Title = "cs:go is ready", Text = "press inject to load " + chosen + " into the game.", Button = "inject", Color = FgStrong, Click = StartInject };
+                case GameState.Blocked: return new Status { Word = "blocked", Title = "cs:go won't let " + chosen + " in", Text = "its launch options need " + LaunchOption + ".", Button = "copy the option", Color = Yellow, Click = CopyLaunchOption };
+                case GameState.Loaded: return new Status { Word = "loaded", Title = chosen + " is loaded", Text = "you can close this window. insert opens the menu in the game.", Button = "injected", Color = FgStrong };
                 case GameState.NoAccess: return new Status { Word = "error", Title = "no access to cs:go", Text = "the game runs as administrator, so start the loader like that too.", Button = "inject", Color = Red };
                 default: return new Status { Word = "waiting", Title = "cs:go is starting", Text = "you can inject once the main menu is there.", Button = "inject", Color = FgStrong };
             }
@@ -808,6 +844,7 @@ static class Program
         {
             mouse = At(e);
             bool hand = (Button.Contains(mouse) && Now().Click != null) || (CheckButton.Contains(mouse) && CanCheck());
+            for (int i = 0; i < ProductBox.Length; i++) hand = hand || ProductBox[i].Contains(mouse);
             for (int i = FirstShown(); i <= LastShown(); i++) hand = hand || (CardAt(i).Contains(mouse) && Found[i].Pid != SelectedPid);
             Cursor = hand ? Cursors.Hand : Cursors.Default;
             Invalidate();
@@ -834,6 +871,15 @@ static class Program
             if (MinBox.Contains(mouse)) { WindowState = FormWindowState.Minimized; return; }
             if (onButton && Button.Contains(mouse)) { Press(); return; }
             if (onCheck && CheckButton.Contains(mouse)) { StartUpdate(); return; }
+            for (int i = 0; i < ProductBox.Length; i++)
+                if (ProductBox[i].Contains(mouse))
+                {
+                    Program.SelectProduct(Program.Products[i]);
+                    Installed = InstalledTag();
+                    HaveDll = File.Exists(Program.ProductPath(Program.Products[i]));
+                    Say("next inject: " + Program.Products[i]);
+                    return;
+                }
             for (int i = FirstShown(), last = LastShown(); i <= last; i++)
                 if (CardAt(i).Contains(mouse)) { SelectedPid = Found[i].Pid; return; }
         }
@@ -951,12 +997,12 @@ static class Program
             g.SmoothingMode = SmoothingMode.None;
         }
 
-        static string StateText(GameState state, out Color color)
+        string StateText(GameState state, out Color color)
         {
             switch (state)
             {
                 case GameState.Ready: color = Green; return "main menu reached, ready";
-                case GameState.Loaded: color = FgStrong; return "nori is loaded";
+                case GameState.Loaded: color = FgStrong; return Program.SelectedProduct() + " is loaded";
                 case GameState.Blocked: color = Yellow; return "launch option missing";
                 case GameState.NoAccess: color = Red; return "no access";
                 default: color = Yellow; return "still starting";
@@ -994,7 +1040,7 @@ static class Program
 
         void DrawInfo(Graphics g)
         {
-            Box(g, InfoBox, "nori");
+            Box(g, InfoBox, Program.SelectedProduct());
             bool old = Newest != "" && Installed != Newest;
             var installed = !HaveDll ? "nothing" : Installed != "" ? Installed : "unknown";
             Row(g, 0, "installed", installed, !HaveDll ? Red : old ? Yellow : Newest != "" ? Green : Fg);
@@ -1055,6 +1101,15 @@ static class Program
             const string check = "check for updates";
             Panel(g, CheckButton, CanCheck() && CheckButton.Contains(mouse) ? CardOver : Card, Edge);
             Put(g, check, CheckButton.X + (CheckButton.Width - Wide(g, check, bold)) / 2, CheckButton.Y + 9, CanCheck() ? FgStrong : FgFaint, bold);
+
+            for (int i = 0; i < Program.Products.Length; i++)
+            {
+                var box = ProductBox[i];
+                bool on = Program.SelectedProduct() == Program.Products[i];
+                Panel(g, box, on ? Bar : box.Contains(mouse) ? CardOver : Card, on ? Bar : Edge);
+                string label = Program.Products[i].ToLower();
+                Put(g, label, box.X + (box.Width - Wide(g, label, bold)) / 2, box.Y + 9, on ? Ink : FgDim, bold);
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1066,8 +1121,9 @@ static class Program
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
             Picture(g, mark, 13, 12, 20);
-            Put(g, "nori", 44, 12, FgStrong, bold);
-            Put(g, "loader", 44 + Wide(g, "nori  ", bold), 12, FgDim);
+            var product = Program.SelectedProduct();
+            Put(g, product, 44, 12, FgStrong, bold);
+            Put(g, "loader", 44 + Wide(g, product + "  ", bold), 12, FgDim);
             Dot(g, MinBox, Fg, false);
             Dot(g, CloseBox, Red, true);
             using (var pen = new Pen(Line)) g.DrawLine(pen, 0, TitleHeight, W, TitleHeight);
