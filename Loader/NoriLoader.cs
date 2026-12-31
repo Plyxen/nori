@@ -19,8 +19,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Nori Loader")]
 [assembly: AssemblyProduct("Nori Loader")]
 // Raise this with every change of the loader and attach NoriLoader.exe to the release, then the loaders out there update themselves.
-[assembly: AssemblyVersion("1.16.0.0")]
-[assembly: AssemblyFileVersion("1.16.0.0")]
+[assembly: AssemblyVersion("1.17.0.0")]
+[assembly: AssemblyFileVersion("1.17.0.0")]
 
 static class Program
 {
@@ -1784,8 +1784,79 @@ static class Program
         return System.Text.Encoding.ASCII.GetString(chars.ToArray());
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint ResumeThread(IntPtr h);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenThread(uint access, bool inherit, int tid);
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationThread(IntPtr h, int cls, IntPtr buf, int size, out int ret);
+
+    static IntPtr TebOf(IntPtr hThread)
+    {
+        IntPtr buf = Marshal.AllocHGlobal(0x40);
+        try
+        {
+            int ret;
+            if (NtQueryInformationThread(hThread, 0, buf, 0x40, out ret) != 0) return IntPtr.Zero;
+            return new IntPtr(Marshal.ReadInt32(buf, 4));
+        }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+
+    // gives one thread its own TLS data and a TLS pointer array with our slot in it (copies the slots before)
+    static bool SetTlsForThread(IntPtr h, IntPtr teb, int index, byte[] template)
+    {
+        if (teb == IntPtr.Zero) return false;
+        IntPtr data = VirtualAllocEx(h, IntPtr.Zero, (uint)Math.Max(template.Length, 16), 0x3000, 0x04);
+        if (data == IntPtr.Zero) return false;
+        IntPtr w;
+        if (template.Length > 0) WriteProcessMemory(h, data, template, (uint)template.Length, out w);
+        IntPtr arr = VirtualAllocEx(h, IntPtr.Zero, 128 * 4, 0x3000, 0x04);
+        if (arr == IntPtr.Zero) return false;
+        var old = new byte[4];
+        if (ReadRemote(h, teb + 0x2C, old)) // TEB->ThreadLocalStoragePointer
+        {
+            int oldArr = BitConverter.ToInt32(old, 0);
+            if (oldArr != 0)
+                for (int i = 0; i < 64; i++)
+                {
+                    var pv = new byte[4];
+                    if (!ReadRemote(h, new IntPtr(oldArr + i * 4), pv)) break;
+                    WriteProcessMemory(h, arr + i * 4, pv, 4, out w);
+                }
+        }
+        WriteProcessMemory(h, arr + index * 4, BitConverter.GetBytes(data.ToInt32()), 4, out w);
+        return WriteProcessMemory(h, teb + 0x2C, BitConverter.GetBytes(arr.ToInt32()), 4, out w);
+    }
+
+    // calls func(hinst, 1, NULL) in the game from a stub thread; the thread gets TLS when index >= 0
+    static bool CallWithStub(IntPtr h, IntPtr func, IntPtr hinst, int index, byte[] tlsTemplate, out uint result, out string err)
+    {
+        result = 0; err = "";
+        var stub = new List<byte>();
+        stub.AddRange(new byte[] { 0x6A, 0x00, 0x6A, 0x01 });
+        stub.Add(0x68); stub.AddRange(BitConverter.GetBytes(hinst.ToInt32()));
+        stub.Add(0xB8); stub.AddRange(BitConverter.GetBytes(func.ToInt32()));
+        stub.AddRange(new byte[] { 0xFF, 0xD0, 0xC3 });
+        var code = stub.ToArray();
+        IntPtr stubMem = VirtualAllocEx(h, IntPtr.Zero, (uint)code.Length, 0x3000, 0x40);
+        if (stubMem == IntPtr.Zero) { err = "VirtualAllocEx error " + Marshal.GetLastWin32Error(); return false; }
+        IntPtr w;
+        WriteProcessMemory(h, stubMem, code, (uint)code.Length, out w);
+        int tid;
+        IntPtr th = CreateRemoteThread(h, IntPtr.Zero, 0, stubMem, IntPtr.Zero, 0x4 /* CREATE_SUSPENDED */, out tid);
+        if (th == IntPtr.Zero) { err = "CreateRemoteThread error " + Marshal.GetLastWin32Error(); return false; }
+        if (index >= 0) SetTlsForThread(h, TebOf(th), index, tlsTemplate);
+        ResumeThread(th);
+        uint wait = WaitForSingleObject(th, 10000);
+        bool finished = wait == 0 && GetExitCodeThread(th, out result);
+        CloseHandle(th);
+        if (wait != 0) { err = "the game did not answer within 10 seconds. look in the game whether the menu opens with INSERT"; return false; }
+        return finished;
+    }
+
     // Manual mapping: the DLL is put into the game's memory by hand (headers, sections, relocations, imports,
-    // DllMain), it never shows up in the game's module list. Only for 32-bit DLLs into 32-bit csgo.
+    // TLS data/callbacks, DllMain), it never shows up in the game's module list. Only for 32-bit DLLs into 32-bit csgo.
     static bool ManualMap(int pid, string dllFile, out string err)
     {
         err = "";
@@ -1806,6 +1877,7 @@ static class Program
         uint sizeOfHeaders = U32(file, opt + 60);
         int dd = opt + 96;
         uint importRva = U32(file, dd + 8);
+        uint tlsRva = U32(file, dd + 9 * 8);
 
         IntPtr h = OpenProcess(0x1F0FFF, false, pid);
         if (h == IntPtr.Zero) { err = "OpenProcess error " + Marshal.GetLastWin32Error(); return false; }
@@ -1890,25 +1962,67 @@ static class Program
                 }
             }
 
-            // call DllMain(hinst, DLL_PROCESS_ATTACH, NULL) from a little stub, so it gets its three arguments
-            var stub = new List<byte>();
-            stub.AddRange(new byte[] { 0x6A, 0x00, 0x6A, 0x01 });  // push 0; push 1
-            stub.Add(0x68); stub.AddRange(BitConverter.GetBytes(remote.ToInt32()));          // push hinst
-            stub.Add(0xB8); stub.AddRange(BitConverter.GetBytes(remote.ToInt32() + (int)entryRva)); // mov eax, entry
-            stub.AddRange(new byte[] { 0xFF, 0xD0, 0xC3 });        // call eax; ret
-            var code = stub.ToArray();
-            IntPtr stubMem = VirtualAllocEx(h, IntPtr.Zero, (uint)code.Length, 0x3000, 0x40);
-            if (stubMem == IntPtr.Zero) { err = "VirtualAllocEx error " + Marshal.GetLastWin32Error(); return false; }
-            WriteProcessMemory(h, stubMem, code, (uint)code.Length, out w);
-            int tid;
-            IntPtr th = CreateRemoteThread(h, IntPtr.Zero, 0, stubMem, IntPtr.Zero, 0, out tid);
-            if (th == IntPtr.Zero) { err = "CreateRemoteThread error " + Marshal.GetLastWin32Error(); return false; }
-            uint wait = WaitForSingleObject(th, 10000);
-            uint result = 0;
-            bool finished = wait == 0 && GetExitCodeThread(th, out result);
-            CloseHandle(th);
-            if (wait != 0) { err = "the game did not answer within 10 seconds. look in the game whether the menu opens with INSERT"; return false; }
-            if (!finished || result == 0) { err = "the dll would not attach to the game (its entry returned false)"; return false; }
+            // TLS: the CRT has a TLS directory (data, index, callbacks). Give every thread its own TLS data
+            // and slot, then run the TLS callbacks before DllMain
+            int tlsIndex = -1;
+            byte[] tlsTemplate = new byte[0];
+            if (tlsRva != 0)
+            {
+                var t = new byte[24];
+                if (ReadRemote(h, remote + (int)tlsRva, t))
+                {
+                    uint rawStart = BitConverter.ToUInt32(t, 0), rawEnd = BitConverter.ToUInt32(t, 4), addrIndex = BitConverter.ToUInt32(t, 8), addrCb = BitConverter.ToUInt32(t, 12), zeroFill = BitConverter.ToUInt32(t, 16);
+                    int rawSize = (int)(rawEnd - rawStart);
+                    if (rawSize >= 0 && rawSize < 0x1000)
+                    {
+                        tlsIndex = 64; // well past the TLS slots the loader uses
+                        tlsTemplate = new byte[rawSize + (int)Math.Min(zeroFill, 0x1000u)];
+                        if (rawSize > 0)
+                        {
+                            var raw = new byte[rawSize];
+                            if (ReadRemote(h, new IntPtr((int)rawStart), raw)) Buffer.BlockCopy(raw, 0, tlsTemplate, 0, rawSize);
+                        }
+                        IntPtr tw;
+                        if (addrIndex != 0) WriteProcessMemory(h, new IntPtr((int)addrIndex), BitConverter.GetBytes(tlsIndex), 4, out tw);
+                        if (addrCb != 0)
+                        {
+                            for (int ci = 0; ci < 32; ci++)
+                            {
+                                var cp = new byte[4];
+                                if (!ReadRemote(h, new IntPtr((int)addrCb + ci * 4), cp)) break;
+                                int cb = BitConverter.ToInt32(cp, 0);
+                                if (cb == 0) break;
+                                uint cres; string cerr;
+                                CallWithStub(h, new IntPtr(cb), remote, tlsIndex, tlsTemplate, out cres, out cerr);
+                            }
+                        }
+                    }
+                }
+            }
+            if (tlsIndex >= 0)
+            {
+                try
+                {
+                    using (var proc = Process.GetProcessById(pid))
+                        foreach (ProcessThread pt in proc.Threads)
+                        {
+                            IntPtr ht = OpenThread(0x0048, false, pt.Id); // QUERY_INFORMATION | SET_INFORMATION
+                            if (ht == IntPtr.Zero) continue;
+                            try { SetTlsForThread(h, TebOf(ht), tlsIndex, tlsTemplate); }
+                            finally { CloseHandle(ht); }
+                        }
+                }
+                catch { }
+            }
+
+            // call DllMain(hinst, DLL_PROCESS_ATTACH, NULL) from a little stub thread
+            uint result; string dErr;
+            if (!CallWithStub(h, remote + (int)entryRva, remote, tlsIndex, tlsTemplate, out result, out dErr))
+            {
+                err = dErr != "" ? dErr : "the dll would not attach to the game (its entry returned false)";
+                return false;
+            }
+            if (result == 0) { err = "the dll would not attach to the game (its entry returned false)"; return false; }
             return true;
         }
         finally { CloseHandle(h); }
